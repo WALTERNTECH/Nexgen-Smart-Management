@@ -2,6 +2,7 @@ import dotenv from 'dotenv'
 dotenv.config()
 
 import 'reflect-metadata'
+import crypto from 'crypto'
 import pg from 'pg'
 import { Sequelize } from 'sequelize-typescript'
 import { logger } from './logger'
@@ -92,6 +93,15 @@ export async function syncDatabase(): Promise<void> {
         value      TEXT NOT NULL,
         expires_at TIMESTAMPTZ
       )`)
+
+    // Token for the database scheduler (pg_cron) to call /api/cron/*. Created
+    // once here and read by the cron jobs from this table, so it never needs
+    // to be copied anywhere.
+    await sequelize.query(
+      `INSERT INTO "${DB_SCHEMA}"."kv_store" (key, value) VALUES ('cron_token', :token)
+       ON CONFLICT (key) DO NOTHING`,
+      { replacements: { token: crypto.randomBytes(32).toString('hex') } },
+    )
 
     // Enum values added to models after the type was first created
     for (const model of Object.values(sequelize.models)) {

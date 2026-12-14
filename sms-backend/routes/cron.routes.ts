@@ -3,7 +3,7 @@ import crypto from 'crypto'
 import { runReminders } from '../jobs/reminderCron'
 import { runReports } from '../jobs/reportCron'
 import { runB2CRetry } from '../jobs/b2cRetryCron'
-import { kvPurgeExpired } from '@config/redis'
+import { kvPurgeExpired, redisGet } from '@config/redis'
 import { logger } from '@config/logger'
 
 /**
@@ -12,11 +12,17 @@ import { logger } from '@config/logger'
  */
 const router = Router()
 
-function requireCronSecret(req: Request, res: Response, next: NextFunction): void {
-  const secret = process.env.CRON_SECRET
+function same(a: string, b: string | null | undefined): boolean {
+  return !!b && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b))
+}
+
+/** Accepts CRON_SECRET (env) or the cron_token kept in kv_store for pg_cron. */
+async function requireCronSecret(req: Request, res: Response, next: NextFunction): Promise<void> {
   const given = (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '')
-  const ok = !!secret && given.length === secret.length &&
-    crypto.timingSafeEqual(Buffer.from(given), Buffer.from(secret))
+  let ok = given.length > 0 && same(given, process.env.CRON_SECRET)
+  if (!ok && given.length > 0) {
+    try { ok = same(given, await redisGet('cron_token')) } catch { ok = false }
+  }
   if (!ok) {
     res.status(401).json({ success: false, message: 'Unauthorized' })
     return
