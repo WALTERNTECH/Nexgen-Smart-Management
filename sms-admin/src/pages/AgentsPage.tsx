@@ -324,7 +324,7 @@ export function AgentsPage() {
         <input type="month" className="input w-auto" value={month} onChange={e => setMonth(e.target.value)} />
       </div>
 
-      <div className="card overflow-hidden">
+      <div className="card overflow-x-auto">
         {isLoading ? (
           <div className="flex items-center justify-center h-48"><Loader2 size={28} className="animate-spin text-indigo-500" /></div>
         ) : agents.length === 0 ? (

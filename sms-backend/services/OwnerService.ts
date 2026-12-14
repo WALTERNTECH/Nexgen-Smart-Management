@@ -1,4 +1,5 @@
 import bcrypt from 'bcrypt'
+import { pick } from './pick'
 import { Owner, Property, Unit, UnitTypeGroup, Payment, Tenant } from '@models/index'
 import { AppError } from '@middleware/errorHandler'
 import { logger } from '@config/logger'
@@ -242,7 +243,7 @@ export class OwnerService {
   }): Promise<Owner> {
     const owner = await Owner.findOne({ where: { id: ownerId, agent_id: agentId } })
     if (!owner) throw new AppError('Owner not found', 404)
-    await owner.update(dto)
+    await owner.update(pick(dto, ['full_name', 'phone', 'email', 'mpesa_number'] as const))
     return owner.reload()
   }
   async getReports(ownerId: string): Promise<object[]> {

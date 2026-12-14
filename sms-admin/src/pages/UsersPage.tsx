@@ -61,7 +61,7 @@ export function UsersPage() {
             <p className="text-slate-400 font-medium">No users found for "{submitted}"</p>
           </div>
         ) : (
-          <div className="card overflow-hidden">
+          <div className="card overflow-x-auto">
             <div className="px-5 py-3 border-b border-slate-50 text-sm text-slate-500">
               {users.length} result{users.length !== 1 ? 's' : ''} for "{submitted}"
             </div>

@@ -28,6 +28,7 @@ import tenantAuthRoutes from '@routes/tenantAuth.routes'
 import ownerAuthRoutes from '@routes/ownerAuth.routes'
 import healthRoutes from '@routes/health'
 import cronRoutes from '@routes/cron.routes'
+import { ownerStatementPage } from '@routes/ownerStatement'
 
 const app = express()
 app.set('trust proxy', 1) // Required for Render/Cloudflare — enables correct IP detection behind proxy
@@ -100,7 +101,8 @@ app.use('/api/maintenance', maintenanceRoutes)
 app.use('/api/reminders', reminderRoutes)
 app.use('/api/reports', reportRoutes)
 
-// Owner portal (public, token-gated)
+// Owner statement page — the link owners get by WhatsApp/SMS (public, token-gated)
+app.get('/owner/report/:token', ownerStatementPage)
 app.use('/owner/report', reportRoutes)
 
 // Webhooks (no API auth — webhook controllers handle their own verification)

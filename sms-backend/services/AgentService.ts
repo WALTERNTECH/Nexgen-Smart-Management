@@ -46,7 +46,36 @@ export class AgentService {
       }
     }
 
-    await agent.update(dto)
+    if (dto.report_auto_send_day !== undefined) {
+      const d = Number(dto.report_auto_send_day)
+      if (!Number.isInteger(d) || d < 1 || d > 28) {
+        throw new AppError('Report send day must be between 1 and 28', 400)
+      }
+    }
+
+    const phone = dto.phone === undefined ? undefined : String(dto.phone).trim()
+    if (phone && !/^\+?[0-9]{9,15}$/.test(phone)) {
+      throw new AppError('Phone number should be 9–15 digits, e.g. +254712345678', 400)
+    }
+
+    // Only fields an agent may change — never id, user_id or waltern_fee_percent
+    const editable = [
+      'business_name', 'paybill_number', 'mpesa_number',
+      'kopokopo_till_number', 'kopokopo_client_id', 'kopokopo_client_secret',
+      'reminder_schedule', 'reminder_template_wa', 'reminder_template_sms',
+      'agent_fee_percent', 'report_auto_send_day',
+    ] as const
+    const changes: Record<string, unknown> = {}
+    for (const key of editable) {
+      if (dto[key] !== undefined) changes[key] = dto[key]
+    }
+    await agent.update(changes)
+
+    // Phone lives on the user record (validated above)
+    if (phone !== undefined) {
+      await User.update({ phone: phone || null }, { where: { id: agent.user_id } })
+    }
+
     logger.info(`Agent updated — id: ${agentId}`)
     return agent.reload()
   }

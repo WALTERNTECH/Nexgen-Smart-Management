@@ -3,6 +3,7 @@ import { Agent, User, Property, Payment, Tenant, Unit } from '@models/index'
 import { UserRole } from '@shared-types/auth.types'
 import { AppError } from '@middleware/errorHandler'
 import { logger } from '@config/logger'
+import { forgetActiveStatus } from '@middleware/authenticate'
 
 export class AdminService {
 
@@ -138,6 +139,7 @@ export class AdminService {
     const user = agent.user as User
     if (!user) throw new AppError('Agent user account not found', 404)
     await user.update({ is_active: false })
+    forgetActiveStatus(user.id)
     logger.info(`Agent deactivated — agentId: ${agentId}, email: ${user.email}`)
   }
 
@@ -149,6 +151,7 @@ export class AdminService {
     const user = agent.user as User
     if (!user) throw new AppError('Agent user account not found', 404)
     await user.update({ is_active: true })
+    forgetActiveStatus(user.id)
     logger.info(`Agent reactivated — agentId: ${agentId}, email: ${user.email}`)
   }
 
@@ -191,6 +194,7 @@ export class AdminService {
       deactivated_by: adminId,
       deactivated_at: new Date(),
     })
+    forgetActiveStatus(user.id)
 
     logger.info(
       `Agent deactivated — agentId: ${agentId}, email: ${user.email}, ` +
@@ -216,6 +220,7 @@ export class AdminService {
       deactivated_by: null,
       deactivated_at: null,
     })
+    forgetActiveStatus(user.id)
 
     logger.info(`Agent reactivated — agentId: ${agentId}, email: ${user.email}`)
   }
@@ -327,7 +332,7 @@ export class AdminService {
       User.count({ where: { role: UserRole.AGENT } }),
       User.count({ where: { role: UserRole.AGENT, is_active: true } }),
       User.count({ where: { role: UserRole.AGENT, is_active: false } }),
-      User.count({ where: { role: UserRole.OWNER } }),
+      Owner.count(), // owners live in their own table, not as users
       Tenant.count({ where: { is_active: true } }),
       Property.count({ where: { is_active: true } }),
       Payment.count({ where: { is_voided: false } }),

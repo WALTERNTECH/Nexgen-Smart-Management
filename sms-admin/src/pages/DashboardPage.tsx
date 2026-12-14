@@ -44,7 +44,7 @@ export function DashboardPage() {
     refetchInterval: 30000,
   })
 
-  const { data: activityData } = useQuery({
+  const { data: activityData, isLoading: activityLoading } = useQuery({
     queryKey: ['admin-activity'],
     queryFn: () => adminApi.activity(20),
     refetchInterval: 15000,
@@ -102,7 +102,9 @@ export function DashboardPage() {
             <span className="text-xs text-slate-400">Last 20 events</span>
           </div>
           <div className="divide-y divide-slate-50 max-h-80 overflow-y-auto">
-            {activity.length === 0 ? (
+            {activityLoading ? (
+              <div className="flex justify-center py-10"><Loader2 size={20} className="animate-spin text-slate-300" /></div>
+            ) : activity.length === 0 ? (
               <div className="text-center py-10 text-slate-400 text-sm">No activity yet</div>
             ) : activity.map((e: ActivityEvent) => (
               <div key={`${e.type}-${e.id}`} className="flex items-start gap-3 px-5 py-3 hover:bg-slate-50/50 transition-colors">

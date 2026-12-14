@@ -1,4 +1,5 @@
 import { Property, Unit, Owner, Payment, Maintenance, UnitTypeGroup } from '@models/index'
+import { pick } from './pick'
 import { UnitStatus } from '@models/Unit'
 import { AppError } from '@middleware/errorHandler'
 import { logger } from '@config/logger'
@@ -28,7 +29,7 @@ export class PropertyService {
       where: { agent_id: agentId, is_active: true },
       include: [
         { model: Owner, as: 'owner', attributes: ['id', 'full_name', 'phone'] },
-        { model: Unit, as: 'units', attributes: ['id', 'unit_number', 'status', 'floor'] },
+        { model: Unit, as: 'units', attributes: ['id', 'unit_number', 'status', 'floor', 'unit_type_group_id'] },
         { model: UnitTypeGroup, as: 'unit_type_groups', attributes: ['id', 'name', 'rent_amount'] },
       ],
       order: [['created_at', 'DESC']],
@@ -83,7 +84,7 @@ export class PropertyService {
   async update(agentId: string, id: string, dto: UpdatePropertyDto): Promise<Property> {
     const property = await Property.findOne({ where: { id, agent_id: agentId } })
     if (!property) throw new AppError('Property not found', 404)
-    await property.update(dto)
+    await property.update(pick(dto, ['name', 'location', 'default_rent', 'color_hex', 'payment_method', 'is_active'] as const))
     return this.get(agentId, id)
   }
 

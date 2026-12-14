@@ -75,7 +75,7 @@ export function OwnersPage() {
           <p className="text-slate-400 font-medium">No owners found</p>
         </div>
       ) : (
-        <div className="card overflow-hidden">
+        <div className="card overflow-x-auto">
           <table className="w-full">
             <thead>
               <tr className="border-b border-slate-100 bg-slate-50/50">

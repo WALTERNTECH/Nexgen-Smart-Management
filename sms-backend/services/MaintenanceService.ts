@@ -1,4 +1,5 @@
-import { Maintenance, Property } from '@models/index'
+import { Maintenance, Property, Unit } from '@models/index'
+import { pick } from './pick'
 import { AppError } from '@middleware/errorHandler'
 import { logger } from '@config/logger'
 
@@ -66,7 +67,12 @@ export class MaintenanceService {
     if (!item) throw new AppError('Maintenance item not found', 404)
     await this.assertOwnership(agentId, item.property_id)
 
-    await item.update(data)
+    const changes = pick(data, ['description', 'amount', 'month', 'year', 'receipt_url', 'unit_id'] as const)
+    if (changes.unit_id) {
+      const unit = await Unit.findOne({ where: { id: changes.unit_id as string, property_id: item.property_id } })
+      if (!unit) throw new AppError('Unit not found on this property', 400)
+    }
+    await item.update(changes)
     return item.reload()
   }
 

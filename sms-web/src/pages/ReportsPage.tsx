@@ -4,6 +4,7 @@ import { FileText, Plus, X, Loader2, Send, CheckCircle2, ExternalLink, Building2
 import toast from 'react-hot-toast'
 import { reportsApi, type OwnerReport } from '../api/reports'
 import { propertiesApi } from '../api/properties'
+import { api } from '../api/client'
 
 function GenerateReportModal({ onClose }: { onClose: () => void }) {
   const queryClient = useQueryClient()
@@ -76,7 +77,8 @@ function GenerateReportModal({ onClose }: { onClose: () => void }) {
 function ReportCard({ report }: { report: OwnerReport }) {
   const queryClient = useQueryClient()
   const monthName = new Date(report.year, report.month - 1).toLocaleString('en-KE', { month: 'long', year: 'numeric' })
-  const portalUrl = '/owner/report/' + report.owner_token
+  // Same page the owner gets by WhatsApp/SMS, served by the API
+  const portalUrl = `${api.defaults.baseURL}/owner/report/${report.owner_token}`
 
   const deleteReport = useMutation({
     mutationFn: () => reportsApi.delete(report.id),
@@ -148,7 +150,7 @@ function ReportCard({ report }: { report: OwnerReport }) {
         </div>
       </div>
 
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         {report.owner_token && (
           <a
           
@@ -171,7 +173,7 @@ function ReportCard({ report }: { report: OwnerReport }) {
         <button
           onClick={() => send.mutate()}
           disabled={send.isPending}
-          className="btn-primary text-xs flex-1 flex items-center justify-center gap-1.5"
+          className="btn-primary text-xs flex-1 min-w-0 whitespace-nowrap flex items-center justify-center gap-1.5"
         >
           {send.isPending ? <Loader2 size={12} className="animate-spin" /> : <Send size={12} />}
           {report.sent_at ? 'Resend' : 'Send to Owner'}

@@ -29,7 +29,8 @@ export function SettingsPage() {
     queryFn: () => agentApi.getProfile(),
   })
 
-  const agent = data?.data?.data?.agent
+  const profile = data?.data?.data
+  const agent = profile?.agent
 
   // Business profile state
   const [businessName, setBusinessName] = useState('')
@@ -52,7 +53,7 @@ export function SettingsPage() {
   useEffect(() => {
     if (!agent) return
     setBusinessName(agent.business_name ?? '')
-    setPhone(agent.phone ?? '')
+    setPhone(profile?.phone ?? '') // phone is on the user, not the agent record
     setPaybillNumber(agent.paybill_number ?? '')
     setMpesaNumber(agent.mpesa_number ?? '')
     setDay1(agent.reminder_schedule?.day1 ?? 1)
@@ -63,7 +64,7 @@ export function SettingsPage() {
     setTemplateSms(agent.reminder_template_sms ?? '[Property Name] - [Unit Number]: Rent [Amount Due] for [Month] is due. Pay via M-Pesa Paybill. -Waltern Tech')
     setFeePercent(agent.agent_fee_percent ?? 10)
     setReportSendDay(agent.report_auto_send_day ?? 5)
-  }, [agent])
+  }, [agent, profile?.phone])
 
   const saveBusiness = useMutation({
     mutationFn: () => agentApi.updateProfile({

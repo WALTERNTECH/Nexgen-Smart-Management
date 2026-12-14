@@ -1,4 +1,5 @@
-import { Unit, Property, Tenant, Payment, StkRequest } from '@models/index'
+import { Unit, Property, Tenant, Payment, StkRequest, UnitTypeGroup } from '@models/index'
+import { pick } from './pick'
 import { sequelize } from '@config/db'
 import { UnitStatus } from '@models/Unit'
 import { AppError } from '@middleware/errorHandler'
@@ -90,7 +91,12 @@ export class UnitService {
     const property = unit.property as Property
     if (property.agent_id !== agentId) throw new AppError('Access denied', 403)
 
-    await unit.update(data)
+    const changes = pick(data, ['unit_number', 'floor', 'status', 'unit_type_group_id'] as const)
+    if (changes.unit_type_group_id) {
+      const group = await UnitTypeGroup.findOne({ where: { id: changes.unit_type_group_id as string, property_id: unit.property_id } })
+      if (!group) throw new AppError('Rent tier not found on this property', 400)
+    }
+    await unit.update(changes)
     return unit.reload()
   }
 

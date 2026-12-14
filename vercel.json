@@ -10,5 +10,13 @@
       "includeFiles": "{sms-backend/dist/**,node_modules/pdfkit/js/data/**,node_modules/bcrypt/prebuilds/linux-x64/**}"
     }
   },
-  "rewrites": [{ "source": "/(.*)", "destination": "/api" }]
+  "rewrites": [
+    {
+      "source": "/(.*)",
+      "destination": "/api"
+    }
+  ],
+  "regions": [
+    "fra1"
+  ]
 }

@@ -200,7 +200,7 @@ export function RemindersPage() {
             <p className="text-sm text-gray-400 mt-1">Everyone is paid up for this month</p>
           </div>
         ) : (
-          <div className="card p-0 overflow-hidden">
+          <div className="card p-0 overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b bg-gray-50 text-left text-gray-500">
@@ -232,7 +232,7 @@ export function RemindersPage() {
             <p className="text-gray-500 font-medium">No reminders sent yet</p>
           </div>
         ) : (
-          <div className="card p-0 overflow-hidden">
+          <div className="card p-0 overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b bg-gray-50 text-left text-gray-500">

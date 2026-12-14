@@ -1,4 +1,5 @@
 import { Tenant, Unit, Property, Payment } from '@models/index'
+import { pick } from './pick'
 import { UnitStatus } from '@models/Unit'
 import { AppError } from '@middleware/errorHandler'
 import { logger } from '@config/logger'
@@ -112,7 +113,7 @@ export class TenantService {
     if (!tenant) throw new AppError('Tenant not found', 404)
     const property = (tenant.unit as Unit).property as Property
     if (property.agent_id !== agentId) throw new AppError('Access denied', 403)
-    await tenant.update(data)
+    await tenant.update(pick(data, ['full_name', 'phone', 'national_id', 'lease_start', 'lease_end', 'deposit_amount', 'deposit_paid'] as const))
     return tenant.reload()
   }
 

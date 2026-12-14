@@ -80,9 +80,20 @@ export class PaymentService {
     const waltern_fee = calculateWalternFee(dto.gross_amount)
     const agent_amount = dto.gross_amount - waltern_fee
 
+    // The web form only picks a unit — credit the payment to its current tenant
+    let tenantId = dto.tenant_id ?? null
+    if (!tenantId) {
+      const current = await Tenant.findOne({
+        where: { unit_id: dto.unit_id, is_active: true },
+        attributes: ['id'],
+        order: [['lease_start', 'DESC']],
+      })
+      tenantId = current?.id ?? null
+    }
+
     const payment = await Payment.create({
       unit_id: dto.unit_id,
-      tenant_id: dto.tenant_id ?? null,
+      tenant_id: tenantId,
       property_id: property.id,
       agent_id: agentId,
       gross_amount: dto.gross_amount,
