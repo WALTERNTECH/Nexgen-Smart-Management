@@ -86,7 +86,7 @@ export function SettingsPage() {
       full_name: p.full_name, phone: localDigits(p.phone), business_name: a.business_name ?? '', office_location: a.office_location ?? '',
       id_number: a.id_number ?? '', kra_pin: a.kra_pin ?? '',
       payout_bank: a.payout_bank ?? '', payout_paybill: a.payout_paybill ?? '', payout_account: a.payout_account ?? '', payout_account_name: a.payout_account_name ?? '',
-      day1: String(a.reminder_schedule?.day1 ?? 1), day2: String(a.reminder_schedule?.day2 ?? 5), day3: String(a.reminder_schedule?.day3 ?? 10),
+      day1: String(a.reminder_schedule?.day1 ?? 1), day2: String(a.reminder_schedule?.day2 ?? 7), day3: String(a.reminder_schedule?.day3 ?? 15),
       template: a.reminder_template_sms ?? '', agent_fee_percent: String(a.agent_fee_percent ?? 10), report_auto_send_day: String(a.report_auto_send_day ?? 5),
     })
   }, [p])

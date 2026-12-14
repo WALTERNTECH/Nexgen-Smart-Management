@@ -4,6 +4,7 @@ import { ReminderService } from '@services/ReminderService'
 import { ReminderTrigger } from '@models/ReminderLog'
 import { logger } from '@config/logger'
 import { nairobiDate } from './time'
+import { redisExists, redisSet } from '@config/redis'
 
 const reminderSvc = new ReminderService()
 
@@ -13,13 +14,16 @@ const reminderSvc = new ReminderService()
  */
 export async function runReminders(budgetMs = 45_000): Promise<{ agents: number; sent: number; failed: number; skipped: number }> {
   const started = Date.now()
-  const { day: dayOfMonth } = nairobiDate()
+  const { year, month, day: dayOfMonth } = nairobiDate()
+  const stamp = `${year}-${month}-${dayOfMonth}`
   logger.info(`[ReminderCron] Running — day ${dayOfMonth} of month`)
 
   const totals = { agents: 0, sent: 0, failed: 0, skipped: 0 }
 
   const agents = await Agent.findAll({
-    include: [{ association: 'user', where: { is_active: true }, required: true }],
+    attributes: ['id', 'reminder_schedule'],
+    include: [{ association: 'user', attributes: [], where: { is_active: true }, required: true }],
+    order: [['created_at', 'ASC']],
   })
 
   for (const agent of agents) {
@@ -29,6 +33,9 @@ export async function runReminders(budgetMs = 45_000): Promise<{ agents: number;
       const schedule = agent.reminder_schedule as { day1?: number; day2?: number; day3?: number }
       const reminderDays = [schedule?.day1 ?? 1, schedule?.day2 ?? 7, schedule?.day3 ?? 15]
       if (!reminderDays.includes(dayOfMonth)) continue
+      // Agents finished earlier today are skipped, so later runs reach the rest
+      const doneKey = `reminders-done:${agent.id}:${stamp}`
+      if (await redisExists(doneKey)) continue
 
       totals.agents++
       logger.info(`[ReminderCron] Processing agent ${agent.id} — day ${dayOfMonth}`)
@@ -36,6 +43,8 @@ export async function runReminders(budgetMs = 45_000): Promise<{ agents: number;
       totals.sent += result.sent
       totals.failed += result.failed
       totals.skipped += result.skipped
+      // Fewer than a full batch (150) means every owing tenant has been handled
+      if (result.sent + result.failed < 150) await redisSet(doneKey, '1', 20 * 3600)
       logger.info(`[ReminderCron] Agent ${agent.id} — sent: ${result.sent}, failed: ${result.failed}, skipped: ${result.skipped}`)
     } catch (agentErr) {
       // One agent failing must not stop the others
