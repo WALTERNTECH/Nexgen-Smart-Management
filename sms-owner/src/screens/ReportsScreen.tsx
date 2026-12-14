@@ -23,7 +23,7 @@ export default function ReportsScreen() {
   }, [refetch])
 
   function openReport(token: string) {
-    const url = `https://sms-backend-5rw8.onrender.com/owner/report/${token}`
+    const url = `https://nexgen-sms-api.vercel.app/owner/report/${token}`
     Linking.openURL(url)
   }
 

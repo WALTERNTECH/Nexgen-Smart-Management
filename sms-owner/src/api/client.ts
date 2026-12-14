@@ -2,7 +2,7 @@ import axios from 'axios'
 import * as SecureStore from 'expo-secure-store'
 
 const api = axios.create({
-  baseURL: 'https://sms-backend-5rw8.onrender.com',
+  baseURL: 'https://nexgen-sms-api.vercel.app',
   timeout: 15000,
 })
 
