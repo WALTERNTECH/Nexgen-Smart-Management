@@ -63,7 +63,7 @@ export class KopoKopoService {
     splitConfigured: boolean
   }> {
     const token = await this.getOAuthToken()
-    const baseUrl = process.env.APP_BASE_URL ?? 'https://sms-backend-5rw8.onrender.com'
+    const baseUrl = process.env.APP_BASE_URL ?? process.env.API_BASE_URL ?? 'https://nexgen-sms-api.vercel.app'
 
     // Step 1: Subscribe to webhook events for this till
     try {
