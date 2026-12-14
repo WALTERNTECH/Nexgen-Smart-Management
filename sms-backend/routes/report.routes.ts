@@ -1,18 +1,16 @@
 import { Router } from 'express'
-import { authenticate } from '@middleware/authenticate'
 import {
-  listReports, generateReport, sendReport, getOwnerPortal, deleteReport
+  listReports, generateReport, sendReport, deleteReport,
+  getReportDetails, getReportPdf,
 } from '@controllers/ReportController'
 
 const router = Router()
 
-// Public — owner portal (signed JWT, no session auth)
-router.get('/owner/:token', getOwnerPortal)
-
-// Protected
-router.use(authenticate)
+// Mounted behind authenticate + requireAgentAccount in app.ts
 router.get('/', listReports)
 router.post('/generate', generateReport)
+router.get('/:id/details', getReportDetails)
+router.get('/:id/pdf', getReportPdf)
 router.post('/:id/send', sendReport)
 router.delete('/:id', deleteReport)
 

@@ -1,372 +1,156 @@
-import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { Building2, TrendingUp, Wallet, Users, ArrowRight, Loader2, RefreshCw } from 'lucide-react'
-import { useAuthStore } from '../hooks/useAuth'
-import { paymentsApi } from '../api/payments'
-import { propertiesApi } from '../api/properties'
+import { useQuery } from '@tanstack/react-query'
+import { AlertTriangle, ArrowRight, Banknote, Building2, CalendarClock, CircleDollarSign, Landmark, Plus, Smartphone, Users, Wallet } from 'lucide-react'
+import { get, getPaged } from '../lib/api'
+import type { Overview, Payment } from '../lib/types'
+import { usePayInfo, useProfile, useProperties } from '../lib/queries'
+import { useAuth } from '../lib/auth'
+import { date, dateTime, kes, MONTHS } from '../lib/format'
+import { Badge, Button, Card, Empty, ErrorBox, Loading, Stat } from '../components/ui'
+import { InstallButton } from '../components/InstallButton'
 
-// ─── HELPERS ───────────────────────────────────────────────────────────────
-const kes = (n: number) => `KES ${Math.round(n).toLocaleString('en-KE')}`
-
-const greeting = () => {
-  const h = new Date().getHours()
+function greeting() {
+  const h = Number(new Date().toLocaleString('en-US', { timeZone: 'Africa/Nairobi', hour: 'numeric', hour12: false }))
   return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'
 }
 
-const monthLabel = () =>
-  new Date().toLocaleString('default', { month: 'long', year: 'numeric' })
-
-const monthStr = () => {
-  const now = new Date()
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
-}
-
-// ─── DONUT ─────────────────────────────────────────────────────────────────
-function DonutChart({ paid, partial, overdue, total }: {
-  paid: number; partial: number; overdue: number; total: number
-}) {
-  const r    = 38
-  const circ = 2 * Math.PI * r
-  const arc  = (n: number) => (n / (total || 1)) * circ
-  const paidArc    = arc(paid)
-  const partialArc = arc(partial)
-  const overdueArc = arc(overdue)
-  const rate = total > 0 ? Math.round((paid / total) * 100) : 0
-
-  return (
-    <div className="flex justify-center py-3">
-      <div className="relative flex items-center justify-center w-28 h-28">
-        <svg width="112" height="112" viewBox="0 0 100 100" style={{ transform: 'rotate(-90deg)' }}>
-          <circle cx="50" cy="50" r={r} fill="none" stroke="#E2E8F0" strokeWidth="13"/>
-          <circle cx="50" cy="50" r={r} fill="none" stroke="#22C55E" strokeWidth="13"
-            strokeDasharray={`${paidArc} ${circ}`} strokeDashoffset="0" strokeLinecap="round"/>
-          <circle cx="50" cy="50" r={r} fill="none" stroke="#EAB308" strokeWidth="13"
-            strokeDasharray={`${partialArc} ${circ}`} strokeDashoffset={`${-paidArc}`} strokeLinecap="round"/>
-          <circle cx="50" cy="50" r={r} fill="none" stroke="#EF4444" strokeWidth="13"
-            strokeDasharray={`${overdueArc} ${circ}`} strokeDashoffset={`${-(paidArc + partialArc)}`} strokeLinecap="round"/>
-        </svg>
-        <div className="absolute text-center">
-          <div className="text-xl font-extrabold text-slate-900 leading-none">{rate}%</div>
-          <div className="text-[10px] text-slate-400 mt-0.5">collected</div>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-// ─── PROPERTY CARD ─────────────────────────────────────────────────────────
-function PropertyCard({ p }: { p: any }) {
-  const COLORS: Record<string, string> = {
-    '2563EB': '#2563EB', '7C3AED': '#7C3AED', '059669': '#059669',
-    'DC2626': '#DC2626', 'D97706': '#D97706', 'DB2777': '#DB2777',
-  }
-  const color    = COLORS[p.color_hex] ?? '#2563EB'
-  const units    = p.units ?? []
-  const total    = units.length || p.totalUnits || 0
-  const occupied = p.occupiedUnits ?? 0
-  
-  return (
-    <Link to={`/properties/${p.id}`}>
-      <div className="bg-white border border-slate-200 rounded-xl p-4 mb-3 hover:border-blue-400 hover:shadow-md transition-all duration-150 cursor-pointer">
-        <div className="flex items-center gap-3 mb-4">
-          <div className="w-1 h-10 rounded-full flex-shrink-0" style={{ background: color }}/>
-          <div className="flex-1 min-w-0">
-            <div className="font-semibold text-sm text-slate-900 truncate">{p.name}</div>
-            <div className="text-xs text-slate-400 mt-0.5 truncate">📍 {p.location}</div>
-          </div>
-          <div className="text-xs font-medium px-2 py-1 bg-blue-50 text-blue-700 rounded-full flex-shrink-0">
-            {total} units
-          </div>
-        </div>
-
-        <div className="grid grid-cols-3 gap-2 mb-3">
-          {[
-            { val: occupied, label: 'Occupied', color: '#166534' },
-            { val: (p.totalUnits ?? 0) - (p.occupiedUnits ?? 0), label: 'Vacant', color: '#475569' },
-            { val: p.defaultRent ? kes(p.defaultRent) : '—', label: 'Rent/unit', color: '#1D4ED8' },
-          ].map(({ val, label, color: c }) => (
-            <div key={label} className="text-center bg-slate-50 rounded-lg py-2">
-              <div className="text-base font-extrabold leading-none" style={{ color: c }}>{val}</div>
-              <div className="text-[10px] text-slate-400 mt-1">{label}</div>
-            </div>
-          ))}
-        </div>
-
-        {/* Occupancy bar */}
-        <div>
-          <div className="flex justify-between text-xs text-slate-400 mb-1.5">
-            <span>{occupied} of {total} occupied</span>
-            <span>{total > 0 ? Math.round((occupied / total) * 100) : 0}%</span>
-          </div>
-          <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden">
-            <div
-              className="h-full rounded-full transition-all duration-700"
-              style={{
-                width: `${total > 0 ? (occupied / total) * 100 : 0}%`,
-                background: 'linear-gradient(90deg,#2563EB,#7C3AED)',
-              }}
-            />
-          </div>
-        </div>
-      </div>
-    </Link>
-  )
-}
-
-// ─── PAGE ──────────────────────────────────────────────────────────────────
 export default function DashboardPage() {
-  useAuthStore()
-  const ms = monthStr()
+  const user = useAuth((s) => s.user)
+  const overview = useQuery({ queryKey: ['overview'], queryFn: () => get<Overview>('/api/billing/overview'), refetchInterval: 60_000 })
+  const recent = useQuery({ queryKey: ['payments', 'recent'], queryFn: () => getPaged<Payment>('/api/payments', { page: 1, pageSize: 6 }), refetchInterval: 60_000 })
+  const profile = useProfile()
+  const pay = usePayInfo()
+  const properties = useProperties()
+  const sample = properties.data?.find((p) => p.pay_code && p.units?.length)
+  const example = sample ? `${sample.pay_code}${sample.units![0].unit_number.toUpperCase().replace(/[^A-Z0-9]/g, '')}` : 'AB12A1'
 
-  const { data: sumRes, isLoading: sumLoading, refetch } = useQuery({
-    queryKey: ['payment-summary', ms],
-    queryFn:  () => paymentsApi.summary(ms),
-    staleTime: 60_000,
-  })
-
-  const { data: propsRes, isLoading: propsLoading } = useQuery({
-    queryKey: ['properties'],
-    queryFn:  propertiesApi.list,
-    staleTime: 120_000,
-  })
-
-  const { data: recentRes } = useQuery({
-    queryKey: ['recent-payments', ms],
-    queryFn:  () => paymentsApi.list({ month: ms }),
-    staleTime: 30_000,
-  })
-
-  const summary    = sumRes?.data?.data
-  const properties = (propsRes?.data?.data ?? []) as any[]
-  const payments   = ((recentRes?.data?.data ?? []) as any[]).slice(0, 5)
-
-  // ── derived figures from PaymentSummary shape ──
-  const totalCollected = summary?.financials?.gross_collected   ?? 0
-  const walternFee     = summary?.financials?.waltern_fee       ?? 0
-  const paidUnits      = summary?.payments?.paid_units          ?? 0
-  const totalUnits     = summary?.units?.total                  ?? 0
-    const collRate       = totalUnits > 0 ? Math.round((paidUnits / totalUnits) * 100) : 0
-
-  // breakdown counts — use what the API returns or derive
-  const paid    = paidUnits
-  const partial = summary?.units?.outstanding ?? 0
-  const overdue = Math.max(0, totalUnits - paid - partial)
-  const vacant  = properties.reduce((s: number, p: any) => s + ((p.totalUnits ?? 0) - (p.occupiedUnits ?? 0)), 0)
-
-  const totalExpected = totalCollected + (summary?.units?.outstanding ?? 0)
-
-  if (sumLoading || propsLoading) {
-    return (
-      <div className="flex items-center justify-center min-h-screen bg-slate-50">
-        <div className="text-center">
-          <Loader2 size={28} className="animate-spin text-blue-600 mx-auto mb-3"/>
-          <p className="text-sm text-slate-400">Loading your dashboard...</p>
-        </div>
-      </div>
-    )
-  }
+  if (overview.isLoading) return <Loading />
+  if (overview.isError || !overview.data) return <ErrorBox message="Could not load your dashboard." onRetry={() => overview.refetch()} />
+  const o = overview.data
+  const rate = o.expected > 0 ? Math.min(100, Math.round((o.collected / o.expected) * 100)) : 0
+  const needsPayout = profile.data && !profile.data.agent.payout_account
+  const monthName = MONTHS[o.period.month - 1]
 
   return (
-    <div className="min-h-screen bg-slate-50 p-6">
-      <div className="max-w-[1280px] mx-auto">
-
-        {/* HEADER */}
-        <div className="flex items-start justify-between mb-6">
-          <div>
-            <p className="text-sm text-slate-400 mb-1">{greeting()} 👋</p>
-            <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">{monthLabel()} Overview</h1>
-            <p className="text-xs text-slate-400 mt-1">
-              {new Date().toLocaleDateString('en-KE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
-            </p>
-          </div>
-          <div className="flex gap-2">
-            <button onClick={() => refetch()}
-              className="flex items-center gap-2 px-3 py-2 bg-white border border-slate-200 rounded-lg text-sm text-slate-600 hover:bg-slate-50 transition-colors">
-              <RefreshCw size={13}/> Refresh
-            </button>
-            <Link to="/properties">
-              <button className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700 transition-colors">
-                + Add Property
-              </button>
-            </Link>
-          </div>
+    <div className="space-y-5 sm:space-y-6">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="text-[13px] font-semibold uppercase tracking-wider text-gold-600">{monthName} {o.period.year}</p>
+          <h1 className="mt-1 text-[24px] font-bold tracking-tight text-ink-900 sm:text-[28px]">{greeting()}, {user?.firstName}</h1>
         </div>
+        <div className="flex flex-wrap gap-2">
+          <Link to="/tenants?add=1"><Button variant="secondary" icon={<Plus className="h-4 w-4" />}>Add tenant</Button></Link>
+          <Link to="/payments?record=1"><Button icon={<Banknote className="h-4 w-4" />}>Record payment</Button></Link>
+        </div>
+      </div>
 
-        {/* COMMISSION HERO */}
-        <div className="rounded-2xl p-6 mb-5 relative overflow-hidden"
-          style={{ background: 'linear-gradient(135deg,#1E3A8A 0%,#2563EB 55%,#7C3AED 100%)' }}>
-          <div className="absolute -top-10 -right-10 w-48 h-48 rounded-full bg-white opacity-[0.04]"/>
-          <div className="absolute -bottom-14 right-16 w-36 h-36 rounded-full bg-white opacity-[0.03]"/>
-
-          <div className="flex items-start justify-between relative z-10">
-            <div>
-              <p className="text-xs font-medium uppercase tracking-widest text-white/50 mb-2">
-                Waltern Tech Commission · {monthLabel()}
-              </p>
-              <p className="text-4xl font-extrabold text-white mb-1">{kes(walternFee)}</p>
-              <p className="text-xs text-white/60">
-                0.5% of {kes(totalCollected)} collected across {properties.length} {properties.length === 1 ? 'property' : 'properties'}
-              </p>
-              <div className="inline-flex items-center gap-1.5 mt-3 px-3 py-1 rounded-full text-xs font-medium text-white/90"
-                style={{ background: 'rgba(255,255,255,0.12)' }}>
-                <TrendingUp size={11}/> {collRate}% collection rate this month
-              </div>
-            </div>
-            <div className="text-right">
-              <p className="text-xs text-white/40 uppercase tracking-widest mb-1">Tenant Paybill</p>
-              <p className="text-3xl font-extrabold text-white" style={{ letterSpacing: '0.1em' }}>247247</p>
-              <p className="text-xs text-white/40 mt-1">NYUMBADESK RENT</p>
-            </div>
+      {needsPayout && (
+        <div className="flex flex-col gap-3 rounded-2xl border border-warn-600/25 bg-warn-50 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex gap-3 text-[14px] text-warn-700">
+            <Landmark className="mt-0.5 h-5 w-5 shrink-0" />
+            <span><b>Add your payout bank account.</b> Rent collected for you is held until it is set.</span>
           </div>
+          <Link to="/settings#payout"><Button size="sm" variant="primary">Add bank account</Button></Link>
+        </div>
+      )}
+      {o.unmatched_payments > 0 && (
+        <Link to="/payments?tab=unmatched" className="flex items-center justify-between gap-3 rounded-2xl border border-bad-600/20 bg-bad-50 p-4 text-[14px] text-bad-700">
+          <span className="flex gap-3"><AlertTriangle className="h-5 w-5 shrink-0" /><span><b>{o.unmatched_payments} payment{o.unmatched_payments > 1 ? 's' : ''}</b> came in with an account number we couldn't match. Assign them to a unit.</span></span>
+          <ArrowRight className="h-4 w-4 shrink-0" />
+        </Link>
+      )}
 
-          <div className="grid grid-cols-3 gap-3 mt-5 relative z-10">
+      {/* Collection */}
+      <section className="overflow-hidden rounded-2xl bg-ink-900 text-white shadow-pop">
+        <div className="grid gap-6 p-5 sm:p-7 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+          <div>
+            <div className="text-[13px] font-medium text-ink-400">Collected this month</div>
+            <div className="num mt-1 text-[32px] font-bold tracking-tight sm:text-[40px]">{kes(o.collected)}</div>
+            <div className="mt-1 text-[14px] text-ink-400">of {kes(o.expected)} billed · {o.payment_count} payment{o.payment_count === 1 ? '' : 's'}</div>
+            <div className="mt-5 h-2.5 overflow-hidden rounded-full bg-white/10">
+              <div className="h-full rounded-full bg-gold-400 transition-all" style={{ width: `${rate}%` }} />
+            </div>
+            <div className="mt-2 flex justify-between text-[12.5px] text-ink-400"><span>{rate}% collected</span><span>{kes(Math.max(o.expected - o.collected, 0))} to go</span></div>
+          </div>
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-1 md:gap-2.5">
             {[
-              { val: totalUnits,          label: 'Total units'      },
-              { val: properties.length,   label: 'Properties'       },
-              { val: `${collRate}%`,      label: 'Collection rate'  },
-            ].map(({ val, label }) => (
-              <div key={label} className="rounded-xl p-3" style={{ background: 'rgba(255,255,255,0.1)' }}>
-                <div className="text-xl font-extrabold text-white">{val}</div>
-                <div className="text-xs text-white/55 mt-0.5">{label}</div>
+              ['Owing (all months)', kes(o.arrears), `${o.tenants_owing} tenant${o.tenants_owing === 1 ? '' : 's'}`],
+              ['Paid to your bank', kes(o.paid_out), o.payout_pending ? `${kes(o.payout_pending)} on the way` : 'Up to date'],
+            ].map(([l, v, h]) => (
+              <div key={l} className="rounded-xl bg-white/[0.06] p-3.5 ring-1 ring-white/[0.06]">
+                <div className="text-[12px] text-ink-400">{l}</div>
+                <div className="num mt-0.5 text-[18px] font-bold">{v}</div>
+                <div className="text-[12px] text-ink-400">{h}</div>
               </div>
             ))}
           </div>
         </div>
+      </section>
 
-        {/* STAT CARDS */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
-          {[
-            { icon: <Building2 size={16} className="text-blue-600"/>,  bg: 'bg-blue-50',   val: properties.length,       label: 'Properties',      sub: `${totalUnits} total units`           },
-            { icon: <Wallet    size={16} className="text-green-600"/>, bg: 'bg-green-50',  val: kes(totalCollected),     label: 'Rent collected',  sub: `of ${kes(totalExpected)} expected`   },
-            { icon: <Users     size={16} className="text-orange-500"/>,bg: 'bg-orange-50', val: kes(totalExpected - totalCollected), label: 'Outstanding', sub: `${overdue} units overdue`  },
-            { icon: <TrendingUp size={16} className="text-purple-600"/>,bg:'bg-purple-50', val: kes(walternFee),          label: 'Commission',      sub: '0.5% auto-split'                     },
-          ].map(({ icon, bg, val, label, sub }) => (
-            <div key={label} className="bg-white border border-slate-200 rounded-xl p-4">
-              <div className={`w-8 h-8 rounded-lg ${bg} flex items-center justify-center mb-3`}>{icon}</div>
-              <div className="text-xl font-extrabold text-slate-900 leading-none mb-1">{val}</div>
-              <div className="text-xs font-medium text-slate-600">{label}</div>
-              <div className="text-xs text-slate-400 mt-0.5">{sub}</div>
-            </div>
-          ))}
-        </div>
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+        <Stat label="Tenants paid" value={`${o.tenants_paid}/${o.tenants}`} hint={o.tenants_partial ? `${o.tenants_partial} part paid` : 'This month'} tone="ok" icon={<Users className="h-4 w-4" />} />
+        <Stat label="Occupancy" value={`${o.units ? Math.round((o.occupied / o.units) * 100) : 0}%`} hint={`${o.occupied} of ${o.units} units`} icon={<Building2 className="h-4 w-4" />} />
+        <Stat label="Platform fee" value={kes(o.fees)} hint="0.5% of collections" icon={<CircleDollarSign className="h-4 w-4" />} />
+        <Stat label="Expenses" value={kes(o.expenses)} hint="Repairs this month" icon={<Wallet className="h-4 w-4" />} />
+      </div>
 
-        {/* CONTENT GRID */}
-        <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-4">
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+        <Card title="Latest payments" pad={false} action={<Link to="/payments" className="text-[13px] font-semibold text-ink-700 hover:text-ink-900">View all</Link>}>
+          {recent.isLoading ? <Loading /> : !recent.data?.rows.length ? (
+            <Empty icon={<Wallet className="h-5 w-5" />} title="No payments yet" text="Payments appear here the moment a tenant pays." />
+          ) : (
+            <ul className="divide-y divide-ink-100">
+              {recent.data.rows.map((p) => (
+                <li key={p.id} className="flex items-center justify-between gap-3 px-4 py-3 sm:px-5">
+                  <div className="min-w-0">
+                    <div className="truncate text-[14px] font-semibold text-ink-900">{p.tenant?.full_name ?? p.payer_name ?? 'Payment'}</div>
+                    <div className="truncate text-[12.5px] text-ink-500">{p.property?.name} · {p.unit?.unit_number} · {dateTime(p.created_at)}</div>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <div className="num text-[14px] font-bold text-ink-900">{kes(p.gross_amount)}</div>
+                    {p.is_voided ? <Badge status="failed">Voided</Badge> : <Badge status={p.payout_status} />}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
 
-          {/* LEFT — PROPERTIES */}
-          <div>
-            <div className="flex items-center justify-between mb-3">
-              <h2 className="text-sm font-semibold text-slate-900">Properties this month</h2>
-              <Link to="/properties" className="text-xs text-blue-600 font-medium hover:text-blue-700 flex items-center gap-1">
-                View all <ArrowRight size={11}/>
-              </Link>
-            </div>
-
-            {properties.length === 0 ? (
-              <div className="bg-white border border-slate-200 rounded-xl p-10 text-center">
-                <Building2 size={32} className="text-slate-300 mx-auto mb-3"/>
-                <p className="text-sm font-medium text-slate-600 mb-1">No properties yet</p>
-                <p className="text-xs text-slate-400 mb-4">Add your first property to start tracking rent</p>
-                <Link to="/properties">
-                  <button className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700">
-                    Add property
-                  </button>
-                </Link>
+        <div className="space-y-5">
+          <Card title="How tenants pay">
+            {pay.data?.paybill ? (
+              <div className="space-y-3 text-[14px] text-ink-700">
+                <div className="flex items-center gap-3 rounded-xl bg-ink-50 p-3">
+                  <Smartphone className="h-5 w-5 text-gold-600" />
+                  <div>
+                    <div className="text-[12px] text-ink-500">M-Pesa Paybill</div>
+                    <div className="num text-[20px] font-bold tracking-wide text-ink-900">{pay.data.paybill}</div>
+                  </div>
+                </div>
+                <p>Account number is the property code followed by the unit, e.g. <b className="font-mono">{example}</b>. Find each unit's account on the <Link className="font-semibold underline" to="/rent">rent board</Link>.</p>
+                {!pay.data.live && <p className="text-[13px] text-warn-700">Live payments are being switched on. Record cash and bank payments meanwhile.</p>}
               </div>
             ) : (
-              properties.slice(0, 6).map((p: any) => <PropertyCard key={p.id} p={p}/>)
+              <p className="text-[14px] text-ink-500">Paybill details will show here once payments are switched on.</p>
             )}
-          </div>
+          </Card>
 
-          {/* RIGHT */}
-          <div>
-
-            {/* PAYBILL */}
-            <div className="rounded-xl p-4 mb-3" style={{ background: 'linear-gradient(135deg,#0F172A,#1E293B)' }}>
-              <p className="text-[10px] font-semibold uppercase tracking-widest text-white/40 mb-2">Tenant Payment Paybill</p>
-              <p className="text-3xl font-extrabold text-white mb-0.5" style={{ letterSpacing: '0.12em' }}>247247</p>
-              <p className="text-xs text-white/40 mb-3">NYUMBADESK RENT · M-Pesa</p>
-              <div className="rounded-lg p-3 space-y-2" style={{ background: 'rgba(255,255,255,0.06)' }}>
-                {[
-                  'Go to M-Pesa → Lipa Na M-Pesa → Pay Bill',
-                  'Business No: 247247',
-                  'Account No: Your unit number (e.g. A01)',
-                ].map((step, i) => (
-                  <div key={i} className="flex gap-2 items-start">
-                    <div className="w-4 h-4 rounded-full flex items-center justify-center flex-shrink-0 text-[9px] font-bold text-white/70 mt-0.5"
-                      style={{ background: 'rgba(255,255,255,0.12)' }}>{i + 1}</div>
-                    <p className="text-xs text-white/60">{step}</p>
-                  </div>
+          <Card title="Leases ending soon">
+            {o.leases_expiring.length === 0 ? (
+              <p className="text-[14px] text-ink-500">No leases end in the next 60 days.</p>
+            ) : (
+              <ul className="space-y-2.5">
+                {o.leases_expiring.slice(0, 5).map((t) => (
+                  <li key={t.id} className="flex items-center justify-between gap-3 text-[14px]">
+                    <span className="flex min-w-0 items-center gap-2"><CalendarClock className="h-4 w-4 shrink-0 text-ink-400" /><span className="truncate">{t.full_name} · {t.unit}</span></span>
+                    <span className="shrink-0 text-[13px] font-semibold text-ink-700">{date(t.lease_end)}</span>
+                  </li>
                 ))}
-              </div>
-            </div>
+              </ul>
+            )}
+          </Card>
 
-            {/* BREAKDOWN */}
-            <div className="bg-white border border-slate-200 rounded-xl p-4 mb-3">
-              <div className="flex items-center justify-between mb-1">
-                <h3 className="text-sm font-semibold text-slate-900">Rent breakdown</h3>
-                <span className="text-xs text-slate-400">{totalUnits - vacant} occupied</span>
-              </div>
-              <DonutChart paid={paid} partial={partial} overdue={overdue} total={totalUnits}/>
-              <div className="space-y-0">
-                {[
-                  { label: 'Fully paid',      count: paid,    color: '#22C55E' },
-                  { label: 'Partial payment', count: partial,  color: '#EAB308' },
-                  { label: 'Overdue',         count: overdue,  color: '#EF4444' },
-                  { label: 'Vacant',          count: vacant,   color: '#CBD5E1' },
-                ].map(({ label, count, color }) => (
-                  <div key={label} className="flex items-center gap-2.5 py-2 border-b border-slate-100 last:border-0">
-                    <div className="w-2 h-2 rounded-full flex-shrink-0" style={{ background: color }}/>
-                    <span className="text-xs text-slate-600 flex-1">{label}</span>
-                    <span className="text-xs font-semibold text-slate-900">{count}</span>
-                    <span className="text-xs text-slate-400 w-8 text-right">
-                      {totalUnits > 0 ? Math.round((count / totalUnits) * 100) : 0}%
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* LIVE FEED */}
-            <div className="bg-white border border-slate-200 rounded-xl p-4">
-              <div className="flex items-center justify-between mb-3">
-                <h3 className="text-sm font-semibold text-slate-900">Live payments</h3>
-                <div className="flex items-center gap-1.5">
-                  <div className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse"/>
-                  <span className="text-xs text-slate-400">Real-time</span>
-                </div>
-              </div>
-
-              {payments.length === 0 ? (
-                <p className="text-xs text-slate-400 text-center py-4">No payments recorded yet this month</p>
-              ) : (
-                payments.map((p: any) => (
-                  <div key={p.id} className="flex items-center gap-3 py-2.5 border-b border-slate-100 last:border-0">
-                    <div className="w-8 h-8 rounded-lg bg-blue-50 flex items-center justify-center flex-shrink-0 text-sm">💳</div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-xs font-medium text-slate-900 truncate">
-                        {p.tenant?.full_name ?? 'Unknown'} · {p.unit?.unit_number ?? '—'}
-                      </p>
-                      <p className="text-[10px] text-slate-400 mt-0.5">
-                        {p.property?.name ?? '—'} · {new Date(p.created_at).toLocaleTimeString('en-KE', { hour: '2-digit', minute: '2-digit' })}
-                      </p>
-                    </div>
-                    <div className="text-right flex-shrink-0">
-                      <p className="text-xs font-semibold text-slate-900">{kes(p.gross_amount)}</p>
-                      <p className="text-[10px] text-purple-600 font-medium mt-0.5">+{kes(p.waltern_fee)} → Waltern</p>
-                    </div>
-                  </div>
-                ))
-              )}
-
-              <Link to="/payments">
-                <button className="w-full mt-3 py-2 text-xs text-blue-600 font-medium border border-blue-100 bg-blue-50 rounded-lg hover:bg-blue-100 transition-colors flex items-center justify-center gap-1">
-                  View all payments <ArrowRight size={11}/>
-                </button>
-              </Link>
-            </div>
-
-          </div>
+          <div className="lg:hidden"><InstallButton variant="button" className="w-full" /></div>
         </div>
       </div>
     </div>

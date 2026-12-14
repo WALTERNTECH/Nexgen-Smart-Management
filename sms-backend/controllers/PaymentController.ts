@@ -1,32 +1,23 @@
 /**
- * PaymentController
- *
- * Handles HTTP layer for payment recording, STK Push initiation and status polling,
- * and per-agent/per-unit payment summaries.
- *
- * The 0.5% Waltern commission is computed automatically inside PaymentService
- * — this controller never touches fee calculations directly.
+ * PaymentController — payment records, manual entries, M-Pesa prompts,
+ * and unmatched M-Pesa payments for the signed-in agent.
  */
 import { Request, Response, NextFunction } from 'express'
 import { PaymentService } from '@services/PaymentService'
-import { DarajaService } from '@services/DarajaService'
+import { paymentEngine } from '@services/PaymentEngine'
+import { Payment } from '@models/index'
 
 const svc = new PaymentService()
-const daraja = new DarajaService()
 
-/** GET /api/payments?month=YYYY-MM&unitId=uuid — list payments with optional filters */
+/** GET /api/payments?month=YYYY-MM&propertyId&unitId&tenantId&search&page&pageSize */
 export async function listPayments(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const data = await svc.list(req.user!.agentId!, req.query as Record<string, unknown>)
-    res.json({ success: true, data })
+    const { rows, meta } = await svc.list(req.user!.agentId!, req.query as Record<string, unknown>)
+    res.json({ success: true, data: rows, meta })
   } catch (err) { next(err) }
 }
 
-/**
- * POST /api/payments/manual
- * Record a payment manually — for bank transfers or cash payments.
- * Automatically calculates 0.5% Waltern fee and updates unit status.
- */
+/** POST /api/payments/manual — cash, bank or an M-Pesa receipt recorded by hand */
 export async function createManualPayment(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const data = await svc.createManual(req.user!.agentId!, req.user!.id, req.body)
@@ -34,7 +25,7 @@ export async function createManualPayment(req: Request, res: Response, next: Nex
   } catch (err) { next(err) }
 }
 
-/** GET /api/payments/summary?month=YYYY-MM — rent collection dashboard summary */
+/** GET /api/payments/summary?month=YYYY-MM */
 export async function getSummary(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const data = await svc.summary(req.user!.agentId!, req.query.month as string | undefined)
@@ -42,59 +33,62 @@ export async function getSummary(req: Request, res: Response, next: NextFunction
   } catch (err) { next(err) }
 }
 
-/**
- * PATCH /api/payments/:id/void
- * Voids a mistaken manual payment entry. Cash/bank only — M-Pesa
- * transactions cannot be voided since real money already moved.
- * The record is kept, flagged as voided, never deleted.
- */
+/** PATCH /api/payments/:id/void */
 export async function voidPayment(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const data = await svc.voidPayment(req.user!.agentId!, req.params.id, req.body.reason)
+    const data = await svc.voidPayment(req.user!.agentId!, req.params.id, req.body?.reason)
     res.json({ success: true, data })
   } catch (err) { next(err) }
 }
 
-/**
- * POST /api/payments/stk-push
- * Triggers an M-Pesa STK Push prompt on the tenant's phone.
- * Returns checkoutRequestId — poll /stk-push/:id/status every 5s.
- */
+/** POST /api/payments/stk-push { unitId, phoneNumber, amount, tenantId? } */
 export async function initiateStkPush(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const data = await daraja.initiateStkPush({
-      ...req.body,
+    const data = await svc.startStk({
       agentId: req.user!.agentId!,
-      accountReference: `RENT-${req.body.unitId?.slice(0, 8).toUpperCase()}`,
-      transactionDesc: 'Rent Payment',
+      unitId: req.body.unitId,
+      tenantId: req.body.tenantId ?? null,
+      phone: req.body.phoneNumber,
+      amount: req.body.amount,
     })
     res.json({ success: true, data })
   } catch (err) { next(err) }
 }
 
-/**
- * GET /api/payments/stk-push/:checkoutRequestId/status
- * Poll this endpoint every 5 seconds after initiating STK push.
- * Returns: pending | success | failed | expired
- */
+/** GET /api/payments/stk-push/:checkoutRequestId/status */
 export async function pollStkStatus(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const data = await svc.stkStatus(req.params.checkoutRequestId)
+    const data = await svc.stkStatus(req.user!.agentId!, req.params.checkoutRequestId)
     res.json({ success: true, data })
   } catch (err) { next(err) }
 }
-/** DELETE /api/payments/:id — permanently delete a voided payment record */
+
+/** DELETE /api/payments/:id — remove a voided entry for good */
 export async function deletePayment(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const payment = await (await import('@models/index')).Payment.findOne({
-      where: { id: req.params.id, agent_id: req.user!.agentId! }
-    })
+    const payment = await Payment.findOne({ where: { id: req.params.id, agent_id: req.user!.agentId! } })
     if (!payment) { res.status(404).json({ success: false, message: 'Payment not found' }); return }
     if (!payment.is_voided) {
-      res.status(400).json({ success: false, message: 'Only voided payments can be permanently deleted' })
+      res.status(400).json({ success: false, message: 'Only voided payments can be deleted' })
       return
     }
     await payment.destroy()
     res.json({ success: true, message: 'Payment deleted' })
+  } catch (err) { next(err) }
+}
+
+/** GET /api/payments/unmatched — M-Pesa payments whose account matched no unit */
+export async function listUnmatched(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const data = await paymentEngine.listSuspense(req.user!.agentId!)
+    res.json({ success: true, data })
+  } catch (err) { next(err) }
+}
+
+/** POST /api/payments/unmatched/:id/assign { unitId } */
+export async function assignUnmatched(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const data = await paymentEngine.assignSuspense(req.params.id, req.body?.unitId, { agentId: req.user!.agentId! })
+    res.json({ success: true, data })
   } catch (err) { next(err) }
 }

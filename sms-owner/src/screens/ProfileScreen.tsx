@@ -48,7 +48,7 @@ export default function ProfileScreen() {
           <Text style={[styles.menuText, { color: '#DC2626' }]}>Sign Out</Text>
         </TouchableOpacity>
       </View>
-      <Text style={styles.footer}>Waltern Tech Ltd • Owner Portal v1.0</Text>
+      <Text style={styles.footer}>NEXGEN Smart Management • Owner Portal v1.0</Text>
 
       <Modal visible={showChangePw} transparent animationType="slide">
         <View style={styles.overlay}>

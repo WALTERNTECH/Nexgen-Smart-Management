@@ -11,7 +11,7 @@ export enum UnitStatus {
   VACANT = 'vacant',
 }
 
-@Table({ tableName: 'units', timestamps: true, underscored: true })
+@Table({ tableName: 'units', timestamps: true, underscored: true, indexes: [{ fields: ['property_id'], name: 'units_property' }] })
 export class Unit extends Model {
   @PrimaryKey
   @Default(() => uuidv4())

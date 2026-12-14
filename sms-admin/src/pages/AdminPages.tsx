@@ -1,0 +1,515 @@
+import { useEffect, useState, type FormEvent } from 'react'
+import { Link, Navigate, useNavigate } from 'react-router-dom'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import toast from 'react-hot-toast'
+import { AlertTriangle, ArrowRight, CheckCircle2, ChevronDown, Copy, KeyRound, Lock, Power, RotateCcw, ShieldCheck, Smartphone, Trash2, UserX, Users } from 'lucide-react'
+import { api, errorMessage, get, post } from '../lib/api'
+import { useAuth, type SessionUser } from '../lib/auth'
+import { cls, date, dateTime, kes, MONTHS, plural, prettyPhone } from '../lib/format'
+import { Brand } from '../components/Brand'
+import { Badge, Button, Card, Confirm, Empty, ErrorBox, Field, Input, Loading, Modal, PageHeader, PhoneInput, SearchInput, Select, Stat, Tabs, phoneError } from '../components/ui'
+
+// ── Types ─────────────────────────────────────────────────────────────────
+
+interface Summary {
+  period: { month: number; year: number }
+  agents: { total: number; active: number }; properties: { total: number }
+  units: { total: number; occupied: number; vacant: number }; tenants: { total: number }
+  financials: { monthly_gross: number; monthly_commission: number; all_time_commission: number; transaction_count: number; paid_out: number }
+  payouts: { attention: number; in_flight: number; unmatched: number }
+}
+interface MpesaStatus {
+  environment: 'production' | 'sandbox'; shortcode: string; consumerKey: string; initiatorName: string
+  has: { consumerSecret: boolean; passkey: boolean; securityCredential: boolean }
+  live: boolean; source: 'console' | 'env'; registeredAt: string | null
+  lastCheck: { ok: boolean; at: string; message: string } | null; payoutsReady: boolean; confirmationUrl: string
+}
+interface AdminPayment {
+  id: string; gross_amount: number; platform_fee: number; agent_amount: number; payment_method: string; mpesa_receipt: string | null
+  payout_status: string; payout_error: string | null; payout_receipt: string | null; created_at: string; payer_name?: string | null
+  agent?: { id: string; business_name: string | null; payout_bank?: string | null; payout_account?: string | null }
+  property?: { id: string; name: string }; unit?: { id: string; unit_number: string }; tenant?: { id: string; full_name: string } | null
+}
+interface AgentRow {
+  userId: string; agentId: string; fullName: string; email: string; phone: string | null; businessName: string | null
+  payoutBank: string | null; payoutReady: boolean; isActive: boolean; joinedAt: string
+  stats: { properties: number; transactions: number; monthly_gross: number; monthly_commission: number }
+}
+interface AgentDetail {
+  agent: {
+    id: string; fullName: string; email: string; phone: string | null; businessName: string | null
+    officeLocation: string | null; idNumber: string | null; kraPin: string | null
+    payout: { bank: string | null; paybill: string | null; account: string | null; accountName: string | null }
+    platformFeePercent: number; isActive: boolean; joinedAt: string; lastLoginAt: string | null
+    deactivationReason: string | null
+  }
+  stats: { totalProperties: number; totalUnits: number; occupiedUnits: number; totalTransactions: number; allTimeCommission: number }
+}
+interface Unmatched { id: string; trans_id: string; amount: number; bill_ref: string | null; msisdn: string | null; payer_name: string | null; trans_time: string | null; created_at: string }
+
+const METHOD: Record<string, string> = { paybill: 'M-Pesa', mpesa_stk: 'M-Pesa prompt', cash: 'Cash', bank: 'Bank', kopokopo: 'M-Pesa' }
+
+// ── Sign in ───────────────────────────────────────────────────────────────
+
+export function LoginPage() {
+  const nav = useNavigate()
+  const { token, setAuth } = useAuth()
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => { document.body.classList.add('auth-bg'); return () => document.body.classList.remove('auth-bg') }, [])
+  if (token) return <Navigate to="/" replace />
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    setError(null)
+    setBusy(true)
+    try {
+      const res = await api.post<{ data: { accessToken: string; user: SessionUser } }>('/api/auth/login', { email: email.trim(), password })
+      const { user, accessToken } = res.data.data
+      if (user.role !== 'admin' && user.role !== 'super_admin') { setError('This account is not an admin.'); return }
+      setAuth(user, accessToken)
+      nav('/', { replace: true })
+    } catch (err) {
+      setError(errorMessage(err, 'Could not sign in'))
+    } finally { setBusy(false) }
+  }
+  return (
+    <div className="flex min-h-dvh flex-col items-center bg-white px-4 py-10 sm:justify-center">
+      <div className="w-full max-w-[400px]">
+        <div className="mb-7 flex justify-center"><Brand /></div>
+        <div className="rounded-2xl border border-ink-200 bg-white p-6 shadow-[0_1px_3px_rgba(17,20,24,.06),0_12px_32px_-16px_rgba(17,20,24,.18)] sm:p-8">
+          <h1 className="text-[22px] font-bold tracking-tight">Admin sign in</h1>
+          <p className="mt-1 text-[14px] text-ink-500">Platform administration.</p>
+          <form onSubmit={submit} className="mt-6 space-y-4">
+            <Field label="Email address"><Input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} autoFocus /></Field>
+            <Field label="Password"><Input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
+            {error && <div className="rounded-xl bg-bad-50 px-3.5 py-2.5 text-[13.5px] text-bad-700">{error}</div>}
+            <Button type="submit" block loading={busy} icon={<Lock className="h-4 w-4" />}>Sign in</Button>
+          </form>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ── Dashboard ─────────────────────────────────────────────────────────────
+
+export function DashboardPage() {
+  const summary = useQuery({ queryKey: ['admin-summary'], queryFn: () => get<Summary>('/api/admin/summary'), refetchInterval: 60_000 })
+  const mpesa = useQuery({ queryKey: ['mpesa'], queryFn: () => get<MpesaStatus>('/api/admin/platform/mpesa') })
+  const recent = useQuery({ queryKey: ['admin-payments', 6], queryFn: () => get<AdminPayment[]>('/api/admin/payments/recent', { limit: 6 }) })
+  if (summary.isLoading) return <Loading />
+  if (!summary.data) return <ErrorBox message="Could not load the dashboard." onRetry={() => summary.refetch()} />
+  const s = summary.data
+  const m = mpesa.data
+  return (
+    <div className="space-y-5">
+      <PageHeader title="Dashboard" subtitle={`${MONTHS[s.period.month - 1]} ${s.period.year}`} />
+
+      {m && !m.live ? (
+        <Link to="/mpesa" className="flex flex-col gap-3 rounded-2xl bg-ink-900 p-5 text-white shadow-pop sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex gap-3"><Smartphone className="mt-0.5 h-6 w-6 text-gold-400" /><div><div className="text-[16px] font-bold">Live payments are off</div><div className="text-[13.5px] text-ink-400">Enter the paybill shortcode to start receiving tenant payments.</div></div></div>
+          <Button variant="gold">Set up payments <ArrowRight className="h-4 w-4" /></Button>
+        </Link>
+      ) : m && (
+        <div className="flex items-center gap-3 rounded-2xl border border-ok-600/20 bg-ok-50 px-4 py-3 text-[14px] text-ok-700">
+          <CheckCircle2 className="h-5 w-5" /><span>Live on paybill <b className="num">{m.shortcode}</b>{m.environment === 'sandbox' ? ' (sandbox)' : ''}. {m.payoutsReady ? 'Payouts to agents are on.' : 'Payouts to agents need the initiator details.'}</span>
+        </div>
+      )}
+
+      {(s.payouts.attention > 0 || s.payouts.unmatched > 0) && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          {s.payouts.attention > 0 && <Link to="/payouts" className="flex items-center justify-between rounded-2xl border border-warn-600/25 bg-warn-50 p-4 text-[14px] text-warn-700"><span><b>{s.payouts.attention}</b> payout{s.payouts.attention > 1 ? 's' : ''} need attention</span><ArrowRight className="h-4 w-4" /></Link>}
+          {s.payouts.unmatched > 0 && <Link to="/unmatched" className="flex items-center justify-between rounded-2xl border border-bad-600/20 bg-bad-50 p-4 text-[14px] text-bad-700"><span><b>{s.payouts.unmatched}</b> unmatched payment{s.payouts.unmatched > 1 ? 's' : ''}</span><ArrowRight className="h-4 w-4" /></Link>}
+        </div>
+      )}
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Stat label="Platform fees this month" value={kes(s.financials.monthly_commission)} tone="gold" hint={`All time ${kes(s.financials.all_time_commission)}`} />
+        <Stat label="Rent collected" value={kes(s.financials.monthly_gross)} hint={plural(s.financials.transaction_count, 'payment', 'payments')} />
+        <Stat label="Paid out to agents" value={kes(s.financials.paid_out)} tone="ok" hint={s.payouts.in_flight ? `${s.payouts.in_flight} in progress` : undefined} />
+        <Stat label="Agents" value={s.agents.active} hint={`${plural(s.properties.total, 'property', 'properties')} · ${plural(s.tenants.total, 'tenant', 'tenants')}`} />
+      </div>
+
+      <Card title="Latest payments" pad={false} action={<Link to="/payments" className="text-[13px] font-semibold">View all</Link>}>
+        {!recent.data?.length ? <Empty title="No payments yet" /> : (
+          <ul className="divide-y divide-ink-100">
+            {recent.data.map((p) => (
+              <li key={p.id} className="flex items-center justify-between gap-3 px-4 py-3 sm:px-5">
+                <div className="min-w-0"><div className="truncate font-semibold">{p.agent?.business_name}</div><div className="truncate text-[12.5px] text-ink-500">{p.property?.name} · {p.unit?.unit_number} · {dateTime(p.created_at)}</div></div>
+                <div className="shrink-0 text-right"><div className="num font-bold">{kes(p.gross_amount)}</div><div className="num text-[12px] text-gold-700">fee {kes(p.platform_fee)}</div></div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+    </div>
+  )
+}
+
+// ── M-Pesa setup ──────────────────────────────────────────────────────────
+
+export function MpesaPage() {
+  const qc = useQueryClient()
+  const role = useAuth((s) => s.user?.role)
+  const q = useQuery({ queryKey: ['mpesa'], queryFn: () => get<MpesaStatus>('/api/admin/platform/mpesa') })
+  const [f, setF] = useState({ shortcode: '', environment: 'production', consumerKey: '', consumerSecret: '', passkey: '', initiatorName: '', securityCredential: '' })
+  const [advanced, setAdvanced] = useState(false)
+  const [off, setOff] = useState(false)
+  useEffect(() => {
+    if (q.data) setF((s) => ({ ...s, shortcode: q.data.shortcode || s.shortcode, environment: q.data.environment, consumerKey: q.data.consumerKey || s.consumerKey, initiatorName: q.data.initiatorName || s.initiatorName }))
+  }, [q.data])
+  const save = useMutation({
+    mutationFn: () => api.put('/api/admin/platform/mpesa', f),
+    onSuccess: () => { toast.success('Payments are live'); setF((s) => ({ ...s, consumerSecret: '', passkey: '', securityCredential: '' })); qc.invalidateQueries({ queryKey: ['mpesa'] }); qc.invalidateQueries({ queryKey: ['admin-summary'] }) },
+    onError: (e) => { toast.error(errorMessage(e)); qc.invalidateQueries({ queryKey: ['mpesa'] }) },
+  })
+  const disable = useMutation({
+    mutationFn: () => post('/api/admin/platform/mpesa/disable'),
+    onSuccess: () => { toast.success('Live payments switched off'); setOff(false); qc.invalidateQueries({ queryKey: ['mpesa'] }) },
+    onError: (e) => toast.error(errorMessage(e)),
+  })
+  if (q.isLoading) return <Loading />
+  const m = q.data
+  const canEdit = role === 'super_admin'
+  const set = (k: keyof typeof f) => (v: string) => setF((s) => ({ ...s, [k]: v }))
+  const secretHint = (has?: boolean) => (has ? 'Saved — leave blank to keep it' : undefined)
+
+  return (
+    <div>
+      <PageHeader title="M-Pesa payments" subtitle="One paybill for the whole platform. Tenants pay to it; each payment is matched to its unit, the 0.5% fee kept and the rest sent to the agent's bank." />
+      <div className="grid gap-5 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+        <Card title="Paybill">
+          {!canEdit && <p className="mb-4 rounded-xl bg-ink-100 px-3.5 py-2.5 text-[13.5px] text-ink-700">Only a super admin can change payment settings.</p>}
+          <div className="space-y-4">
+            <Field label="Paybill shortcode" hint="The business number tenants pay to">
+              <Input inputMode="numeric" className="num h-14 text-[22px] font-bold tracking-wider" value={f.shortcode} onChange={(e) => set('shortcode')(e.target.value.replace(/\D/g, '').slice(0, 7))} disabled={!canEdit} autoFocus />
+            </Field>
+            <div className="rounded-xl border border-ink-200 p-4">
+              <div className="mb-1 flex items-center gap-2 text-[14px] font-semibold"><KeyRound className="h-4 w-4 text-gold-600" />Daraja API keys for this paybill</div>
+              <p className="mb-4 text-[12.5px] text-ink-500">Safaricom issues these on the Daraja portal (Go-Live app for the paybill). They are stored encrypted and never shown again.</p>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="Consumer key"><Input value={f.consumerKey} onChange={(e) => set('consumerKey')(e.target.value.trim())} disabled={!canEdit} autoComplete="off" /></Field>
+                <Field label="Consumer secret" hint={secretHint(m?.has.consumerSecret)}><Input type="password" value={f.consumerSecret} onChange={(e) => set('consumerSecret')(e.target.value.trim())} disabled={!canEdit} autoComplete="new-password" /></Field>
+              </div>
+            </div>
+            <button type="button" onClick={() => setAdvanced((a) => !a)} className="flex items-center gap-1.5 text-[13.5px] font-semibold text-ink-700">
+              <ChevronDown className={cls('h-4 w-4 transition', !advanced && '-rotate-90')} />Payment prompts & payouts to agents
+            </button>
+            {advanced && (
+              <div className="space-y-4 rounded-xl border border-ink-200 p-4">
+                <Field label="Lipa na M-Pesa passkey" hint={secretHint(m?.has.passkey) ?? 'Lets agents send a payment prompt to a tenant’s phone'}><Input type="password" value={f.passkey} onChange={(e) => set('passkey')(e.target.value.trim())} disabled={!canEdit} autoComplete="new-password" /></Field>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field label="Initiator name" hint="API operator username on the M-Pesa org portal"><Input value={f.initiatorName} onChange={(e) => set('initiatorName')(e.target.value.trim())} disabled={!canEdit} autoComplete="off" /></Field>
+                  <Field label="Security credential" hint={secretHint(m?.has.securityCredential) ?? 'Encrypted initiator password from Daraja'}><Input type="password" value={f.securityCredential} onChange={(e) => set('securityCredential')(e.target.value.trim())} disabled={!canEdit} autoComplete="new-password" /></Field>
+                </div>
+                <Field label="Environment">
+                  <Select value={f.environment} onChange={(e) => set('environment')(e.target.value)} disabled={!canEdit}><option value="production">Live (production)</option><option value="sandbox">Sandbox (testing)</option></Select>
+                </Field>
+              </div>
+            )}
+            {canEdit && (
+              <div className="flex flex-col-reverse gap-2 border-t border-ink-100 pt-4 sm:flex-row sm:justify-end">
+                {m?.live && <Button variant="secondary" icon={<Power className="h-4 w-4" />} onClick={() => setOff(true)}>Switch off</Button>}
+                <Button loading={save.isPending} disabled={!/^\d{5,7}$/.test(f.shortcode)} onClick={() => save.mutate()}>{m?.live ? 'Save changes' : 'Save & go live'}</Button>
+              </div>
+            )}
+          </div>
+        </Card>
+
+        <div className="space-y-5">
+          <Card title="Status">
+            {m?.live ? (
+              <div className="flex items-center gap-3"><span className="flex h-10 w-10 items-center justify-center rounded-full bg-ok-50"><CheckCircle2 className="h-5 w-5 text-ok-600" /></span><div><div className="font-bold">Live</div><div className="text-[13px] text-ink-500">Paybill {m.shortcode}{m.registeredAt ? ` · since ${date(m.registeredAt)}` : ''}</div></div></div>
+            ) : (
+              <div className="flex items-center gap-3"><span className="flex h-10 w-10 items-center justify-center rounded-full bg-ink-100"><Power className="h-5 w-5 text-ink-500" /></span><div><div className="font-bold">Not live</div><div className="text-[13px] text-ink-500">{m?.source === 'env' ? 'Using the built-in test settings' : 'Enter the paybill details to go live'}</div></div></div>
+            )}
+            {m?.lastCheck && (
+              <div className={cls('mt-4 rounded-xl px-3.5 py-2.5 text-[13px]', m.lastCheck.ok ? 'bg-ok-50 text-ok-700' : 'bg-bad-50 text-bad-700')}>{m.lastCheck.message}<div className="text-[11.5px] opacity-75">{dateTime(m.lastCheck.at)}</div></div>
+            )}
+            <ul className="mt-4 space-y-2 text-[13.5px]">
+              <li className="flex items-center justify-between"><span className="text-ink-600">Receive payments</span>{m?.live ? <Badge status="paid">On</Badge> : <Badge status="vacant">Off</Badge>}</li>
+              <li className="flex items-center justify-between"><span className="text-ink-600">Payment prompts</span>{m?.has.passkey ? <Badge status="paid">On</Badge> : <Badge status="vacant">Needs passkey</Badge>}</li>
+              <li className="flex items-center justify-between"><span className="text-ink-600">Payouts to agents</span>{m?.payoutsReady ? <Badge status="paid">On</Badge> : <Badge status="vacant">Needs initiator</Badge>}</li>
+            </ul>
+          </Card>
+          <Card title="How it works">
+            <ol className="list-decimal space-y-2 pl-5 text-[13.5px] text-ink-700">
+              <li>Saving checks the keys with Safaricom and registers this system to be told of every payment to the paybill.</li>
+              <li>Tenants pay with account = property code + unit (e.g. <span className="font-mono">SU42A1</span>). The tenant is marked paid at once.</li>
+              <li>0.5% is kept and the rest is sent to the agent's bank paybill and account. Failed payouts retry automatically.</li>
+            </ol>
+            {m?.confirmationUrl && (
+              <div className="mt-4">
+                <div className="mb-1 text-[12px] text-ink-500">Confirmation URL registered with Safaricom</div>
+                <div className="flex items-center gap-2 rounded-lg bg-ink-50 px-2.5 py-2"><code className="min-w-0 flex-1 truncate text-[11.5px]">{m.confirmationUrl.replace(/\/hooks\/pay\/[^/]+/, '/hooks/pay/••••')}</code>
+                  <button className="text-ink-500 hover:text-ink-900" onClick={() => { navigator.clipboard?.writeText(m.confirmationUrl); toast.success('Copied') }} aria-label="Copy"><Copy className="h-4 w-4" /></button></div>
+              </div>
+            )}
+          </Card>
+        </div>
+      </div>
+      <Confirm open={off} onClose={() => setOff(false)} onConfirm={() => disable.mutate()} loading={disable.isPending} danger confirmLabel="Switch off"
+        title="Switch off live payments?" text="Payments that still arrive at the paybill are recorded, but payouts and payment prompts stop until you save the settings again." />
+    </div>
+  )
+}
+
+// ── Payouts ───────────────────────────────────────────────────────────────
+
+export function PayoutsPage() {
+  const qc = useQueryClient()
+  const [status, setStatus] = useState<'attention' | 'sent' | 'failed' | 'held'>('attention')
+  const q = useQuery({ queryKey: ['payouts', status], queryFn: () => get<AdminPayment[]>('/api/admin/platform/payouts', { status }), refetchInterval: 30_000 })
+  const retry = useMutation({
+    mutationFn: (id: string) => post(`/api/admin/platform/payouts/${id}/retry`),
+    onSuccess: () => { toast.success('Payout sent to Safaricom'); qc.invalidateQueries({ queryKey: ['payouts'] }); qc.invalidateQueries({ queryKey: ['admin-summary'] }) },
+    onError: (e) => toast.error(errorMessage(e)),
+  })
+  return (
+    <div>
+      <PageHeader title="Payouts to agents" subtitle="Each paybill payment, less the fee, is sent to the agent's bank. Held and failed ones retry automatically every 10 minutes." />
+      <div className="mb-4"><Tabs value={status} onChange={setStatus} items={[{ value: 'attention', label: 'In progress & issues' }, { value: 'held', label: 'On hold' }, { value: 'failed', label: 'Failed' }, { value: 'sent', label: 'Sent' }]} /></div>
+      {q.isLoading ? <Loading /> : !q.data?.length ? <div className="card"><Empty icon={<CheckCircle2 className="h-5 w-5" />} title="Nothing here" text={status === 'attention' ? 'Every payout has gone through.' : undefined} /></div> : (
+        <div className="card divide-y divide-ink-100 p-0">
+          {q.data.map((p) => (
+            <div key={p.id} className="flex flex-col gap-2 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2"><span className="font-semibold">{p.agent?.business_name}</span><Badge status={p.payout_status} /></div>
+                <div className="text-[12.5px] text-ink-500">{p.property?.name} · {p.unit?.unit_number} · {dateTime(p.created_at)} · {p.mpesa_receipt}</div>
+                <div className="text-[12.5px] text-ink-500">To {p.agent?.payout_bank ?? 'no bank set'} {p.agent?.payout_account ?? ''}{p.payout_receipt ? ` · ${p.payout_receipt}` : ''}</div>
+                {p.payout_error && <div className="text-[12.5px] text-bad-700">{p.payout_error}</div>}
+              </div>
+              <div className="flex shrink-0 items-center gap-3">
+                <div className="text-right"><div className="num font-bold">{kes(p.agent_amount)}</div><div className="num text-[12px] text-ink-500">of {kes(p.gross_amount)}</div></div>
+                {['failed', 'held', 'pending'].includes(p.payout_status) && <Button size="sm" variant="secondary" icon={<RotateCcw className="h-3.5 w-3.5" />} loading={retry.isPending && retry.variables === p.id} onClick={() => retry.mutate(p.id)}>Retry</Button>}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ── Unmatched ─────────────────────────────────────────────────────────────
+
+export function UnmatchedPage() {
+  const qc = useQueryClient()
+  const q = useQuery({ queryKey: ['admin-unmatched'], queryFn: () => get<Unmatched[]>('/api/admin/platform/unmatched') })
+  const [assign, setAssign] = useState<Unmatched | null>(null)
+  const [account, setAccount] = useState('')
+  const go = useMutation({
+    mutationFn: () => post(`/api/admin/platform/unmatched/${assign!.id}/assign`, { account }),
+    onSuccess: () => { toast.success('Payment assigned'); setAssign(null); qc.invalidateQueries({ queryKey: ['admin-unmatched'] }); qc.invalidateQueries({ queryKey: ['admin-summary'] }) },
+    onError: (e) => toast.error(errorMessage(e)),
+  })
+  return (
+    <div>
+      <PageHeader title="Unmatched payments" subtitle="Paid to the paybill with an account number that doesn't match a unit. Agents see the ones for their properties too." />
+      {q.isLoading ? <Loading /> : !q.data?.length ? <div className="card"><Empty icon={<CheckCircle2 className="h-5 w-5" />} title="All payments matched" /></div> : (
+        <div className="space-y-3">
+          {q.data.map((s) => (
+            <div key={s.id} className="card flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <div className="num text-[17px] font-bold">{kes(s.amount)}</div>
+                <div className="text-[13px] text-ink-600">{s.payer_name ?? 'Unknown'}{s.msisdn ? ` · ${s.msisdn}` : ''} · typed <b className="font-mono">{s.bill_ref || '(blank)'}</b></div>
+                <div className="text-[12px] text-ink-500">{s.trans_id} · {dateTime(s.trans_time ?? s.created_at)}</div>
+              </div>
+              <Button onClick={() => { setAssign(s); setAccount('') }}>Assign</Button>
+            </div>
+          ))}
+        </div>
+      )}
+      <Modal open={!!assign} onClose={() => setAssign(null)} title="Assign to a unit" subtitle={assign ? `${kes(assign.amount)} · typed ${assign.bill_ref || '(blank)'}` : ''}
+        footer={<><Button variant="secondary" onClick={() => setAssign(null)}>Cancel</Button><Button disabled={account.length < 5} loading={go.isPending} onClick={() => go.mutate()}>Assign</Button></>}>
+        <Field label="Correct account number" hint="Property code followed by the unit, e.g. SU42A1">
+          <Input className="font-mono uppercase" value={account} onChange={(e) => setAccount(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 20))} autoFocus />
+        </Field>
+      </Modal>
+    </div>
+  )
+}
+
+// ── Agents ────────────────────────────────────────────────────────────────
+
+export function AgentsPage() {
+  const [search, setSearch] = useState('')
+  const [q, setQ] = useState('')
+  useEffect(() => { const t = setTimeout(() => setQ(search), 300); return () => clearTimeout(t) }, [search])
+  const list = useQuery({ queryKey: ['agents', q], queryFn: () => get<AgentRow[]>('/api/admin/agents', { search: q || undefined }) })
+  const [open, setOpen] = useState<string | null>(null)
+  return (
+    <div>
+      <PageHeader title="Agents" subtitle={list.data ? `${list.data.length} agents` : ' '} />
+      <div className="mb-4 sm:w-96"><SearchInput value={search} onChange={setSearch} placeholder="Search name, email, phone or business" /></div>
+      {list.isLoading ? <Loading /> : !list.data?.length ? <div className="card"><Empty icon={<Users className="h-5 w-5" />} title="No agents" /></div> : (
+        <>
+          <div className="card hidden p-0 md:block">
+            <table className="w-full text-[14px]">
+              <thead className="border-b border-ink-200 bg-ink-50/70"><tr><th className="th">Agent</th><th className="th">Joined</th><th className="th text-right">Properties</th><th className="th text-right">Collected (month)</th><th className="th text-right">Fees</th><th className="th">Status</th></tr></thead>
+              <tbody className="divide-y divide-ink-100">
+                {list.data.map((a) => (
+                  <tr key={a.agentId} onClick={() => setOpen(a.agentId)} className="cursor-pointer hover:bg-ink-50/60">
+                    <td className="td"><div className="font-semibold">{a.businessName}</div><div className="text-[12.5px] text-ink-500">{a.fullName} · {a.email}</div></td>
+                    <td className="td whitespace-nowrap text-ink-600">{date(a.joinedAt)}</td>
+                    <td className="td num text-right">{a.stats.properties}</td>
+                    <td className="td num text-right">{kes(a.stats.monthly_gross)}</td>
+                    <td className="td num text-right text-gold-700">{kes(a.stats.monthly_commission)}</td>
+                    <td className="td"><div className="flex gap-1.5">{a.isActive ? <Badge status="active" /> : <Badge status="failed">Suspended</Badge>}{!a.payoutReady && <Badge status="held">No bank</Badge>}</div></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <ul className="space-y-2.5 md:hidden">
+            {list.data.map((a) => (
+              <li key={a.agentId}><button onClick={() => setOpen(a.agentId)} className="card w-full p-4 text-left">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0"><div className="truncate font-bold">{a.businessName}</div><div className="truncate text-[13px] text-ink-500">{a.fullName}</div></div>
+                  {a.isActive ? <Badge status="active" /> : <Badge status="failed">Suspended</Badge>}
+                </div>
+                <div className="mt-2 flex justify-between text-[12.5px] text-ink-600"><span>{plural(a.stats.properties, 'property', 'properties')}</span><span className="num">{kes(a.stats.monthly_gross)} this month</span></div>
+              </button></li>
+            ))}
+          </ul>
+        </>
+      )}
+      <AgentDrawer agentId={open} onClose={() => setOpen(null)} />
+    </div>
+  )
+}
+
+function AgentDrawer({ agentId, onClose }: { agentId: string | null; onClose: () => void }) {
+  const qc = useQueryClient()
+  const q = useQuery({ queryKey: ['agent', agentId], queryFn: () => get<AgentDetail>(`/api/admin/agents/${agentId}`), enabled: !!agentId })
+  const [action, setAction] = useState<'suspend' | 'reset' | 'delete' | null>(null)
+  const [text, setText] = useState('')
+  const refresh = () => { qc.invalidateQueries({ queryKey: ['agents'] }); qc.invalidateQueries({ queryKey: ['agent', agentId] }) }
+  const run = useMutation({
+    mutationFn: async () => {
+      if (action === 'suspend') return api.patch(`/api/admin/agents/${agentId}/deactivate`, { reason: text })
+      if (action === 'reset') return api.post(`/api/admin/agents/${agentId}/reset-password`, { newPassword: text })
+      if (action === 'delete') return api.delete(`/api/admin/agents/${agentId}`)
+    },
+    onSuccess: () => {
+      toast.success(action === 'suspend' ? 'Agent suspended' : action === 'reset' ? 'Password reset' : 'Agent deleted')
+      const wasDelete = action === 'delete'
+      setAction(null); setText(''); refresh()
+      if (wasDelete) onClose()
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  })
+  const reactivate = useMutation({
+    mutationFn: () => api.patch(`/api/admin/agents/${agentId}/reactivate`),
+    onSuccess: () => { toast.success('Agent reactivated'); refresh() },
+    onError: (e) => toast.error(errorMessage(e)),
+  })
+  const d = q.data
+  return (
+    <>
+      <Modal open={!!agentId && !action} onClose={onClose} size="lg" title={d?.agent.businessName ?? 'Agent'} subtitle={d ? `${d.agent.fullName} · joined ${date(d.agent.joinedAt)}` : undefined}>
+        {!d ? <Loading /> : (
+          <div className="space-y-4">
+            {!d.agent.isActive && <div className="rounded-xl bg-bad-50 px-3.5 py-2.5 text-[13.5px] text-bad-700">Suspended{d.agent.deactivationReason ? `: ${d.agent.deactivationReason}` : ''}</div>}
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {[['Properties', d.stats.totalProperties], ['Units', `${d.stats.occupiedUnits}/${d.stats.totalUnits}`], ['Payments', d.stats.totalTransactions], ['Fees earned', kes(d.stats.allTimeCommission)]].map(([l, v]) => (
+                <div key={String(l)} className="rounded-xl bg-ink-50 p-3"><div className="text-[12px] text-ink-500">{l}</div><div className="num font-bold">{v}</div></div>
+              ))}
+            </div>
+            <dl className="grid gap-x-6 gap-y-2.5 text-[13.5px] sm:grid-cols-2">
+              {[['Email', d.agent.email], ['Phone', prettyPhone(d.agent.phone)], ['Office', d.agent.officeLocation], ['National ID', d.agent.idNumber], ['KRA PIN', d.agent.kraPin], ['Last sign-in', d.agent.lastLoginAt ? dateTime(d.agent.lastLoginAt) : '—'],
+                ['Payout bank', d.agent.payout.bank ? `${d.agent.payout.bank.toUpperCase()} · paybill ${d.agent.payout.paybill}` : 'Not set'], ['Account', d.agent.payout.account ? `${d.agent.payout.account} · ${d.agent.payout.accountName ?? ''}` : '—'],
+              ].map(([k, v]) => <div key={k}><dt className="text-[12px] text-ink-500">{k}</dt><dd className="break-words font-medium">{v || '—'}</dd></div>)}
+            </dl>
+            <div className="flex flex-wrap gap-2 border-t border-ink-100 pt-4">
+              {d.agent.isActive
+                ? <Button variant="secondary" icon={<UserX className="h-4 w-4" />} onClick={() => { setAction('suspend'); setText('') }}>Suspend</Button>
+                : <Button variant="secondary" loading={reactivate.isPending} icon={<CheckCircle2 className="h-4 w-4" />} onClick={() => reactivate.mutate()}>Reactivate</Button>}
+              <Button variant="secondary" icon={<KeyRound className="h-4 w-4" />} onClick={() => { setAction('reset'); setText('') }}>Reset password</Button>
+              <Button variant="ghost" className="text-bad-700" icon={<Trash2 className="h-4 w-4" />} onClick={() => { setAction('delete'); setText('') }}>Delete</Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+      <Modal open={!!action} onClose={() => setAction(null)} title={action === 'suspend' ? 'Suspend agent' : action === 'reset' ? 'Reset password' : 'Delete agent'}
+        footer={<><Button variant="secondary" onClick={() => setAction(null)}>Cancel</Button>
+          <Button variant={action === 'reset' ? 'primary' : 'danger'} loading={run.isPending}
+            disabled={action === 'suspend' ? text.trim().length < 3 : action === 'reset' ? text.length < 8 : text !== 'DELETE'} onClick={() => run.mutate()}>
+            {action === 'suspend' ? 'Suspend' : action === 'reset' ? 'Set password' : 'Delete permanently'}</Button></>}>
+        {action === 'suspend' && <Field label="Reason" hint="The agent can't sign in until reactivated."><Input value={text} onChange={(e) => setText(e.target.value)} autoFocus /></Field>}
+        {action === 'reset' && <Field label="New password" hint="At least 8 characters. Share it with the agent securely."><Input type="text" autoComplete="off" value={text} onChange={(e) => setText(e.target.value)} autoFocus /></Field>}
+        {action === 'delete' && <div className="space-y-3"><p className="text-[14px] text-ink-700">This permanently removes the agent and their properties, tenants and records. It can't be undone. Type <b>DELETE</b> to confirm.</p><Input value={text} onChange={(e) => setText(e.target.value)} autoFocus /></div>}
+      </Modal>
+    </>
+  )
+}
+
+// ── All payments ──────────────────────────────────────────────────────────
+
+export function PaymentsPage() {
+  const q = useQuery({ queryKey: ['admin-payments', 200], queryFn: () => get<AdminPayment[]>('/api/admin/payments/recent', { limit: 200 }), refetchInterval: 30_000 })
+  return (
+    <div>
+      <PageHeader title="All payments" subtitle="The latest 200 payments across every agent." />
+      {q.isLoading ? <Loading /> : !q.data?.length ? <div className="card"><Empty title="No payments yet" /></div> : (
+        <div className="card overflow-x-auto p-0">
+          <table className="w-full min-w-[760px] text-[13.5px]">
+            <thead className="border-b border-ink-200 bg-ink-50/70"><tr><th className="th">Date</th><th className="th">Agent</th><th className="th">Unit</th><th className="th">Method</th><th className="th text-right">Amount</th><th className="th text-right">Fee</th><th className="th">Payout</th></tr></thead>
+            <tbody className="divide-y divide-ink-100">
+              {q.data.map((p) => (
+                <tr key={p.id}>
+                  <td className="td whitespace-nowrap text-ink-600">{dateTime(p.created_at)}</td>
+                  <td className="td font-semibold">{p.agent?.business_name}</td>
+                  <td className="td">{p.property?.name} · {p.unit?.unit_number}<div className="text-[12px] text-ink-500">{p.tenant?.full_name}</div></td>
+                  <td className="td">{METHOD[p.payment_method] ?? p.payment_method}<div className="font-mono text-[11.5px] text-ink-500">{p.mpesa_receipt}</div></td>
+                  <td className="td num text-right font-semibold">{kes(p.gross_amount)}</td>
+                  <td className="td num text-right text-gold-700">{kes(p.platform_fee)}</td>
+                  <td className="td"><Badge status={p.payout_status} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ── Admins (super admin) ──────────────────────────────────────────────────
+
+export function AdminsPage() {
+  const role = useAuth((s) => s.user?.role)
+  const [f, setF] = useState({ full_name: '', email: '', phone: '', password: '' })
+  const [err, setErr] = useState<string | null>(null)
+  const create = useMutation({
+    mutationFn: () => post('/api/admin/register-admin', { full_name: f.full_name.trim(), email: f.email.trim(), phone: f.phone ? `+254${f.phone}` : undefined, password: f.password }),
+    onSuccess: () => { toast.success('Admin created'); setF({ full_name: '', email: '', phone: '', password: '' }) },
+    onError: (e) => setErr(errorMessage(e)),
+  })
+  if (role !== 'super_admin') return <Navigate to="/" replace />
+  const submit = () => {
+    setErr(null)
+    if (f.full_name.trim().length < 3) return setErr('Enter the full name')
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(f.email.trim())) return setErr('Enter a valid email')
+    if (f.phone && phoneError(f.phone)) return setErr(phoneError(f.phone))
+    if (f.password.length < 8) return setErr('Password must be at least 8 characters')
+    create.mutate()
+  }
+  return (
+    <div>
+      <PageHeader title="Admins" subtitle="Add someone to help run the platform. Admins can view everything; only super admins change payment settings." />
+      <Card title={<span className="flex items-center gap-2"><ShieldCheck className="h-4 w-4 text-gold-600" />New admin</span>} className="max-w-xl">
+        <div className="space-y-4">
+          <Field label="Full name"><Input value={f.full_name} onChange={(e) => setF({ ...f, full_name: e.target.value })} /></Field>
+          <Field label="Email"><Input type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></Field>
+          <Field label="Phone" optional><PhoneInput value={f.phone} onChange={(v) => setF({ ...f, phone: v })} /></Field>
+          <Field label="Temporary password" hint="At least 8 characters"><Input type="text" autoComplete="off" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></Field>
+          {err && <div className="flex gap-2 rounded-xl bg-bad-50 px-3.5 py-2.5 text-[13.5px] text-bad-700"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />{err}</div>}
+          <div className="flex justify-end"><Button loading={create.isPending} onClick={submit}>Create admin</Button></div>
+        </div>
+      </Card>
+    </div>
+  )
+}

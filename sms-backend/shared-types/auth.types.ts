@@ -20,7 +20,14 @@ export interface RegisterDto {
   email: string
   password: string
   phone: string
-  businessName?: string
+  businessName: string
+  officeLocation?: string | null
+  idNumber?: string | null
+  kraPin?: string | null
+  payoutBank: string
+  payoutPaybill?: string | null
+  payoutAccount: string
+  payoutAccountName: string
 }
 
 export interface LoginResult {

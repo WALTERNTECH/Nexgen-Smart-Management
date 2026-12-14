@@ -4,7 +4,8 @@ import { validate } from '@middleware/validate'
 import { stkLimiter } from '@middleware/rateLimiter'
 import {
   listPayments, createManualPayment, getSummary,
-  initiateStkPush, pollStkStatus, voidPayment, deletePayment
+  initiateStkPush, pollStkStatus, voidPayment, deletePayment,
+  listUnmatched, assignUnmatched,
 } from '@controllers/PaymentController'
 import { manualPaymentSchema, stkPushSchema } from '@shared-types/payment.schemas'
 
@@ -14,6 +15,8 @@ router.use(authenticate)
 router.get('/', listPayments)
 router.post('/manual', validate(manualPaymentSchema), createManualPayment)
 router.get('/summary', getSummary)
+router.get('/unmatched', listUnmatched)
+router.post('/unmatched/:id/assign', assignUnmatched)
 router.patch('/:id/void', voidPayment)
 router.delete('/:id', deletePayment)
 router.post('/stk-push', stkLimiter, validate(stkPushSchema), initiateStkPush)

@@ -38,20 +38,31 @@ export class MaintenanceService {
 
     return Maintenance.findAll({
       where: { ...where, property_id: propertyIds },
-      include: [{ model: Property, as: 'property', attributes: ['id', 'name'] }],
+      include: [{ model: Property, as: 'property', attributes: ['id', 'name'] }, { model: Unit, as: 'unit', attributes: ['id', 'unit_number'] }],
       order: [['created_at', 'DESC']],
+      limit: 500,
     })
   }
 
-  async create(agentId: string, dto: CreateMaintenanceDto): Promise<Maintenance> {
+  async create(agentId: string, userId: string, dto: CreateMaintenanceDto): Promise<Maintenance> {
     await this.assertOwnership(agentId, dto.property_id)
-
+    const amount = Math.round(Number(dto.amount))
+    if (!Number.isFinite(amount) || amount < 1) throw new AppError('Enter the amount spent', 400)
+    const description = String(dto.description ?? '').trim()
+    if (description.length < 2) throw new AppError('Describe the expense', 400)
+    const now = new Date()
+    const month = Number(dto.month) || now.getMonth() + 1
+    const year = Number(dto.year) || now.getFullYear()
+    if (month < 1 || month > 12) throw new AppError('Invalid month', 400)
+    if (dto.unit_id) {
+      const unit = await Unit.findOne({ where: { id: dto.unit_id, property_id: dto.property_id } })
+      if (!unit) throw new AppError('Unit not found on this property', 400)
+    }
     const item = await Maintenance.create({
-      ...dto,
-      created_by: agentId,
+      property_id: dto.property_id, unit_id: dto.unit_id || null, description: description.slice(0, 255),
+      amount, month, year, receipt_url: dto.receipt_url || null, created_by: userId,
     })
-
-    logger.info(`Maintenance item created — propertyId: ${dto.property_id}, amount: ${dto.amount}`)
+    logger.info(`Expense recorded — property ${dto.property_id}, KES ${amount}`)
     return item
   }
 

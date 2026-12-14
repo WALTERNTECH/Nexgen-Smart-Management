@@ -16,7 +16,7 @@ const DEFAULT_SCHEDULE: ReminderSchedule = {
   day1: 1,
   day2: 7,
   day3: 15,
-  channels: ['whatsapp', 'sms'],
+  channels: ['sms'],
 }
 
 @Table({ tableName: 'agents', timestamps: true, underscored: true })
@@ -35,15 +35,33 @@ export class Agent extends Model {
   @Column(DataType.STRING(255))
   declare business_name: string
 
+  /** Town or estate the agency operates from */
+  @Column(DataType.STRING(120))
+  declare office_location: string | null
+
   @Column(DataType.STRING(20))
-  declare kopokopo_till_number: string
+  declare id_number: string | null
 
-  @Column(DataType.STRING(200))
-  declare kopokopo_client_id: string
+  @Column(DataType.STRING(20))
+  declare kra_pin: string | null
 
-  @Column(DataType.STRING(200))
-  declare kopokopo_client_secret: string
+  // ── Where the agent's share of each M-Pesa payment is sent ──────────────
+  /** Bank code from the bank list (e.g. "equity"), or "other" for any other paybill */
+  @Column(DataType.STRING(40))
+  declare payout_bank: string | null
 
+  /** Safaricom paybill that receives the payout (the bank's paybill) */
+  @Column(DataType.STRING(10))
+  declare payout_paybill: string | null
+
+  /** Account number at the bank (the paybill's account reference) */
+  @Column(DataType.STRING(40))
+  declare payout_account: string | null
+
+  @Column(DataType.STRING(120))
+  declare payout_account_name: string | null
+
+  // Legacy fields kept for older rows
   @Column(DataType.STRING(20))
   declare mpesa_number: string
 
@@ -61,13 +79,15 @@ export class Agent extends Model {
   @Column(DataType.TEXT)
   declare reminder_template_sms: string
 
+  /** Management fee the agent charges the owner (deducted on owner statements) */
   @Default(10.00)
   @Column(DataType.DECIMAL(5, 2))
   declare agent_fee_percent: number
 
+  /** Platform fee taken from each M-Pesa payment before the payout */
   @Default(0.50)
   @Column(DataType.DECIMAL(5, 2))
-  declare waltern_fee_percent: number
+  declare platform_fee_percent: number
 
   @Default(5)
   @Column(DataType.INTEGER)

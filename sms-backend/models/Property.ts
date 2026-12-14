@@ -1,6 +1,6 @@
 import {
   Table, Column, Model, DataType, PrimaryKey, Default,
-  AllowNull, ForeignKey, CreatedAt, UpdatedAt,
+  AllowNull, ForeignKey, CreatedAt, UpdatedAt, Unique,
 } from 'sequelize-typescript'
 import { v4 as uuidv4 } from 'uuid'
 import { Agent } from './Agent'
@@ -12,7 +12,7 @@ export enum PaymentMethod {
   DARAJA_MANUAL = 'daraja_manual',
 }
 
-@Table({ tableName: 'properties', timestamps: true, underscored: true })
+@Table({ tableName: 'properties', timestamps: true, underscored: true, indexes: [{ fields: ['agent_id'], name: 'properties_agent' }, { fields: ['owner_id'], name: 'properties_owner' }] })
 export class Property extends Model {
   @PrimaryKey
   @Default(() => uuidv4())
@@ -53,6 +53,46 @@ export class Property extends Model {
   @Default(PaymentMethod.KOPOKOPO)
   @Column(DataType.ENUM(...Object.values(PaymentMethod)))
   declare payment_method: PaymentMethod
+
+  /**
+   * Short code tenants type before the unit number as the M-Pesa account,
+   * e.g. code "SU42" + unit "A1" → account "SU42A1". Unique platform-wide.
+   */
+  @Unique
+  @Column(DataType.STRING(8))
+  declare pay_code: string | null
+
+  /** Day of the month rent is due; a late fee applies after it */
+  @Default(5)
+  @Column(DataType.INTEGER)
+  declare rent_due_day: number
+
+  /** Flat late fee added once a month when rent is unpaid after the due day (0 = off) */
+  @Default(0)
+  @Column(DataType.INTEGER)
+  declare late_fee: number
+
+  /** Water billing: none | metered (KES per unit used) | flat (KES per month) */
+  @Default('none')
+  @Column(DataType.STRING(10))
+  declare water_billing: string
+
+  @Default(0)
+  @Column(DataType.INTEGER)
+  declare water_rate: number
+
+  @Default('none')
+  @Column(DataType.STRING(10))
+  declare electricity_billing: string
+
+  @Default(0)
+  @Column(DataType.INTEGER)
+  declare electricity_rate: number
+
+  /** Monthly service charge per occupied unit (garbage, security...) */
+  @Default(0)
+  @Column(DataType.INTEGER)
+  declare service_charge: number
 
   @Default(true)
   @Column(DataType.BOOLEAN)

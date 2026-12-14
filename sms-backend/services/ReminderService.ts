@@ -1,18 +1,18 @@
 import { Op } from 'sequelize'
-import {
-  Tenant, Unit, Property, Payment, ReminderLog, Agent,
-} from '@models/index'
+import { Tenant, Unit, Property, ReminderLog, Agent } from '@models/index'
 import { ReminderChannel, ReminderStatus, ReminderTrigger } from '@models/ReminderLog'
-import { UnitStatus } from '@models/Unit'
-import { UnitTypeGroup } from '@models/UnitTypeGroup'
 import { NotificationService } from './NotificationService'
 import { AppError } from '@middleware/errorHandler'
 import { logger } from '@config/logger'
+import { billing, parseMonth } from './BillingService'
+import { mpesa } from './MpesaService'
+import { accountFor } from './payCode'
 
 export interface SendReminderInput {
   tenantIds: string[]
   channel: ReminderChannel
   customMessage?: string
+  trigger?: ReminderTrigger
 }
 
 export interface ReminderResult {
@@ -22,210 +22,148 @@ export interface ReminderResult {
   details: Array<{ tenantId: string; status: string; error?: string }>
 }
 
-const DEFAULT_WA_TEMPLATE =
-  'Dear [Tenant Name], this is a reminder that your rent of [Amount Due] ' +
-  'for [Unit Number] at [Property Name] for [Month] is outstanding. ' +
-  'Please pay via M-Pesa Paybill. Thank you.'
+export const DEFAULT_SMS_TEMPLATE =
+  'Dear [Tenant Name], your balance for [Unit Number] at [Property Name] is [Amount Due]. ' +
+  'Pay via M-Pesa Paybill [Paybill], Account [Account]. Thank you.'
 
-const DEFAULT_SMS_TEMPLATE =
-  '[Property Name] - [Unit Number]: Rent [Amount Due] for [Month] is due. ' +
-  'Pay via M-Pesa Paybill. -Waltern Tech'
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+
+function render(template: string, v: Record<string, string>): string {
+  return template
+    .replace(/\[Tenant Name\]/gi, v.tenantName)
+    .replace(/\[Unit Number\]/gi, v.unitNumber)
+    .replace(/\[Property Name\]/gi, v.propertyName)
+    .replace(/\[Amount Due\]/gi, v.amountDue)
+    .replace(/\[Month\]/gi, v.month)
+    .replace(/\[Paybill\]/gi, v.paybill)
+    .replace(/\[Account\]/gi, v.account)
+}
 
 export class ReminderService {
   private notif = new NotificationService()
 
-  /**
-   * Send reminders to specific tenants — triggered manually by agent.
-   */
+  /** Sends to specific tenants of this agent, quoting each tenant's real balance. */
   async send(agentId: string, input: SendReminderInput): Promise<ReminderResult> {
     const agent = await Agent.findByPk(agentId)
     if (!agent) throw new AppError('Agent not found', 404)
-
+    const ids = [...new Set((input.tenantIds ?? []).filter(Boolean))]
+    if (!ids.length) throw new AppError('Choose at least one tenant', 400)
     const result: ReminderResult = { sent: 0, failed: 0, skipped: 0, details: [] }
 
-    for (const tenantId of input.tenantIds) {
-      const tenant = await Tenant.findByPk(tenantId, {
-        include: [{
-          model: Unit, as: 'unit',
-          include: [
-            { model: Property, as: 'property' },
-            { model: UnitTypeGroup, as: 'unit_type_group' },
-          ],
-        }],
-      })
-
-      if (!tenant || !tenant.is_active) {
+    const tenants = await Tenant.findAll({
+      where: { id: ids, is_active: true },
+      include: [{ model: Unit, as: 'unit', required: true,
+        include: [{ model: Property, as: 'property', required: true, where: { agent_id: agentId } }] }],
+    })
+    const found = new Set(tenants.map(t => t.id))
+    for (const id of ids) {
+      if (!found.has(id)) {
         result.skipped++
-        result.details.push({ tenantId, status: 'skipped', error: 'Tenant not found or inactive' })
-        continue
+        result.details.push({ tenantId: id, status: 'skipped', error: 'Tenant not found' })
       }
+    }
+    if (!tenants.length) return result
 
+    const { year, month } = parseMonth()
+    const totals = await billing.tenantTotals({ agentId }, year, month)
+    const config = await mpesa.config().catch(() => null)
+    const paybill = config?.shortcode ?? ''
+    const template = agent.reminder_template_sms?.trim() || DEFAULT_SMS_TEMPLATE
+
+    for (const tenant of tenants) {
       const unit = tenant.unit as Unit
-      const property = unit?.property as Property
-      const group = unit?.unit_type_group as UnitTypeGroup
-
-      if (!unit || !property) {
-        result.skipped++
-        result.details.push({ tenantId, status: 'skipped', error: 'Unit or property not found' })
-        continue
-      }
-
-      // Build message
-      const now = new Date()
-      const monthName = now.toLocaleString('en-KE', { month: 'long', year: 'numeric' })
-      const rentDue = group?.rent_amount ?? property.default_rent
-
-      const template = input.channel === ReminderChannel.SMS
-        ? (agent.reminder_template_sms || DEFAULT_SMS_TEMPLATE)
-        : (agent.reminder_template_wa || DEFAULT_WA_TEMPLATE)
-
-      const message = input.customMessage ?? this.notif.renderTemplate(template, {
+      const property = unit.property as Property
+      const balance = Math.max(totals.get(tenant.id)?.balance ?? 0, 0)
+      const message = input.customMessage?.trim() || render(template, {
         tenantName: tenant.full_name,
         unitNumber: unit.unit_number,
         propertyName: property.name,
-        amountDue: rentDue,
-        month: monthName,
+        amountDue: `KES ${balance.toLocaleString('en-KE')}`,
+        month: `${MONTHS[month - 1]} ${year}`,
+        paybill,
+        account: accountFor(property.pay_code, unit.unit_number),
       })
-
-      // Create log entry first
       const log = await ReminderLog.create({
-        tenant_id: tenantId,
+        tenant_id: tenant.id,
         unit_id: unit.id,
         property_id: property.id,
-        channel: input.channel,
+        channel: ReminderChannel.SMS,
         status: ReminderStatus.PENDING,
-        triggered_by: ReminderTrigger.MANUAL,
-        message_body: message,
+        triggered_by: input.trigger ?? ReminderTrigger.MANUAL,
+        message_body: message.slice(0, 1000),
       })
-
       try {
-        let msgResult
-        // Fall back to SMS if WhatsApp channel is requested but not configured
-        const useWhatsApp = input.channel === ReminderChannel.WHATSAPP
-          && !!(process.env.AT_WHATSAPP_SENDER?.trim())
-        if (useWhatsApp) {
-          msgResult = await this.notif.sendWhatsApp(tenant.phone, message)
-        } else {
-          msgResult = await this.notif.sendSms(tenant.phone, message)
-        }
-
-        await log.update({
-          status: ReminderStatus.DELIVERED,
-          provider_message_id: msgResult.messageId,
-        })
-
+        const sent = await this.notif.sendSms(tenant.phone, message)
+        await log.update({ status: ReminderStatus.DELIVERED, provider_message_id: sent.messageId })
         result.sent++
-        result.details.push({ tenantId, status: 'sent' })
+        result.details.push({ tenantId: tenant.id, status: 'sent' })
       } catch (err) {
         const errorMsg = (err as Error).message
-        await log.update({ status: ReminderStatus.FAILED, error_message: errorMsg })
+        await log.update({ status: ReminderStatus.FAILED, error_message: errorMsg.slice(0, 500) })
         result.failed++
-        result.details.push({ tenantId, status: 'failed', error: errorMsg })
-        logger.error(`Reminder failed for tenant ${tenantId}:`, err)
+        result.details.push({ tenantId: tenant.id, status: 'failed', error: errorMsg })
       }
     }
-
-    logger.info(
-      `Reminders sent — agent: ${agentId}, sent: ${result.sent}, ` +
-      `failed: ${result.failed}, skipped: ${result.skipped}`
-    )
+    logger.info(`Reminders — agent ${agentId}: sent ${result.sent}, failed ${result.failed}, skipped ${result.skipped}`)
     return result
   }
 
   /**
-   * Send reminders to ALL overdue tenants for this agent's properties.
-   * Called by the daily cron job OR manually by the agent.
+   * Reminds every tenant who owes money. Tenants already reminded today are
+   * skipped, so the daily job and the button can't double-message anyone.
    */
-  async sendBulkOverdue(agentId: string, month?: string): Promise<ReminderResult> {
-    const now = new Date()
-    const [year, mon] = month
-      ? month.split('-').map(Number)
-      : [now.getFullYear(), now.getMonth() + 1]
+  async sendBulkOverdue(agentId: string, _month?: string, trigger: ReminderTrigger = ReminderTrigger.MANUAL): Promise<ReminderResult> {
+    const { year, month } = parseMonth()
+    await billing.ensureCharges({ agentId }, year, month)
+    const totals = await billing.tenantTotals({ agentId }, year, month)
+    const owing = [...totals.entries()].filter(([, t]) => t.balance > 0).map(([id]) => id)
+    if (!owing.length) return { sent: 0, failed: 0, skipped: 0, details: [] }
 
-    const agent = await Agent.findByPk(agentId)
-    if (!agent) throw new AppError('Agent not found', 404)
-
-    // Get all occupied units for this agent
-    const properties = await Property.findAll({
-      where: { agent_id: agent.id, is_active: true },
+    const since = new Date(Date.now() - 20 * 3600_000)
+    const recent = await ReminderLog.findAll({
+      where: { tenant_id: owing, created_at: { [Op.gte]: since }, status: { [Op.ne]: ReminderStatus.FAILED } },
+      attributes: ['tenant_id'],
     })
-    const propertyIds = properties.map(p => p.id)
-
-    const occupiedUnits = await Unit.findAll({
-      where: { property_id: propertyIds, status: UnitStatus.OCCUPIED },
-      include: [{ model: Tenant, as: 'tenants', where: { is_active: true }, required: true }],
-    })
-
-    // Find which units have NOT paid this month
-    const paidUnitIds = (await Payment.findAll({
-      where: { agent_id: agent.id, month: mon, year },
-      attributes: ['unit_id'],
-    })).map(p => p.unit_id)
-
-    const overdueUnits = occupiedUnits.filter(u => !paidUnitIds.includes(u.id))
-
-    if (overdueUnits.length === 0) {
-      logger.info(`Bulk reminder — no overdue tenants for agent ${agentId} in ${mon}/${year}`)
-      return { sent: 0, failed: 0, skipped: 0, details: [] }
-    }
-
-    // Collect all overdue tenant IDs
-    const tenantIds = overdueUnits.flatMap(u =>
-      ((u.tenants as Tenant[]) ?? []).map(t => t.id)
-    )
-
-    // Channel selection — prefer agent setting, but fall back to SMS
-    // if WhatsApp is preferred but AT_WHATSAPP_SENDER is not configured.
-    // This way reminders always go out even if WhatsApp isn't approved yet.
-    const schedule = agent.reminder_schedule as { channels?: string[] }
-    const whatsAppConfigured = !!(process.env.AT_WHATSAPP_SENDER?.trim())
-    const prefersWhatsApp = !schedule?.channels?.includes('sms')
-    const channel = (prefersWhatsApp && whatsAppConfigured)
-      ? ReminderChannel.WHATSAPP
-      : ReminderChannel.SMS
-
-    logger.info(`Bulk reminder — ${tenantIds.length} overdue tenants, channel: ${channel}`)
-    return this.send(agentId, { tenantIds, channel })
+    const done = new Set(recent.map(r => r.tenant_id))
+    const due = owing.filter(id => !done.has(id)).slice(0, 150)
+    if (!due.length) return { sent: 0, failed: 0, skipped: owing.length, details: [] }
+    const res = await this.send(agentId, { tenantIds: due, channel: ReminderChannel.SMS, trigger })
+    res.skipped += owing.length - due.length
+    return res
   }
 
-  /**
-   * Get reminder logs — for agent dashboard history view.
-   */
   async logs(agentId: string, filters: Record<string, unknown>): Promise<ReminderLog[]> {
-    const properties = await Property.findAll({ where: { agent_id: agentId } })
-    const propertyIds = properties.map(p => p.id)
-
-    const where: Record<string, unknown> = { property_id: propertyIds }
-    if (filters.status) where['status'] = filters.status
-    if (filters.channel) where['channel'] = filters.channel
-
+    const where: Record<string, unknown> = {}
+    if (filters.status) where.status = filters.status
+    if (filters.channel) where.channel = filters.channel
     return ReminderLog.findAll({
       where,
       include: [
+        { model: Property, as: 'property', attributes: [], where: { agent_id: agentId }, required: true },
         { model: Tenant, as: 'tenant', attributes: ['id', 'full_name', 'phone'] },
         { model: Unit, as: 'unit', attributes: ['id', 'unit_number'] },
       ],
       order: [['created_at', 'DESC']],
-      limit: 100,
+      limit: 200,
     })
   }
 
-  /**
-   * Retry a failed reminder.
-   */
-  async retry(agentId: string, logId: string): Promise<ReminderResult> {
+  private async ownedLog(agentId: string, logId: string): Promise<ReminderLog> {
     const log = await ReminderLog.findByPk(logId, {
-      include: [{ model: Tenant, as: 'tenant' }],
+      include: [{ model: Property, as: 'property', attributes: ['agent_id'] }],
     })
-    if (!log) throw new AppError('Reminder log not found', 404)
-    if (log.status !== ReminderStatus.FAILED) {
-      throw new AppError('Only failed reminders can be retried', 400)
-    }
+    if (!log || (log.property as Property | undefined)?.agent_id !== agentId) throw new AppError('Reminder not found', 404)
+    return log
+  }
 
-    const tenant = log.tenant as Tenant
-    return this.send(agentId, {
-      tenantIds: [tenant.id],
-      channel: log.channel,
-    })
+  async retry(agentId: string, logId: string): Promise<ReminderResult> {
+    const log = await this.ownedLog(agentId, logId)
+    if (log.status !== ReminderStatus.FAILED) throw new AppError('Only failed reminders can be retried', 400)
+    return this.send(agentId, { tenantIds: [log.tenant_id], channel: ReminderChannel.SMS })
+  }
+
+  async deleteLog(agentId: string, logId: string): Promise<void> {
+    const log = await this.ownedLog(agentId, logId)
+    await log.destroy()
   }
 }

@@ -46,7 +46,7 @@ export class OwnerReport extends Model {
 
   @AllowNull(false)
   @Column(DataType.INTEGER)
-  declare waltern_fee_total: number
+  declare platform_fee_total: number
 
   @AllowNull(false)
   @Column(DataType.INTEGER)

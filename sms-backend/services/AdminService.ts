@@ -4,92 +4,91 @@ import { UserRole } from '@shared-types/auth.types'
 import { AppError } from '@middleware/errorHandler'
 import { logger } from '@config/logger'
 import { forgetActiveStatus } from '@middleware/authenticate'
+import { QueryTypes } from 'sequelize'
+import { sequelize, DB_SCHEMA } from '@config/db'
 
 export class AdminService {
 
+  /**
+   * One query for the whole platform: this month's money, payouts, and the
+   * counts that matter. Works the same with 10 agents or 10,000.
+   */
   async platformSummary(month?: string): Promise<object> {
     const now = new Date()
-    const [year, mon] = month
-      ? month.split('-').map(Number)
-      : [now.getFullYear(), now.getMonth() + 1]
-
-    const [
-      totalAgents, totalProperties, totalUnits, occupiedUnits,
-      monthlyPayments, allTimePayments,
-    ] = await Promise.all([
-      User.count({ where: { role: UserRole.AGENT } }),
-      Property.count({ where: { is_active: true } }),
-      Unit.count(),
-      Unit.count({ where: { status: 'occupied' } }),
-      Payment.findAll({ where: { month: mon, year, is_voided: false } }),
-      Payment.findAll({ where: { is_voided: false }, attributes: ['waltern_fee'] }),
-    ])
-
-    const monthlyGross = monthlyPayments.reduce((s, p) => s + p.gross_amount, 0)
-    const monthlyCommission = monthlyPayments.reduce((s, p) => s + p.waltern_fee, 0)
-    const allTimeCommission = allTimePayments.reduce((s: number, p) => s + p.waltern_fee, 0)
-
+    const [year, mon] = month ? month.split('-').map(Number) : [now.getFullYear(), now.getMonth() + 1]
+    const S = `"${DB_SCHEMA}"`
+    const [row] = await sequelize.query<Record<string, string | number>>(`
+      SELECT
+        (SELECT count(*) FROM ${S}.users WHERE role = 'agent') AS agents,
+        (SELECT count(*) FROM ${S}.users WHERE role = 'agent' AND is_active) AS active_agents,
+        (SELECT count(*) FROM ${S}.properties WHERE is_active) AS properties,
+        (SELECT count(*) FROM ${S}.units) AS units,
+        (SELECT count(*) FROM ${S}.units WHERE status = 'occupied') AS occupied,
+        (SELECT count(*) FROM ${S}.tenants WHERE is_active) AS tenants,
+        COALESCE(sum(p.gross_amount), 0) AS gross,
+        COALESCE(sum(p.platform_fee), 0) AS fees,
+        count(p.id) AS transactions,
+        COALESCE(sum(p.agent_amount) FILTER (WHERE p.payout_status = 'sent'), 0) AS paid_out,
+        (SELECT COALESCE(sum(platform_fee), 0) FROM ${S}.payments WHERE NOT is_voided) AS all_time_fees,
+        (SELECT count(*) FROM ${S}.payments WHERE NOT is_voided AND payout_status IN ('failed', 'held')) AS payouts_attention,
+        (SELECT count(*) FROM ${S}.payments WHERE NOT is_voided AND payout_status IN ('pending', 'processing')) AS payouts_in_flight,
+        (SELECT count(*) FROM ${S}.suspense_payments WHERE status = 'open') AS unmatched
+      FROM ${S}.payments p
+      WHERE NOT p.is_voided AND p.month = :mon AND p.year = :year`,
+      { replacements: { mon, year }, type: QueryTypes.SELECT })
+    const n = (k: string) => Number(row?.[k] ?? 0)
     return {
       period: { month: mon, year },
-      agents: { total: totalAgents },
-      properties: { total: totalProperties },
-      units: { total: totalUnits, occupied: occupiedUnits, vacant: totalUnits - occupiedUnits },
+      agents: { total: n('agents'), active: n('active_agents') },
+      properties: { total: n('properties') },
+      units: { total: n('units'), occupied: n('occupied'), vacant: n('units') - n('occupied') },
+      tenants: { total: n('tenants') },
       financials: {
-        monthly_gross: monthlyGross,
-        monthly_commission: monthlyCommission,
-        all_time_commission: allTimeCommission,
-        transaction_count: monthlyPayments.length,
+        monthly_gross: n('gross'),
+        monthly_commission: n('fees'),
+        all_time_commission: n('all_time_fees'),
+        transaction_count: n('transactions'),
+        paid_out: n('paid_out'),
       },
+      payouts: { attention: n('payouts_attention'), in_flight: n('payouts_in_flight'), unmatched: n('unmatched') },
     }
   }
 
-  async listAgents(month?: string): Promise<object[]> {
+  /** Agents with this month's figures, newest first, searchable and paged. */
+  async listAgents(month?: string, opts: { search?: string; page?: number; pageSize?: number } = {}): Promise<object[]> {
     const now = new Date()
-    const [year, mon] = month
-      ? month.split('-').map(Number)
-      : [now.getFullYear(), now.getMonth() + 1]
-
-    const users = await User.findAll({
-      where: { role: UserRole.AGENT },
-      include: [{ model: Agent, as: 'agent' }],
-      order: [['created_at', 'DESC']],
-    })
-
-    const result = await Promise.all(users.map(async (user: User) => {
-      const agent = user.agent as Agent | undefined
-      if (!agent) return null
-
-      const [properties, payments] = await Promise.all([
-        Property.count({ where: { agent_id: agent.id, is_active: true } }),
-        Payment.findAll({
-          where: { agent_id: agent.id, month: mon, year, is_voided: false },
-          attributes: ['gross_amount', 'waltern_fee'],
-        }),
-      ])
-
-      const monthlyGross = payments.reduce((s, p) => s + p.gross_amount, 0)
-      const monthlyCommission = payments.reduce((s, p) => s + p.waltern_fee, 0)
-
-      return {
-        userId: user.id,
-        agentId: agent.id,
-        fullName: user.full_name,
-        email: user.email,
-        phone: user.phone,
-        businessName: agent.business_name,
-        paybillNumber: agent.paybill_number,
-        isActive: user.is_active,
-        joinedAt: user.created_at,
-        stats: {
-          properties,
-          transactions: payments.length,
-          monthly_gross: monthlyGross,
-          monthly_commission: monthlyCommission,
-        },
-      }
+    const [year, mon] = month ? month.split('-').map(Number) : [now.getFullYear(), now.getMonth() + 1]
+    const S = `"${DB_SCHEMA}"`
+    const pageSize = Math.min(Math.max(Number(opts.pageSize) || 200, 1), 500)
+    const offset = (Math.max(Number(opts.page) || 1, 1) - 1) * pageSize
+    const search = opts.search?.trim() ? `%${opts.search.trim()}%` : null
+    const rows = await sequelize.query<Record<string, unknown>>(`
+      SELECT u.id AS "userId", a.id AS "agentId", u.full_name AS "fullName", u.email, u.phone,
+             a.business_name AS "businessName", a.payout_bank AS "payoutBank",
+             (a.payout_paybill IS NOT NULL AND a.payout_account IS NOT NULL) AS "payoutReady",
+             u.is_active AS "isActive", u.created_at AS "joinedAt",
+             (SELECT count(*) FROM ${S}.properties p WHERE p.agent_id = a.id AND p.is_active)::int AS properties,
+             COALESCE(m.transactions, 0)::int AS transactions,
+             COALESCE(m.gross, 0)::bigint AS monthly_gross,
+             COALESCE(m.fees, 0)::bigint AS monthly_commission
+      FROM ${S}.users u
+      JOIN ${S}.agents a ON a.user_id = u.id
+      LEFT JOIN (
+        SELECT agent_id, count(*) AS transactions, sum(gross_amount) AS gross, sum(platform_fee) AS fees
+        FROM ${S}.payments WHERE NOT is_voided AND month = :mon AND year = :year GROUP BY agent_id
+      ) m ON m.agent_id = a.id
+      WHERE u.role = 'agent'
+        AND (CAST(:search AS text) IS NULL OR u.full_name ILIKE :search OR u.email ILIKE :search OR u.phone ILIKE :search OR a.business_name ILIKE :search)
+      ORDER BY u.created_at DESC
+      LIMIT :limit OFFSET :offset`,
+      { replacements: { mon, year, search, limit: pageSize, offset }, type: QueryTypes.SELECT })
+    return rows.map(r => ({
+      ...r,
+      stats: {
+        properties: Number(r.properties), transactions: Number(r.transactions),
+        monthly_gross: Number(r.monthly_gross), monthly_commission: Number(r.monthly_commission),
+      },
     }))
-
-    return result.filter(Boolean) as object[]
   }
 
   async agentCommission(agentId: string, month?: string): Promise<object> {
@@ -116,7 +115,7 @@ export class AdminService {
     })
 
     const totalGross = payments.reduce((s, p) => s + p.gross_amount, 0)
-    const totalCommission = payments.reduce((s, p) => s + p.waltern_fee, 0)
+    const totalCommission = payments.reduce((s, p) => s + p.platform_fee, 0)
 
     return {
       agent: {
@@ -263,7 +262,7 @@ export class AdminService {
         include: [{ model: Unit, as: 'units', attributes: ['id', 'status'] }],
       }),
       Payment.count({ where: { agent_id: agentId, is_voided: false } }),
-      Payment.sum('waltern_fee', { where: { agent_id: agentId, is_voided: false } }),
+      Payment.sum('platform_fee', { where: { agent_id: agentId, is_voided: false } }),
     ])
 
     return {
@@ -273,7 +272,11 @@ export class AdminService {
         email: user?.email,
         phone: user?.phone,
         businessName: agent.business_name,
-        paybillNumber: agent.paybill_number,
+        officeLocation: agent.office_location,
+        idNumber: agent.id_number,
+        kraPin: agent.kra_pin,
+        payout: { bank: agent.payout_bank, paybill: agent.payout_paybill, account: agent.payout_account, accountName: agent.payout_account_name },
+        platformFeePercent: Number(agent.platform_fee_percent),
         isActive: user?.is_active,
         joinedAt: user?.created_at,
         lastLoginAt: (user as any)?.last_login_at,
@@ -378,7 +381,7 @@ export class AdminService {
       meta: `Agent: ${(p.agent as any)?.business_name ?? '—'}`,
       timestamp: p.created_at,
       amount: p.gross_amount,
-      fee: p.waltern_fee,
+      fee: p.platform_fee,
     }))
 
     const registrationEvents = recentUsers.map((u: any) => ({
@@ -441,7 +444,7 @@ export class AdminService {
   async deleteAgent(agentId: string): Promise<void> {
     const {
       Agent, User, Property, Unit, UnitTypeGroup, Tenant, Maintenance,
-      Payment, Owner, StkRequest, OwnerReport, ReminderLog,
+      Payment, Owner, StkRequest, OwnerReport, ReminderLog, Charge, MeterReading, SuspensePayment,
     } = require('@models/index')
     const { sequelize } = require('@config/db')
 
@@ -467,6 +470,10 @@ export class AdminService {
       }
       if (user) await Maintenance.destroy({ where: { created_by: user.id }, ...t })
       await StkRequest.destroy({ where: { agent_id: agentId }, ...t })
+      if (propertyIds.length) await MeterReading.destroy({ where: { property_id: propertyIds }, ...t })
+      await Charge.destroy({ where: { agent_id: agentId }, ...t })
+      // Unmatched-payment records are kept for the paybill's books, detached from the agent
+      await SuspensePayment.update({ agent_id: null, payment_id: null }, { where: { agent_id: agentId }, ...t })
       await Payment.destroy({ where: { agent_id: agentId }, ...t })
       if (unitIds.length) await Tenant.destroy({ where: { unit_id: unitIds }, ...t })
       if (propertyIds.length) {

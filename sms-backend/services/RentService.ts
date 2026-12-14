@@ -59,12 +59,36 @@ export class RentService {
    * Creates a new rent tier (e.g. "Bedsitter — 20 units @ KES 30") and
    * auto-generates the units assigned to it. Owner-only.
    */
+  /** Unit numbers like A1, A2… — refuses numbers that already exist (they are the M-Pesa account). */
+  private async createUnits(propertyId: string, groupId: string, count: number, prefixIn: string, start: number): Promise<void> {
+    const prefix = String(prefixIn ?? '').trim().slice(0, 12)
+    if (!Number.isInteger(count) || count < 1 || count > 200) throw new AppError('Add between 1 and 200 units at a time', 400)
+    if (!Number.isInteger(start) || start < 0 || start > 99999) throw new AppError('Starting number must be 0 or more', 400)
+    const names = Array.from({ length: count }, (_, i) => `${prefix}${start + i}`)
+    const norm = (v: string) => v.toUpperCase().replace(/[^A-Z0-9]/g, '')
+    const existing = await Unit.findAll({ where: { property_id: propertyId }, attributes: ['unit_number'] })
+    const taken = new Set(existing.map(u => norm(u.unit_number)))
+    const clash = names.find(n => taken.has(norm(n)))
+    if (clash) throw new AppError(`Unit ${clash} already exists in this property — use another prefix or starting number`, 400)
+    await Unit.bulkCreate(names.map(unit_number => ({ property_id: propertyId, unit_type_group_id: groupId, unit_number, status: UnitStatus.VACANT })))
+  }
+
+  /** Adds more units to an existing tier. */
+  async addUnits(userId: string, groupId: string, dto: { count: number; prefix?: string; starting_number?: number }): Promise<UnitTypeGroup> {
+    const group = await UnitTypeGroup.findByPk(groupId)
+    if (!group) throw new AppError('Rent tier not found', 404)
+    await this.assertCanManageRent(userId, group.property_id)
+    await this.createUnits(group.property_id, group.id, Number(dto.count), dto.prefix ?? '', Number(dto.starting_number ?? 1))
+    return group
+  }
+
   async createUnitTypeGroup(
     userId: string,
     propertyId: string,
     dto: CreateUnitTypeGroupDto
   ): Promise<UnitTypeGroup> {
     await this.assertCanManageRent(userId, propertyId)
+    if (!String(dto.name ?? '').trim()) throw new AppError('Name the unit type, e.g. Bedsitter', 400)
 
     if (dto.rent_amount < 0) throw new AppError('Rent amount cannot be negative', 400)
     if (dto.unit_count < 1 || dto.unit_count > 200) {
@@ -79,18 +103,12 @@ export class RentService {
     })
 
     // Auto-generate units for this tier
-    const prefix = dto.unit_prefix ?? dto.name
-    const start = dto.starting_number ?? 1
-    const units = []
-    for (let i = 0; i < dto.unit_count; i++) {
-      units.push({
-        property_id: propertyId,
-        unit_type_group_id: group.id,
-        unit_number: `${prefix} ${start + i}`,
-        status: UnitStatus.VACANT,
-      })
+    try {
+      await this.createUnits(propertyId, group.id, dto.unit_count, dto.unit_prefix ?? dto.name, dto.starting_number ?? 1)
+    } catch (err) {
+      await group.destroy()
+      throw err
     }
-    await Unit.bulkCreate(units)
 
     logger.info(
       `UnitTypeGroup created — property: ${propertyId}, name: ${dto.name}, ` +
@@ -124,7 +142,8 @@ export class RentService {
   }
 
   /** List all rent tiers for a property — owner or agent can view */
-  async listUnitTypeGroups(propertyId: string): Promise<UnitTypeGroup[]> {
+  async listUnitTypeGroups(userId: string, propertyId: string): Promise<UnitTypeGroup[]> {
+    await this.assertCanManageRent(userId, propertyId)
     return UnitTypeGroup.findAll({
       where: { property_id: propertyId },
       order: [['sort_order', 'ASC'], ['created_at', 'ASC']],

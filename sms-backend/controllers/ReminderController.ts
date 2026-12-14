@@ -62,10 +62,7 @@ export async function retryReminder(req: Request, res: Response, next: NextFunct
 /** DELETE /api/reminders/logs/:logId — delete a single reminder log entry */
 export async function deleteLog(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const { ReminderLog } = await import('@models/index')
-    const log = await ReminderLog.findByPk(req.params.logId)
-    if (!log) { res.status(404).json({ success: false, message: 'Log not found' }); return }
-    await log.destroy()
+    await svc.deleteLog(req.user!.agentId!, req.params.logId)
     res.json({ success: true, message: 'Log deleted' })
   } catch (err) { next(err) }
 }

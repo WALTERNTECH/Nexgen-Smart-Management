@@ -2,7 +2,8 @@ import { Router, Request, Response, NextFunction } from 'express'
 import crypto from 'crypto'
 import { runReminders } from '../jobs/reminderCron'
 import { runReports } from '../jobs/reportCron'
-import { runB2CRetry } from '../jobs/b2cRetryCron'
+import { runPayouts } from '../jobs/payoutCron'
+import { billing } from '@services/BillingService'
 import { kvPurgeExpired, redisGet } from '@config/redis'
 import { logger } from '@config/logger'
 
@@ -46,9 +47,13 @@ function job(name: string, fn: () => Promise<unknown>) {
 router.use(requireCronSecret)
 router.all('/reminders', job('reminders', runReminders))
 router.all('/reports', job('reports', runReports))
-router.all('/b2c-retry', job('b2c-retry', async () => {
-  await runB2CRetry()
+const payouts = job('payouts', async () => {
+  const result = await runPayouts()
   await kvPurgeExpired()
-}))
+  return result
+})
+router.all('/payouts', payouts)
+router.all('/b2c-retry', payouts) // old name, still called by the scheduler
+router.all('/billing', job('billing', () => billing.runDaily()))
 
 export default router

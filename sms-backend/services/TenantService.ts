@@ -1,3 +1,4 @@
+import { Op, WhereOptions } from 'sequelize'
 import { Tenant, Unit, Property, Payment } from '@models/index'
 import { pick } from './pick'
 import { UnitStatus } from '@models/Unit'
@@ -5,15 +6,22 @@ import { AppError } from '@middleware/errorHandler'
 import { logger } from '@config/logger'
 import bcrypt from 'bcrypt'
 import crypto from 'crypto'
+import { requireKePhone, toKePhone } from './phone'
+import { billing, parseMonth } from './BillingService'
+import { sequelize } from '@config/db'
 
 export interface CreateTenantDto {
   unit_id: string
   full_name: string
   phone: string
-  national_id?: string
+  email?: string | null
+  national_id?: string | null
+  emergency_contact?: string | null
   lease_start: string
+  lease_end?: string | null
   deposit_amount?: number
   deposit_paid?: boolean
+  opening_balance?: number
 }
 
 export interface TenantCreateResult {
@@ -21,126 +29,176 @@ export interface TenantCreateResult {
   temporaryPassword: string
 }
 
+const isDate = (v: unknown) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v))
+
+function cleanTenantInput(dto: Partial<CreateTenantDto>, creating: boolean): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  if (dto.full_name !== undefined || creating) {
+    const name = String(dto.full_name ?? '').trim()
+    if (name.length < 3) throw new AppError("Enter the tenant's full name", 400)
+    out.full_name = name.slice(0, 120)
+  }
+  if (dto.phone !== undefined || creating) out.phone = requireKePhone(dto.phone, "Tenant's phone")
+  if (dto.email !== undefined) {
+    const email = String(dto.email ?? '').trim().toLowerCase()
+    if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new AppError('Enter a valid email address', 400)
+    out.email = email || null
+  }
+  if (dto.national_id !== undefined) {
+    const id = String(dto.national_id ?? '').trim()
+    if (id && !/^[0-9A-Za-z]{5,12}$/.test(id)) throw new AppError('ID / passport number looks wrong', 400)
+    out.national_id = id || null
+  }
+  if (dto.emergency_contact !== undefined) out.emergency_contact = String(dto.emergency_contact ?? '').trim().slice(0, 120) || null
+  if (dto.lease_start !== undefined || creating) {
+    if (!isDate(dto.lease_start)) throw new AppError('Enter the move-in date', 400)
+    out.lease_start = dto.lease_start
+  }
+  if (dto.lease_end !== undefined) {
+    if (dto.lease_end && !isDate(dto.lease_end)) throw new AppError('Enter a valid lease end date', 400)
+    out.lease_end = dto.lease_end || null
+  }
+  for (const k of ['deposit_amount', 'opening_balance'] as const) {
+    if (dto[k] !== undefined && dto[k] !== null && String(dto[k]) !== '') {
+      const n = Math.round(Number(dto[k]))
+      if (!Number.isFinite(n) || n < 0 || n > 10_000_000) throw new AppError(`${k === 'deposit_amount' ? 'Deposit' : 'Opening balance'} must be 0 or more`, 400)
+      out[k] = n
+    }
+  }
+  if (dto.deposit_paid !== undefined) out.deposit_paid = !!dto.deposit_paid
+  if (out.lease_start && out.lease_end && String(out.lease_end) < String(out.lease_start)) {
+    throw new AppError('Lease end must be after the move-in date', 400)
+  }
+  return out
+}
+
 export class TenantService {
   private async assertAgentOwnsUnit(agentId: string, unitId: string): Promise<Unit> {
-    const unit = await Unit.findByPk(unitId, {
-      include: [{ model: Property, as: 'property' }],
-    })
-    if (!unit) throw new AppError('Unit not found', 404)
-    if ((unit.property as Property).agent_id !== agentId) {
-      throw new AppError('Access denied', 403)
-    }
+    const unit = await Unit.findByPk(unitId, { include: [{ model: Property, as: 'property' }] })
+    if (!unit || (unit.property as Property).agent_id !== agentId) throw new AppError('Unit not found', 404)
     return unit
   }
 
-  async list(agentId: string, filters: Record<string, unknown>): Promise<Tenant[]> {
-    const agentProperties = await Property.findAll({
-      where: { agent_id: agentId },
-      attributes: ['id'],
+  /**
+   * Tenants of this agent. Filters: status (active|former|all), propertyId,
+   * search (name, phone, unit). Sort: recent (latest move-in first, default),
+   * earliest, name. Paged when page is given.
+   */
+  async list(agentId: string, f: Record<string, unknown>) {
+    const where: Record<string | symbol, unknown> = {}
+    const status = String(f.status ?? (f.isActive === 'false' ? 'former' : f.isActive === 'true' ? 'active' : 'active'))
+    if (status === 'active') where.is_active = true
+    else if (status === 'former') where.is_active = false
+    const search = typeof f.search === 'string' ? f.search.trim() : ''
+    if (search) {
+      const phone = toKePhone(search)
+      where[Op.or] = [
+        { full_name: { [Op.iLike]: `%${search}%` } },
+        { phone: { [Op.iLike]: `%${phone ?? search}%` } },
+        { '$unit.unit_number$': { [Op.iLike]: `%${search}%` } },
+      ]
+    }
+    const propertyWhere: Record<string, unknown> = { agent_id: agentId }
+    if (f.propertyId) propertyWhere.id = f.propertyId
+    const sort = String(f.sort ?? 'recent')
+    const order: Array<[string, string]> = sort === 'earliest' ? [['lease_start', 'ASC'], ['created_at', 'ASC']]
+      : sort === 'name' ? [['full_name', 'ASC']]
+      : [['lease_start', 'DESC'], ['created_at', 'DESC']]
+    const paged = f.page !== undefined
+    const pageSize = Math.min(Math.max(Number(f.pageSize) || 50, 1), 500)
+    const page = Math.max(Number(f.page) || 1, 1)
+    const { rows, count } = await Tenant.findAndCountAll({
+      where: where as WhereOptions,
+      include: [{
+        model: Unit, as: 'unit', required: true, attributes: ['id', 'unit_number', 'property_id'],
+        include: [{ model: Property, as: 'property', required: true, where: propertyWhere, attributes: ['id', 'name', 'pay_code'] }],
+      }],
+      order,
+      subQuery: false,
+      ...(paged ? { limit: pageSize, offset: (page - 1) * pageSize } : { limit: 2000 }),
     })
-    const propertyIds = agentProperties.map((p) => p.id)
-    const agentUnits = await Unit.findAll({
-      where: { property_id: propertyIds },
-      attributes: ['id'],
-    })
-    const unitIds = agentUnits.map((u) => u.id)
-    const where: Record<string, unknown> = { unit_id: unitIds }
-    if (filters.isActive !== undefined) where['is_active'] = filters.isActive === 'true'
-    return Tenant.findAll({
-      where,
-      attributes: { exclude: ["password_hash"] },
-      include: [
-        {
-          model: Unit,
-          as: 'unit',
-          include: [{ model: Property, as: 'property', attributes: ['id', 'name'] }],
-        },
-      ],
-      order: [['full_name', 'ASC']],
-    })
+    // Current balances for the active tenants on this page
+    const { year, month } = parseMonth()
+    const active = rows.filter(t => t.is_active).map(t => t.id)
+    const totals = active.length ? await billing.tenantTotals({ agentId }, year, month) : new Map()
+    const data = rows.map(t => ({
+      ...(t.toJSON() as Record<string, unknown>),
+      balance: t.is_active ? Math.max(totals.get(t.id)?.balance ?? 0, 0) : null,
+    }))
+    return { rows: data, meta: { page, pageSize: paged ? pageSize : count, total: count } }
   }
 
-  /**
-   * Creates a tenant AND generates a temporary password for mobile app login.
-   * The agent sees this password once (in the API response) to share with
-   * the tenant manually (WhatsApp, SMS, in person). Tenant is forced to
-   * change it on first mobile login via must_change_password flag.
-   */
   async create(agentId: string, dto: CreateTenantDto): Promise<TenantCreateResult> {
     const unit = await this.assertAgentOwnsUnit(agentId, dto.unit_id)
-    if (unit.status === UnitStatus.OCCUPIED) {
-      throw new AppError('Unit is already occupied — vacate existing tenant first', 400)
-    }
-
-    // Generate a simple, readable temporary password (6 digits)
+    const values = cleanTenantInput(dto, true)
     const temporaryPassword = crypto.randomInt(100000, 999999).toString()
-    const password_hash = await bcrypt.hash(temporaryPassword, 12)
-
-    const tenant = await Tenant.create({
-      ...dto,
-      is_active: true,
-      password_hash,
-      must_change_password: true,
+    const password_hash = await bcrypt.hash(temporaryPassword, 10)
+    const tenant = await sequelize.transaction(async (transaction) => {
+      // Lock the unit row so two people can't move into the same unit at once
+      const locked = await Unit.findByPk(unit.id, { transaction, lock: transaction.LOCK.UPDATE })
+      if (locked?.status === UnitStatus.OCCUPIED) {
+        throw new AppError('This unit is already occupied — move the current tenant out first', 400)
+      }
+      const created = await Tenant.create({
+        ...values,
+        unit_id: unit.id,
+        is_active: true,
+        password_hash,
+        must_change_password: true,
+      }, { transaction })
+      await Unit.update({ status: UnitStatus.OCCUPIED }, { where: { id: unit.id }, transaction })
+      return created
     })
-    await unit.update({ status: UnitStatus.OCCUPIED })
-
-    logger.info(`Tenant created — unitId: ${dto.unit_id}, tenantId: ${tenant.id}`)
+    // Bill from the start: this month's rent (and opening balance) right away
+    const { year, month } = parseMonth()
+    await billing.ensureCharges({ tenantId: tenant.id }, year, month).catch(err => logger.error('Initial billing failed', err))
+    logger.info(`Tenant created — unit ${unit.id}, tenant ${tenant.id}`)
     return { tenant, temporaryPassword }
   }
 
   async get(agentId: string, id: string): Promise<Tenant> {
     const tenant = await Tenant.findByPk(id, {
-      attributes: { exclude: ["password_hash"] },
       include: [
-        {
-          model: Unit,
-          as: 'unit',
-          include: [{ model: Property, as: 'property' }],
-        },
-        { model: Payment, as: 'payments', limit: 6, order: [['created_at', 'DESC']] },
+        { model: Unit, as: 'unit', include: [{ model: Property, as: 'property' }] },
+        { model: Payment, as: 'payments', separate: true, limit: 12, order: [['created_at', 'DESC']] },
       ],
     })
-    if (!tenant) throw new AppError('Tenant not found', 404)
-    const property = (tenant.unit as Unit).property as Property
-    if (property.agent_id !== agentId) throw new AppError('Access denied', 403)
+    if (!tenant || ((tenant.unit as Unit).property as Property).agent_id !== agentId) throw new AppError('Tenant not found', 404)
     return tenant
   }
 
   async update(agentId: string, id: string, data: Partial<CreateTenantDto>): Promise<Tenant> {
-    const tenant = await Tenant.findByPk(id, {
-      include: [{ model: Unit, as: 'unit', include: [{ model: Property, as: 'property' }] }],
-    })
-    if (!tenant) throw new AppError('Tenant not found', 404)
-    const property = (tenant.unit as Unit).property as Property
-    if (property.agent_id !== agentId) throw new AppError('Access denied', 403)
-    await tenant.update(pick(data, ['full_name', 'phone', 'national_id', 'lease_start', 'lease_end', 'deposit_amount', 'deposit_paid'] as const))
+    const tenant = await this.get(agentId, id)
+    const allowed = pick(data, ['full_name', 'phone', 'email', 'national_id', 'emergency_contact', 'lease_start', 'lease_end', 'deposit_amount', 'deposit_paid'] as const)
+    await tenant.update(cleanTenantInput(allowed as Partial<CreateTenantDto>, false))
     return tenant.reload()
   }
 
-  async vacate(agentId: string, id: string): Promise<void> {
-    const tenant = await Tenant.findByPk(id, {
-      include: [{ model: Unit, as: 'unit', include: [{ model: Property, as: 'property' }] }],
-    })
-    if (!tenant) throw new AppError('Tenant not found', 404)
+  /**
+   * Moves a tenant out: the unit becomes vacant, billing stops, and the
+   * deposit refund (if any) is recorded. The account history stays.
+   */
+  async vacate(agentId: string, id: string, input: { move_out_date?: string; deposit_refunded?: number; note?: string } = {}): Promise<void> {
+    const tenant = await this.get(agentId, id)
+    if (!tenant.is_active) throw new AppError('This tenant has already moved out', 400)
     const unit = tenant.unit as Unit
     const property = unit.property as Property
-    if (property.agent_id !== agentId) throw new AppError('Access denied', 403)
-    await tenant.update({ is_active: false, lease_end: new Date().toISOString().split('T')[0] })
-    await unit.update({ status: UnitStatus.VACANT })
-    logger.info(`Tenant vacated — tenantId: ${id}, unitId: ${unit.id}`)
-
-    // Notify owner via SMS when their tenant leaves
+    const moveOut = isDate(input.move_out_date) ? input.move_out_date! : new Date().toISOString().slice(0, 10)
+    const refund = Math.max(0, Math.round(Number(input.deposit_refunded ?? 0)) || 0)
+    if (refund > (tenant.deposit_amount ?? 0) && tenant.deposit_amount > 0) throw new AppError('Refund is more than the deposit held', 400)
+    await sequelize.transaction(async (transaction) => {
+      await tenant.update({
+        is_active: false, lease_end: moveOut, move_out_date: moveOut,
+        deposit_refunded: refund, move_out_note: input.note?.trim().slice(0, 500) || null,
+      }, { transaction })
+      await Unit.update({ status: UnitStatus.VACANT }, { where: { id: unit.id }, transaction })
+    })
+    logger.info(`Tenant moved out — tenant ${id}, unit ${unit.id}`)
     try {
-      const { OwnerService } = require('@services/OwnerService')
-      const ownerSvc = new OwnerService()
-      await ownerSvc.notifyVacancy(
-        property.owner_id,
-        unit.unit_number,
-        property.name,
-        tenant.full_name
-      )
+      const { OwnerService } = await import('@services/OwnerService')
+      await new OwnerService().notifyVacancy(property.owner_id, unit.unit_number, property.name, tenant.full_name)
     } catch (err) {
-      logger.error('Failed to send vacancy notification to owner:', err)
+      logger.warn('Vacancy SMS to owner not sent: ' + (err as Error).message)
     }
   }
 
@@ -152,7 +210,7 @@ export class TenantService {
    */
   async login(phone: string, password: string): Promise<Tenant> {
     const tenant = await Tenant.findOne({
-      where: { phone, is_active: true },
+      where: { phone: toKePhone(phone) ?? phone, is_active: true },
       include: [{ model: Unit, as: 'unit', include: [{ model: Property, as: 'property' }] }],
     })
     if (!tenant || !tenant.password_hash) {

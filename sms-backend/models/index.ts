@@ -13,11 +13,16 @@ import { OwnerReport } from './OwnerReport'
 import { ReminderLog } from './ReminderLog'
 import { StkRequest } from './StkRequest'
 import { UnitTypeGroup } from './UnitTypeGroup'
+import { Charge } from './Charge'
+import { MeterReading } from './MeterReading'
+import { SuspensePayment } from './SuspensePayment'
+import { PlatformSetting } from './PlatformSetting'
 
 // Add models to the sequelize instance (sequelize-typescript handles init)
 sequelize.addModels([
   User, Agent, Owner, Property, Unit, Tenant,
   Payment, Maintenance, OwnerReport, ReminderLog, StkRequest, UnitTypeGroup,
+  Charge, MeterReading, SuspensePayment, PlatformSetting,
 ])
 
 // ── Associations ──────────────────────────────────────────────────────────────
@@ -118,12 +123,23 @@ StkRequest.belongsTo(Tenant, { foreignKey: 'tenant_id', as: 'tenant' })
 Agent.hasMany(StkRequest, { foreignKey: 'agent_id', as: 'stk_requests', onDelete: 'RESTRICT' })
 StkRequest.belongsTo(Agent, { foreignKey: 'agent_id', as: 'agent' })
 
+// Tenant ↔ Charge (1:many)
+Tenant.hasMany(Charge, { foreignKey: 'tenant_id', as: 'charges', onDelete: 'CASCADE' })
+Charge.belongsTo(Tenant, { foreignKey: 'tenant_id', as: 'tenant' })
+Unit.hasMany(Charge, { foreignKey: 'unit_id', as: 'charges', onDelete: 'CASCADE' })
+Charge.belongsTo(Unit, { foreignKey: 'unit_id', as: 'unit' })
+Property.hasMany(Charge, { foreignKey: 'property_id', as: 'charges', onDelete: 'CASCADE' })
+Charge.belongsTo(Property, { foreignKey: 'property_id', as: 'property' })
+Unit.hasMany(MeterReading, { foreignKey: 'unit_id', as: 'meter_readings', onDelete: 'CASCADE' })
+MeterReading.belongsTo(Unit, { foreignKey: 'unit_id', as: 'unit' })
+
 logger.debug('All Sequelize associations registered')
 
 // ── Named exports ─────────────────────────────────────────────────────────────
 export {
   User, Agent, Owner, Property, Unit, Tenant,
   Payment, Maintenance, OwnerReport, ReminderLog, StkRequest, UnitTypeGroup,
+  Charge, MeterReading, SuspensePayment, PlatformSetting,
 }
 
 // ── Re-export enums ───────────────────────────────────────────────────────────
@@ -134,3 +150,4 @@ export { UnitStatus } from './Unit'
 export { PaymentMethod } from './Payment'
 export { ReminderChannel, ReminderStatus, ReminderTrigger } from './ReminderLog'
 export { StkStatus } from './StkRequest'
+export { ChargeType } from './Charge'

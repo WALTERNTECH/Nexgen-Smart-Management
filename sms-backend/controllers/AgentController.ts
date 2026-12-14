@@ -23,7 +23,7 @@ export async function getProfile(req: Request, res: Response, next: NextFunction
 
 /**
  * PATCH /api/agents/profile
- * Updates agent profile fields — name, phone, business name, KopoKopo creds, schedule.
+ * Updates agent profile fields — name, phone, business, payout account, reminders.
  */
 export async function updateProfile(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
@@ -45,7 +45,7 @@ export async function getStats(req: Request, res: Response, next: NextFunction):
 
 /**
  * GET /api/agents/commission?month=YYYY-MM
- * Returns Waltern Tech 0.5% commission breakdown for the month.
+ * Returns the platform fee breakdown for the month.
  */
 export async function getCommission(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {

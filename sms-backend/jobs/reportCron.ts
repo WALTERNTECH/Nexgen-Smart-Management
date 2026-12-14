@@ -1,5 +1,6 @@
 import cron from 'node-cron'
-import { Agent, Property } from '@models/index'
+import { QueryTypes } from 'sequelize'
+import { sequelize, DB_SCHEMA } from '@config/db'
 import { ReportService } from '@services/ReportService'
 import { logger } from '@config/logger'
 import { nairobiDate } from './time'
@@ -7,68 +8,55 @@ import { nairobiDate } from './time'
 const reportSvc = new ReportService()
 
 /**
- * Generates and sends last month's statement to every property owner, for each
- * agent whose report_auto_send_day (default 5) is today (Nairobi time).
+ * On each agent's send day (default the 5th), saves last month's statement
+ * for every property and texts the owner the link.
  *
- * Example: on June 5th this generates May statements.
+ * Works in batches against a time budget and only picks properties whose
+ * statement has not been sent yet, so it is safe to run every few minutes
+ * and scales to any number of agents.
  */
-export async function runReports(): Promise<{ agents: number; reports: number; failed: number }> {
-  const { day: dayOfMonth, year, month } = nairobiDate()
-  logger.info(`[ReportCron] Running — day ${dayOfMonth} of month`)
+export async function runReports(budgetMs = 45_000): Promise<{ reports: number; failed: number; remaining: boolean }> {
+  const started = Date.now()
+  const { day, year, month } = nairobiDate()
+  const prev = new Date(Date.UTC(year, month - 2, 1))
+  const py = prev.getUTCFullYear(), pm = prev.getUTCMonth() + 1
+  const S = `"${DB_SCHEMA}"`
+  const due = await sequelize.query<{ property_id: string; agent_id: string }>(`
+    SELECT p.id AS property_id, p.agent_id
+    FROM ${S}.properties p
+    JOIN ${S}.agents a ON a.id = p.agent_id
+    JOIN ${S}.users u ON u.id = a.user_id AND u.is_active = true
+    WHERE p.is_active = true AND COALESCE(a.report_auto_send_day, 5) <= :day
+      AND NOT EXISTS (SELECT 1 FROM ${S}.owner_reports r
+                      WHERE r.property_id = p.id AND r.year = :py AND r.month = :pm AND r.sent_at IS NOT NULL)
+      AND NOT EXISTS (SELECT 1 FROM ${S}.kv_store k WHERE k.key = 'report-fail:' || p.id || ':' || :period AND (k.expires_at IS NULL OR k.expires_at > now()))
+    ORDER BY p.created_at
+    LIMIT 200`, { replacements: { day, py, pm, period: `${py}-${pm}` }, type: QueryTypes.SELECT })
 
-  let agentsDone = 0
-  let reports = 0
-  let failed = 0
-
-  const agents = await Agent.findAll({
-    include: [{ association: 'user', where: { is_active: true }, required: true }],
-  })
-
-  for (const agent of agents) {
+  let reports = 0, failed = 0
+  for (const row of due) {
+    if (Date.now() - started > budgetMs) return { reports, failed, remaining: true }
     try {
-      const sendDay = agent.report_auto_send_day ?? 5
-      if (dayOfMonth !== sendDay) continue
-      agentsDone++
-
-      logger.info(`[ReportCron] Processing agent ${agent.id}`)
-
-      // Previous month
-      const prev = new Date(Date.UTC(year, month - 2, 1))
-      const monthYear = `${prev.getUTCFullYear()}-${String(prev.getUTCMonth() + 1).padStart(2, '0')}`
-
-      const properties = await Property.findAll({
-        where: { agent_id: agent.id, is_active: true },
-      })
-
-      for (const property of properties) {
-        try {
-          const report = await reportSvc.generate(agent.user_id, {
-            propertyId: property.id,
-            monthYear,
-          })
-          await reportSvc.sendToOwner(agent.user_id, report.id)
-          reports++
-          logger.info(`[ReportCron] Report generated and sent — property: ${property.name}, period: ${monthYear}`)
-        } catch (propErr) {
-          failed++
-          logger.error(`[ReportCron] Failed for property ${property.id}:`, propErr)
-        }
-      }
-    } catch (agentErr) {
+      const report = await reportSvc.generate(row.agent_id, { propertyId: row.property_id, monthYear: `${py}-${pm}` })
+      await reportSvc.sendToOwner(row.agent_id, report.id)
+      reports++
+    } catch (err) {
       failed++
-      logger.error(`[ReportCron] Failed for agent ${agent.id}:`, agentErr)
+      // Don't retry a failing property (e.g. owner without phone) until tomorrow
+      await sequelize.query(
+        `INSERT INTO ${S}.kv_store (key, value, expires_at) VALUES (:key, :msg, now() + interval '20 hours')
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, expires_at = EXCLUDED.expires_at`,
+        { replacements: { key: `report-fail:${row.property_id}:${py}-${pm}`, msg: String((err as Error).message).slice(0, 200) } })
+      logger.warn(`[ReportCron] property ${row.property_id}: ${(err as Error).message}`)
     }
   }
-
-  logger.info('[ReportCron] Complete')
-  return { agents: agentsDone, reports, failed }
+  logger.info(`[ReportCron] ${reports} sent, ${failed} failed`)
+  return { reports, failed, remaining: due.length === 200 }
 }
 
 /** In-process schedule for a long-running server (not used on Vercel). */
 export function startReportCron(): void {
-  cron.schedule('0 9 * * *', async () => {
+  cron.schedule('*/15 6-11 * * *', async () => {
     try { await runReports() } catch (err) { logger.error('[ReportCron] Fatal error:', err) }
   }, { timezone: 'Africa/Nairobi' })
-
-  logger.info('[ReportCron] Scheduled — daily 09:00 Nairobi, sends on each agent\'s configured day')
 }

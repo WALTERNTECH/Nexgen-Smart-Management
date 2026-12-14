@@ -13,7 +13,7 @@ import { env } from '@config/env'
 import { logger } from '@config/logger'
 import { startReminderCron } from './jobs/reminderCron'
 import { startReportCron } from './jobs/reportCron'
-import { startB2CRetryCron } from './jobs/b2cRetryCron'
+import { startPayoutCron } from './jobs/payoutCron'
 import dotenv from 'dotenv';
 
 dotenv.config();
@@ -33,7 +33,7 @@ async function bootstrap(): Promise<void> {
   // ── Start cron jobs ──────────────────────────────────────────────────────
   startReminderCron()   // Daily 08:00 Nairobi — overdue reminders on each agent's days
   startReportCron()     // Daily 09:00 Nairobi — owner statements on each agent's send day
-  startB2CRetryCron()   // Every 10 minutes — retry failed disbursements
+  startPayoutCron()     // Every 10 minutes — retry held/failed payouts
 
   // ── Start HTTP server ────────────────────────────────────────────────────
   const server = app.listen(env.app.port, '0.0.0.0', () => {

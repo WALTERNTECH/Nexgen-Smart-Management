@@ -20,7 +20,7 @@ export async function listMaintenance(req: Request, res: Response, next: NextFun
 /** POST /api/maintenance — log a maintenance expense */
 export async function createMaintenance(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const data = await svc.create(req.user!.agentId!, req.body)
+    const data = await svc.create(req.user!.agentId!, req.user!.id, req.body)
     res.status(201).json({ success: true, data })
   } catch (err) { next(err) }
 }

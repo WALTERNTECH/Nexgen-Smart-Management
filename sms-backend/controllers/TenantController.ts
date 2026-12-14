@@ -8,16 +8,16 @@ import { Request, Response, NextFunction } from 'express'
 import { TenantService } from '@services/TenantService'
 import jwt from 'jsonwebtoken'
 import { env } from '@config/env'
-import { DarajaService } from '@services/DarajaService'
+import { PaymentService } from '@services/PaymentService'
 
 const svc = new TenantService()
-const daraja = new DarajaService()
+const payments = new PaymentService()
 
 /** GET /api/tenants?isActive=true — list all tenants for the agent */
 export async function listTenants(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const data = await svc.list(req.user!.agentId!, req.query as Record<string, unknown>)
-    res.json({ success: true, data })
+    const { rows, meta } = await svc.list(req.user!.agentId!, req.query as Record<string, unknown>)
+    res.json({ success: true, data: rows, meta })
   } catch (err) { next(err) }
 }
 
@@ -57,8 +57,8 @@ export async function updateTenant(req: Request, res: Response, next: NextFuncti
 /** DELETE /api/tenants/:id — vacate tenant, mark unit vacant */
 export async function deactivateTenant(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    await svc.vacate(req.user!.agentId!, req.params.id)
-    res.json({ success: true, message: 'Tenant vacated and unit marked vacant' })
+    await svc.vacate(req.user!.agentId!, req.params.id, req.body ?? {})
+    res.json({ success: true, message: 'Tenant moved out and unit marked vacant' })
   } catch (err) { next(err) }
 }
 
@@ -137,14 +137,12 @@ export async function tenantPayRent(req: Request, res: Response, next: NextFunct
     const unit = tenant.unit as any
     const property = unit.property as any
 
-    const data = await daraja.initiateStkPush({
-      phoneNumber: tenant.phone,
-      amount,
+    const data = await payments.startStk({
+      agentId: property.agent_id,
       unitId: unit.id,
       tenantId: tenant.id,
-      agentId: property.agent_id,
-      accountReference: `RENT-${unit.id.slice(0, 8).toUpperCase()}`,
-      transactionDesc: 'Rent Payment',
+      phone: tenant.phone,
+      amount: Number(amount),
     })
 
     res.json({ success: true, data })

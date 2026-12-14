@@ -24,7 +24,7 @@ export async function createUnitTypeGroup(req: Request, res: Response, next: Nex
 /** GET /api/properties/:propertyId/rent-groups — list rent tiers */
 export async function listUnitTypeGroups(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const data = await svc.listUnitTypeGroups(req.params.propertyId)
+    const data = await svc.listUnitTypeGroups(req.user!.id, req.params.propertyId)
     res.json({ success: true, data })
   } catch (err) { next(err) }
 }
@@ -57,5 +57,13 @@ export async function getPaymentStatusBoard(req: Request, res: Response, next: N
       req.query.month as string | undefined
     )
     res.json({ success: true, data })
+  } catch (err) { next(err) }
+}
+
+/** POST /api/rent-groups/:groupId/units — add more units to a tier */
+export async function addUnitsToGroup(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const data = await svc.addUnits(req.user!.id, req.params.groupId, req.body ?? {})
+    res.status(201).json({ success: true, data })
   } catch (err) { next(err) }
 }

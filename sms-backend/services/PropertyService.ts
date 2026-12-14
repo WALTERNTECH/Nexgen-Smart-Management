@@ -3,6 +3,44 @@ import { pick } from './pick'
 import { UnitStatus } from '@models/Unit'
 import { AppError } from '@middleware/errorHandler'
 import { logger } from '@config/logger'
+import { newPayCode } from './payCode'
+
+const BILLING_FIELDS = ['rent_due_day', 'late_fee', 'water_billing', 'water_rate', 'electricity_billing', 'electricity_rate', 'service_charge'] as const
+
+/** Checks and normalises property settings an agent can set. */
+function cleanSettings(dto: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  if (dto.name !== undefined) {
+    const name = String(dto.name ?? '').trim()
+    if (name.length < 2) throw new AppError('Enter the property name', 400)
+    out.name = name.slice(0, 120)
+  }
+  if (dto.location !== undefined) {
+    const location = String(dto.location ?? '').trim()
+    if (location.length < 2) throw new AppError('Enter the location', 400)
+    out.location = location.slice(0, 200)
+  }
+  const int = (k: string, min: number, max: number, label: string) => {
+    if (dto[k] === undefined || dto[k] === null || dto[k] === '') return
+    const n = Math.round(Number(dto[k]))
+    if (!Number.isFinite(n) || n < min || n > max) throw new AppError(`${label} must be between ${min} and ${max.toLocaleString()}`, 400)
+    out[k] = n
+  }
+  int('default_rent', 0, 10_000_000, 'Rent')
+  int('rent_due_day', 1, 28, 'Rent due day')
+  int('late_fee', 0, 1_000_000, 'Late fee')
+  int('water_rate', 0, 100_000, 'Water rate')
+  int('electricity_rate', 0, 100_000, 'Electricity rate')
+  int('service_charge', 0, 1_000_000, 'Service charge')
+  for (const k of ['water_billing', 'electricity_billing']) {
+    if (dto[k] === undefined) continue
+    if (!['none', 'metered', 'flat'].includes(String(dto[k]))) throw new AppError('Billing must be none, metered or flat', 400)
+    out[k] = dto[k]
+  }
+  if (dto.color_hex !== undefined && /^[0-9A-Fa-f]{6}$/.test(String(dto.color_hex))) out.color_hex = String(dto.color_hex)
+  if (dto.is_active !== undefined) out.is_active = !!dto.is_active
+  return out
+}
 
 export interface CreatePropertyDto {
   owner_id: string
@@ -10,17 +48,16 @@ export interface CreatePropertyDto {
   location: string
   default_rent?: number
   color_hex?: string
-  payment_method?: string
+  rent_due_day?: number
+  late_fee?: number
+  water_billing?: string
+  water_rate?: number
+  electricity_billing?: string
+  electricity_rate?: number
+  service_charge?: number
 }
 
-export interface UpdatePropertyDto {
-  name?: string
-  location?: string
-  default_rent?: number
-  color_hex?: string
-  payment_method?: string
-  is_active?: boolean
-}
+export type UpdatePropertyDto = Partial<Omit<CreatePropertyDto, 'owner_id'>> & { is_active?: boolean }
 
 export class PropertyService {
 
@@ -46,14 +83,13 @@ export class PropertyService {
     const owner = await Owner.findOne({ where: { id: dto.owner_id, agent_id: agentId } })
     if (!owner) throw new AppError('Owner not found or does not belong to you', 404)
 
+    const settings = cleanSettings({ ...dto, name: dto.name ?? '', location: dto.location ?? '' })
     const property = await Property.create({
+      ...settings,
       agent_id: agentId,
       owner_id: dto.owner_id,
-      name: dto.name,
-      location: dto.location,
-      default_rent: dto.default_rent ?? 0,
-      color_hex: dto.color_hex ?? '2563EB',
-      payment_method: dto.payment_method ?? 'kopokopo',
+      default_rent: settings.default_rent ?? 0,
+      pay_code: await newPayCode(String(settings.name)),
       is_active: true,
     })
 
@@ -84,7 +120,14 @@ export class PropertyService {
   async update(agentId: string, id: string, dto: UpdatePropertyDto): Promise<Property> {
     const property = await Property.findOne({ where: { id, agent_id: agentId } })
     if (!property) throw new AppError('Property not found', 404)
-    await property.update(pick(dto, ['name', 'location', 'default_rent', 'color_hex', 'payment_method', 'is_active'] as const))
+    const changes = cleanSettings(pick(dto as Record<string, unknown>, ['name', 'location', 'default_rent', 'color_hex', 'is_active', ...BILLING_FIELDS] as const))
+    const ownerId = (dto as { owner_id?: string }).owner_id
+    if (ownerId && ownerId !== property.owner_id) {
+      const owner = await Owner.findOne({ where: { id: ownerId, agent_id: agentId } })
+      if (!owner) throw new AppError('Owner not found', 404)
+      changes.owner_id = ownerId
+    }
+    await property.update(changes)
     return this.get(agentId, id)
   }
 
@@ -145,7 +188,7 @@ export class PropertyService {
       where: { property_id: propertyId, month: mon, year },
     })
     const totalCollected = payments.reduce((sum: number, p: Payment) => sum + p.gross_amount, 0)
-    const walternFee = payments.reduce((sum: number, p: Payment) => sum + p.waltern_fee, 0)
+    const platformFee = payments.reduce((sum: number, p: Payment) => sum + p.platform_fee, 0)
 
     const maintenance = await Maintenance.findAll({
       where: { property_id: propertyId, month: mon, year },
@@ -159,9 +202,9 @@ export class PropertyService {
       financials: {
         expected: totalExpected,
         collected: totalCollected,
-        waltern_fee: walternFee,
+        platform_fee: platformFee,
         maintenance: maintenanceCost,
-        net_to_owner: totalCollected - walternFee - maintenanceCost,
+        net_to_owner: totalCollected - platformFee - maintenanceCost,
         collection_rate: totalExpected > 0
           ? Math.round((totalCollected / totalExpected) * 100)
           : 0,

@@ -18,5 +18,11 @@ export default defineConfig([
     languageOptions: {
       globals: globals.browser,
     },
+    rules: {
+      // Dialogs reset their form when opened and forms load saved values; both are intentional.
+      'react-hooks/set-state-in-effect': 'warn',
+      // Shared helpers live beside the components that use them (affects dev hot-reload only).
+      'react-refresh/only-export-components': 'warn',
+    },
   },
 ])

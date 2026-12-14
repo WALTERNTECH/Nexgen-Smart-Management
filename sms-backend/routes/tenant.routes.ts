@@ -13,5 +13,6 @@ router.post('/', createTenant)
 router.get('/:id', getTenant)
 router.patch('/:id', updateTenant)
 router.delete('/:id', deactivateTenant)
+router.post('/:id/move-out', deactivateTenant)
 
 export default router

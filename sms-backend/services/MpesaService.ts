@@ -1,0 +1,354 @@
+import axios from 'axios'
+import crypto from 'crypto'
+import { PlatformSetting } from '@models/index'
+import { AppError } from '@middleware/errorHandler'
+import { logger } from '@config/logger'
+import { redisGet, redisSet, redisDel } from '@config/redis'
+import { seal, open } from './secretBox'
+import { toMsisdn } from './phone'
+
+/**
+ * Safaricom Daraja for the platform paybill.
+ *
+ * Tenants pay into ONE platform paybill. The admin enters that paybill (and
+ * the API keys Safaricom issues with it) once in the console; everything
+ * else — URL registration, STK prompts, payouts — runs from here.
+ *
+ * Until the admin saves a configuration, the sandbox keys from the
+ * environment are used so the flows can be exercised.
+ */
+export type MpesaEnvironment = 'sandbox' | 'production'
+
+export interface MpesaConfig {
+  environment: MpesaEnvironment
+  shortcode: string
+  consumerKey: string
+  consumerSecret: string
+  passkey: string
+  initiatorName: string
+  securityCredential: string
+  callbackToken: string
+  live: boolean
+  registeredAt: string | null
+  lastCheck: { ok: boolean; at: string; message: string } | null
+  source: 'console' | 'environment'
+}
+
+interface StoredConfig {
+  environment?: MpesaEnvironment
+  shortcode?: string
+  consumerKey?: string
+  consumerSecret?: string // sealed
+  passkey?: string // sealed
+  initiatorName?: string
+  securityCredential?: string // sealed
+  callbackToken?: string
+  live?: boolean
+  registeredAt?: string | null
+  lastCheck?: { ok: boolean; at: string; message: string } | null
+}
+
+const SETTINGS_KEY = 'mpesa'
+const CONFIG_CACHE_MS = 30_000
+let cached: { at: number; config: MpesaConfig } | null = null
+
+export function publicApiUrl(): string {
+  const url = process.env.API_BASE_URL || process.env.APP_BASE_URL || 'https://nexgen-sms-api.vercel.app'
+  return url.replace(/\/+$/, '')
+}
+
+function baseUrl(env: MpesaEnvironment): string {
+  return env === 'production' ? 'https://api.safaricom.co.ke' : 'https://sandbox.safaricom.co.ke'
+}
+
+/** Safaricom timestamps are East Africa Time: YYYYMMDDHHmmss */
+function timestamp(): string {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Africa/Nairobi', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+  }).formatToParts(new Date())
+  const g = (t: string) => parts.find(p => p.type === t)?.value ?? '00'
+  return `${g('year')}${g('month')}${g('day')}${g('hour') === '24' ? '00' : g('hour')}${g('minute')}${g('second')}`
+}
+
+async function loadStored(): Promise<StoredConfig> {
+  const row = await PlatformSetting.findByPk(SETTINGS_KEY)
+  return (row?.value as StoredConfig) ?? {}
+}
+
+async function saveStored(value: StoredConfig, userId?: string | null): Promise<void> {
+  await PlatformSetting.upsert({ key: SETTINGS_KEY, value, updated_by: userId ?? null })
+  cached = null
+}
+
+export class MpesaService {
+  async config(): Promise<MpesaConfig> {
+    if (cached && Date.now() - cached.at < CONFIG_CACHE_MS) return cached.config
+    const s = await loadStored()
+    let callbackToken = s.callbackToken
+    if (!callbackToken) {
+      callbackToken = crypto.randomBytes(18).toString('hex')
+      await saveStored({ ...s, callbackToken })
+    }
+    const fromConsole = !!s.shortcode
+    const config: MpesaConfig = fromConsole
+      ? {
+          environment: s.environment ?? 'production',
+          shortcode: s.shortcode!,
+          consumerKey: s.consumerKey ?? '',
+          consumerSecret: open(s.consumerSecret),
+          passkey: open(s.passkey),
+          initiatorName: s.initiatorName ?? '',
+          securityCredential: open(s.securityCredential),
+          callbackToken,
+          live: !!s.live,
+          registeredAt: s.registeredAt ?? null,
+          lastCheck: s.lastCheck ?? null,
+          source: 'console',
+        }
+      : {
+          environment: 'sandbox',
+          shortcode: process.env.DARAJA_SHORTCODE || '174379',
+          consumerKey: process.env.DARAJA_CONSUMER_KEY || '',
+          consumerSecret: process.env.DARAJA_CONSUMER_SECRET || '',
+          passkey: process.env.DARAJA_PASSKEY || '',
+          initiatorName: process.env.DARAJA_B2C_INITIATOR_NAME || '',
+          securityCredential: process.env.DARAJA_B2C_SECURITY_CREDENTIAL || '',
+          callbackToken,
+          live: false,
+          registeredAt: null,
+          lastCheck: s.lastCheck ?? null,
+          source: 'environment',
+        }
+    cached = { at: Date.now(), config }
+    return config
+  }
+
+  /** What the admin console shows: never the secrets themselves. */
+  async publicStatus() {
+    const c = await this.config()
+    const hooks = this.hookUrls(c.callbackToken)
+    return {
+      environment: c.environment,
+      shortcode: c.source === 'console' ? c.shortcode : '',
+      consumerKey: c.source === 'console' ? c.consumerKey : '',
+      initiatorName: c.source === 'console' ? c.initiatorName : '',
+      has: {
+        consumerSecret: !!c.consumerSecret && c.source === 'console',
+        passkey: !!c.passkey && c.source === 'console',
+        securityCredential: !!c.securityCredential && c.source === 'console',
+      },
+      live: c.live,
+      source: c.source,
+      registeredAt: c.registeredAt,
+      lastCheck: c.lastCheck,
+      payoutsReady: !!(c.initiatorName && c.securityCredential),
+      confirmationUrl: hooks.confirm,
+    }
+  }
+
+  hookUrls(token: string) {
+    const base = `${publicApiUrl()}/hooks/pay/${token}`
+    return {
+      validate: `${base}/c2b/validate`,
+      confirm: `${base}/c2b/confirm`,
+      stk: `${base}/stk`,
+      payoutResult: `${base}/payout/result`,
+      payoutTimeout: `${base}/payout/timeout`,
+    }
+  }
+
+  async isValidHookToken(token: string): Promise<boolean> {
+    const c = await this.config()
+    return !!token && token.length === c.callbackToken.length &&
+      crypto.timingSafeEqual(Buffer.from(token), Buffer.from(c.callbackToken))
+  }
+
+  /**
+   * Saves the admin's settings, checks the keys with Safaricom, registers the
+   * paybill's confirmation URL, and switches live payments on.
+   */
+  async configure(input: {
+    shortcode: string
+    environment?: MpesaEnvironment
+    consumerKey?: string
+    consumerSecret?: string
+    passkey?: string
+    initiatorName?: string
+    securityCredential?: string
+  }, userId: string) {
+    const shortcode = String(input.shortcode ?? '').trim()
+    if (!/^\d{5,7}$/.test(shortcode)) throw new AppError('Enter the paybill number: 5 to 7 digits', 400)
+    const s = await loadStored()
+    const next: StoredConfig = {
+      ...s,
+      environment: input.environment === 'sandbox' ? 'sandbox' : 'production',
+      shortcode,
+      consumerKey: input.consumerKey?.trim() || s.consumerKey,
+      consumerSecret: input.consumerSecret?.trim() ? seal(input.consumerSecret.trim()) : s.consumerSecret,
+      passkey: input.passkey?.trim() ? seal(input.passkey.trim()) : s.passkey,
+      initiatorName: input.initiatorName?.trim() || s.initiatorName,
+      securityCredential: input.securityCredential?.trim() ? seal(input.securityCredential.trim()) : s.securityCredential,
+      live: false,
+    }
+    if (!next.consumerKey || !next.consumerSecret) {
+      throw new AppError('Enter the consumer key and consumer secret from the Daraja portal for this paybill', 400)
+    }
+    await saveStored(next, userId)
+    await redisDel('mpesa:token')
+
+    // 1. Keys work?
+    let token: string
+    try {
+      token = await this.token()
+    } catch {
+      await saveStored({ ...next, lastCheck: { ok: false, at: new Date().toISOString(), message: 'Safaricom rejected the consumer key/secret' } }, userId)
+      throw new AppError('Safaricom rejected the consumer key and secret — check them on the Daraja portal', 400)
+    }
+    // 2. Register where Safaricom sends each paybill payment
+    try {
+      await this.registerC2B(token)
+    } catch (err) {
+      const message = (err as Error).message
+      await saveStored({ ...next, lastCheck: { ok: false, at: new Date().toISOString(), message } }, userId)
+      throw new AppError(`Keys are valid, but registering the paybill failed: ${message}`, 400)
+    }
+    const done: StoredConfig = {
+      ...next,
+      live: true,
+      registeredAt: new Date().toISOString(),
+      lastCheck: { ok: true, at: new Date().toISOString(), message: 'Connected — payments are live' },
+    }
+    await saveStored(done, userId)
+    logger.info(`M-Pesa configured — paybill ${shortcode} (${done.environment}) by ${userId}`)
+    return this.publicStatus()
+  }
+
+  async disable(userId: string) {
+    const s = await loadStored()
+    await saveStored({ ...s, live: false, lastCheck: { ok: false, at: new Date().toISOString(), message: 'Payments switched off by an admin' } }, userId)
+    return this.publicStatus()
+  }
+
+  async token(): Promise<string> {
+    const c = await this.config()
+    const cacheKey = 'mpesa:token'
+    const hit = await redisGet(cacheKey)
+    if (hit) {
+      const [forCode, tok] = hit.split('|')
+      if (forCode === `${c.environment}:${c.shortcode}:${c.consumerKey.slice(0, 6)}` && tok) return tok
+    }
+    if (!c.consumerKey || !c.consumerSecret) {
+      throw new AppError('M-Pesa is not set up yet — the admin needs to add the paybill in the console', 503)
+    }
+    const auth = Buffer.from(`${c.consumerKey}:${c.consumerSecret}`).toString('base64')
+    const { data } = await axios.get(`${baseUrl(c.environment)}/oauth/v1/generate?grant_type=client_credentials`, {
+      headers: { Authorization: `Basic ${auth}` }, timeout: 10_000,
+    })
+    const tok = data.access_token as string
+    await redisSet(cacheKey, `${c.environment}:${c.shortcode}:${c.consumerKey.slice(0, 6)}|${tok}`, Math.max(Number(data.expires_in ?? 3600) - 120, 60))
+    return tok
+  }
+
+  private async registerC2B(token: string): Promise<void> {
+    const c = await this.config()
+    const hooks = this.hookUrls(c.callbackToken)
+    const body = { ShortCode: c.shortcode, ResponseType: 'Completed', ConfirmationURL: hooks.confirm, ValidationURL: hooks.validate }
+    const headers = { Authorization: `Bearer ${token}` }
+    try {
+      await axios.post(`${baseUrl(c.environment)}/mpesa/c2b/v2/registerurl`, body, { headers, timeout: 15_000 })
+    } catch (err) {
+      if (axios.isAxiosError(err) && err.response?.status === 404) {
+        await axios.post(`${baseUrl(c.environment)}/mpesa/c2b/v1/registerurl`, body, { headers, timeout: 15_000 })
+        return
+      }
+      const data = axios.isAxiosError(err) ? err.response?.data : null
+      const msg = (data as { errorMessage?: string; ResponseDescription?: string })?.errorMessage
+        ?? (data as { ResponseDescription?: string })?.ResponseDescription ?? (err as Error).message
+      // Safaricom answers "URLs already registered" when they are — that is fine
+      if (/already\s+registered/i.test(String(msg))) return
+      throw new Error(String(msg))
+    }
+  }
+
+  /** Sends the M-Pesa PIN prompt to a tenant's phone. */
+  async stkPush(input: { phone: string; amount: number; account: string; description: string }) {
+    const c = await this.config()
+    if (c.source === 'console' && !c.live) throw new AppError('M-Pesa payments are switched off — the admin needs to finish setup', 503)
+    if (!c.passkey) throw new AppError('M-Pesa prompts need the Lipa na M-Pesa passkey — the admin adds it in the console', 503)
+    const token = await this.token()
+    const ts = timestamp()
+    const password = Buffer.from(`${c.shortcode}${c.passkey}${ts}`).toString('base64')
+    const msisdn = toMsisdn(input.phone)
+    try {
+      const { data } = await axios.post(`${baseUrl(c.environment)}/mpesa/stkpush/v1/processrequest`, {
+        BusinessShortCode: c.shortcode,
+        Password: password,
+        Timestamp: ts,
+        TransactionType: 'CustomerPayBillOnline',
+        Amount: Math.round(input.amount),
+        PartyA: msisdn,
+        PartyB: c.shortcode,
+        PhoneNumber: msisdn,
+        CallBackURL: this.hookUrls(c.callbackToken).stk,
+        AccountReference: input.account.slice(0, 12),
+        TransactionDesc: input.description.slice(0, 13),
+      }, { headers: { Authorization: `Bearer ${token}` }, timeout: 15_000 })
+      if (String(data.ResponseCode) !== '0') throw new AppError(data.ResponseDescription ?? 'M-Pesa prompt failed', 502)
+      return { checkoutRequestId: data.CheckoutRequestID as string, merchantRequestId: data.MerchantRequestID as string, msisdn }
+    } catch (err) {
+      if (err instanceof AppError) throw err
+      const data = axios.isAxiosError(err) ? err.response?.data as { errorMessage?: string } : null
+      logger.error('STK push failed', data ?? err)
+      throw new AppError(data?.errorMessage ?? 'Could not send the M-Pesa prompt — try again', 502)
+    }
+  }
+
+  async stkQuery(checkoutRequestId: string): Promise<{ resultCode: string; resultDesc: string }> {
+    const c = await this.config()
+    const token = await this.token()
+    const ts = timestamp()
+    const password = Buffer.from(`${c.shortcode}${c.passkey}${ts}`).toString('base64')
+    const { data } = await axios.post(`${baseUrl(c.environment)}/mpesa/stkpushquery/v1/query`, {
+      BusinessShortCode: c.shortcode, Password: password, Timestamp: ts, CheckoutRequestID: checkoutRequestId,
+    }, { headers: { Authorization: `Bearer ${token}` }, timeout: 15_000 })
+    return { resultCode: String(data.ResultCode), resultDesc: String(data.ResultDesc ?? '') }
+  }
+
+  /** Payouts need the initiator credentials as well as the keys. */
+  async payoutsReady(): Promise<{ ready: boolean; reason?: string }> {
+    const c = await this.config()
+    if (c.source === 'console' && !c.live) return { ready: false, reason: 'M-Pesa payments are not live yet' }
+    if (!c.consumerKey || !c.consumerSecret) return { ready: false, reason: 'M-Pesa keys are not set up' }
+    if (!c.initiatorName || !c.securityCredential) return { ready: false, reason: 'Payout initiator is not set up' }
+    return { ready: true }
+  }
+
+  /**
+   * Business-to-business payment from the platform paybill to the agent's
+   * bank paybill, with the agent's account number as the reference.
+   */
+  async payToPaybill(input: { amount: number; paybill: string; account: string; remarks: string }) {
+    const c = await this.config()
+    const token = await this.token()
+    const hooks = this.hookUrls(c.callbackToken)
+    const { data } = await axios.post(`${baseUrl(c.environment)}/mpesa/b2b/v1/paymentrequest`, {
+      Initiator: c.initiatorName,
+      SecurityCredential: c.securityCredential,
+      CommandID: 'BusinessPayBill',
+      SenderIdentifierType: '4',
+      RecieverIdentifierType: '4',
+      Amount: Math.round(input.amount),
+      PartyA: c.shortcode,
+      PartyB: input.paybill,
+      AccountReference: input.account.slice(0, 13),
+      Remarks: input.remarks.slice(0, 100),
+      QueueTimeOutURL: hooks.payoutTimeout,
+      ResultURL: hooks.payoutResult,
+    }, { headers: { Authorization: `Bearer ${token}` }, timeout: 8_000 })
+    if (String(data.ResponseCode) !== '0') throw new Error(data.ResponseDescription ?? 'Payout request rejected')
+    return { conversationId: String(data.ConversationID), originatorId: String(data.OriginatorConversationID) }
+  }
+}
+
+export const mpesa = new MpesaService()

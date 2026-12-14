@@ -52,37 +52,25 @@ export const env = {
     ownerExpiresIn: optional('OWNER_TOKEN_EXPIRES_IN', '30d'),
   },
 
+  // Fallback M-Pesa settings for local development only. In production the
+  // platform paybill is configured in the admin console (stored, encrypted).
   daraja: {
     consumerKey: optional('DARAJA_CONSUMER_KEY', ''),
     consumerSecret: optional('DARAJA_CONSUMER_SECRET', ''),
     baseUrl: optional('DARAJA_BASE_URL', 'https://sandbox.safaricom.co.ke'),
     shortcode: optional('DARAJA_SHORTCODE', '174379'),
     passkey: optional('DARAJA_PASSKEY', ''),
-    stkCallbackUrl: optional('DARAJA_STK_CALLBACK_URL', 'http://localhost:5000/webhooks/daraja/stk'),
-    // C2B Paybill webhook URLs
-    c2bConfirmUrl: optional('DARAJA_C2B_CONFIRM_URL', 'http://localhost:5000/webhooks/c2b/confirm'),
-    c2bValidateUrl: optional('DARAJA_C2B_VALIDATE_URL', 'http://localhost:5000/webhooks/c2b/validate'),
-    // B2C (future — auto-sweep commissions)
-    b2cInitiatorName: optional('DARAJA_B2C_INITIATOR_NAME', ''),
-    b2cSecurityCredential: optional('DARAJA_B2C_SECURITY_CREDENTIAL', ''),
-    b2cQueueTimeoutUrl: optional('DARAJA_B2C_QUEUE_TIMEOUT_URL', ''),
-    b2cResultUrl: optional('DARAJA_B2C_RESULT_URL', ''),
   },
 
-  waltern: {
-    commissionRate: optionalNumber('COMMISSION_RATE', 0.005),
-    companyName: optional('WALTERN_COMPANY_NAME', 'Waltern Tech Ltd'),
-    supportEmail: optional('WALTERN_SUPPORT_EMAIL', 'kisamboningtone41@gmail.com'),
-    supportPhone: optional('WALTERN_SUPPORT_PHONE', '+254769805725'),
-    // Waltern Tech's own Paybill for receiving the 0.5% commission
-    paybillNumber: optional('WALTERN_PAYBILL', '247247'),
-    paybillAccount: optional('WALTERN_PAYBILL_ACCOUNT', '1740187161848'),
+  brand: {
+    name: 'NEXGEN Smart Management',
+    smsPrefix: 'NEXGEN',
   },
 
   africastalking: {
     apiKey: optional('AT_API_KEY', ''),
     username: optional('AT_USERNAME', 'sandbox'),
-    senderId: optional('AT_SENDER_ID', 'WALTERN'),
+    senderId: optional('AT_SENDER_ID', ''),
     whatsappSender: optional('AT_WHATSAPP_SENDER', ''),
   },
 
@@ -102,24 +90,9 @@ export const env = {
     max: optionalNumber('RATE_LIMIT_MAX', 100),
   },
 
-  // KopoKopo kept for reference — replaced by Daraja C2B Paybill
-  kopokopo: {
-    walternTillNumber: process.env.KOPOKOPO_WALTERN_TILL ?? '247247',
-    clientId: optional('KOPOKOPO_CLIENT_ID', ''),
-    clientSecret: optional('KOPOKOPO_CLIENT_SECRET', ''),
-    baseUrl: optional('KOPOKOPO_BASE_URL', 'https://sandbox.kopokopo.com'),
-    webhookSecret: optional('KOPOKOPO_WEBHOOK_SECRET', ''),
-    tillNumber: optional('KOPOKOPO_TILL_NUMBER', ''),
-    walternAccount: optional('WALTERN_KOPOKOPO_ACCOUNT', ''),
-  },
 
   logging: {
     level: optional('LOG_LEVEL', 'debug'),
     dir: optional('LOG_DIR', './logs'),
-  },
-  intasend: {
-    apiKey: optional('INTASEND_API_KEY', ''),
-    publishableKey: optional('INTASEND_PUBLISHABLE_KEY', ''),
-    sandbox: optional('INTASEND_SANDBOX', 'true') === 'true',
   }
 }

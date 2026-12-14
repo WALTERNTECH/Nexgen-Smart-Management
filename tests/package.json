@@ -1,7 +1,7 @@
 {
   "name": "sms-backend",
   "version": "1.0.0",
-  "description": "Smart Management System — backend API (Waltern Tech)",
+  "description": "NEXGEN Smart Management System — API smoke tests",
   "main": "dist/server.js",
   "scripts": {
     "dev": "nodemon",

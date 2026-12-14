@@ -61,4 +61,11 @@ export class Owner extends Model {
   // HasMany associations declared in index.ts
   declare properties?: import('./Property').Property[]
   declare owner_reports?: import('./OwnerReport').OwnerReport[]
+
+  /** Never send password hashes or secrets to a client. */
+  toJSON(): Record<string, unknown> {
+    const values = super.toJSON() as Record<string, unknown>
+    delete values.password_hash
+    return values
+  }
 }

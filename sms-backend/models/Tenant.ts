@@ -9,6 +9,7 @@ import { Unit } from './Unit'
   tableName: 'tenants',
   timestamps: true,
   underscored: true,
+  indexes: [{ fields: ['unit_id', 'is_active'], name: 'tenants_unit_active' }],
 })
 export class Tenant extends Model {
   @PrimaryKey
@@ -47,6 +48,27 @@ export class Tenant extends Model {
   @Column(DataType.BOOLEAN)
   declare deposit_paid: boolean
 
+  @Column(DataType.STRING(255))
+  declare email: string | null
+
+  @Column(DataType.STRING(120))
+  declare emergency_contact: string | null
+
+  /** Arrears carried over when the tenant was added (charged once) */
+  @Default(0)
+  @Column(DataType.INTEGER)
+  declare opening_balance: number
+
+  @Column(DataType.DATEONLY)
+  declare move_out_date: string | null
+
+  @Default(0)
+  @Column(DataType.INTEGER)
+  declare deposit_refunded: number
+
+  @Column(DataType.STRING(500))
+  declare move_out_note: string | null
+
   @Default(true)
   @Column(DataType.BOOLEAN)
   declare is_active: boolean
@@ -72,4 +94,11 @@ export class Tenant extends Model {
   // HasMany associations declared in index.ts
   declare payments?: import('./Payment').Payment[]
   declare reminder_logs?: import('./ReminderLog').ReminderLog[]
+
+  /** Never send password hashes or secrets to a client. */
+  toJSON(): Record<string, unknown> {
+    const values = super.toJSON() as Record<string, unknown>
+    delete values.password_hash
+    return values
+  }
 }

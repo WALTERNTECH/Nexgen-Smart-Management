@@ -1,4 +1,4 @@
-import { Unit, Property, Tenant, Payment, StkRequest, UnitTypeGroup } from '@models/index'
+import { Unit, Property, Tenant, Payment, StkRequest, UnitTypeGroup, Charge, MeterReading } from '@models/index'
 import { pick } from './pick'
 import { sequelize } from '@config/db'
 import { UnitStatus } from '@models/Unit'
@@ -130,6 +130,8 @@ export class UnitService {
     // payments on file they carry no accounting history, so they go with it.
     await sequelize.transaction(async (transaction) => {
       await StkRequest.destroy({ where: { unit_id: id }, transaction })
+      await MeterReading.destroy({ where: { unit_id: id }, transaction })
+      await Charge.destroy({ where: { unit_id: id }, transaction })
       await Tenant.destroy({ where: { unit_id: id, is_active: false }, transaction })
       await unit.destroy({ transaction })
     })

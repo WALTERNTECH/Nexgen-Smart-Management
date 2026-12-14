@@ -1,0 +1,78 @@
+import { Router, Request, Response, NextFunction } from 'express'
+import { mpesa } from '@services/MpesaService'
+import { paymentEngine } from '@services/PaymentEngine'
+import { logger } from '@config/logger'
+
+/**
+ * Safaricom callbacks for the platform paybill:
+ *   /hooks/pay/:token/c2b/validate   paybill validation (accept everything)
+ *   /hooks/pay/:token/c2b/confirm    paybill payment confirmed
+ *   /hooks/pay/:token/stk            STK prompt result
+ *   /hooks/pay/:token/payout/result  bank payout result
+ *   /hooks/pay/:token/payout/timeout bank payout timed out in Safaricom's queue
+ *
+ * Safaricom does not sign callbacks, so the URLs carry a random token that
+ * only Safaricom is given (it is registered with the paybill). A request
+ * with any other token is rejected, so no one can fake a payment.
+ */
+const router = Router({ mergeParams: true })
+
+async function requireToken(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    if (await mpesa.isValidHookToken(String(req.params.token ?? ''))) return next()
+  } catch (err) {
+    logger.error('Hook token check failed', err)
+  }
+  res.status(404).json({ ResultCode: 1, ResultDesc: 'Not found' })
+}
+
+router.use(requireToken)
+
+router.post('/c2b/validate', (_req, res) => {
+  res.json({ ResultCode: '0', ResultDesc: 'Accepted' })
+})
+
+router.post('/c2b/confirm', async (req, res) => {
+  const b = req.body ?? {}
+  try {
+    await paymentEngine.recordMpesa({
+      source: 'paybill',
+      transId: b.TransID,
+      amount: Number(b.TransAmount),
+      billRef: b.BillRefNumber,
+      msisdn: b.MSISDN,
+      payerName: [b.FirstName, b.MiddleName, b.LastName].filter(Boolean).join(' ') || null,
+      transTime: b.TransTime,
+    })
+  } catch (err) {
+    // Still acknowledge: the payment is real; Safaricom retrying will not help.
+    logger.error(`C2B confirmation ${b.TransID} could not be recorded`, err)
+  }
+  res.json({ ResultCode: 0, ResultDesc: 'Success' })
+})
+
+router.post('/stk', async (req, res) => {
+  try {
+    const cb = req.body?.Body?.stkCallback
+    if (cb) await paymentEngine.handleStkCallback(cb)
+  } catch (err) {
+    logger.error('STK callback could not be processed', err)
+  }
+  res.json({ ResultCode: 0, ResultDesc: 'Success' })
+})
+
+router.post('/payout/result', async (req, res) => {
+  try {
+    await paymentEngine.handlePayoutResult(req.body)
+  } catch (err) {
+    logger.error('Payout result could not be processed', err)
+  }
+  res.json({ ResultCode: 0, ResultDesc: 'Success' })
+})
+
+router.post('/payout/timeout', (req, res) => {
+  logger.warn('Payout timed out in the Safaricom queue', req.body?.Result?.ConversationID)
+  res.json({ ResultCode: 0, ResultDesc: 'Success' })
+})
+
+export default router

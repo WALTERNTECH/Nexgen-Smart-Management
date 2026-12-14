@@ -33,7 +33,7 @@ export default function PaymentsScreen() {
           <Text style={styles.rowMethod}>{METHOD_LABELS[item.payment_method] ?? item.payment_method}</Text>
         </View>
         <View style={{ alignItems: 'flex-end' }}>
-          <Text style={styles.netAmount}>KES {(item.gross_amount - item.waltern_fee - (item.gross_amount - item.waltern_fee - item.agent_amount)).toLocaleString()}</Text>
+          <Text style={styles.netAmount}>KES {(item.gross_amount - item.platform_fee - (item.gross_amount - item.platform_fee - item.agent_amount)).toLocaleString()}</Text>
           <Text style={styles.netLabel}>your share</Text>
         </View>
       </View>

@@ -1,23 +1,21 @@
 import { Agent, User, Payment, Property, Unit } from '@models/index'
 import { AppError } from '@middleware/errorHandler'
 import { logger } from '@config/logger'
-import { calculateWalternFee } from './PaymentService'
+import { requireKePhone } from './phone'
+import { bankByCode } from './banks'
 
 export interface UpdateAgentDto {
+  full_name?: string
   business_name?: string
   phone?: string
-  paybill_number?: string
-  kopokopo_till_number?: string
-  kopokopo_client_id?: string
-  kopokopo_client_secret?: string
-  mpesa_number?: string
-  reminder_schedule?: {
-    day1: number
-    day2: number
-    day3: number
-    channels: Array<'whatsapp' | 'sms'>
-  }
-  reminder_template_wa?: string
+  office_location?: string | null
+  id_number?: string | null
+  kra_pin?: string | null
+  payout_bank?: string
+  payout_paybill?: string
+  payout_account?: string
+  payout_account_name?: string
+  reminder_schedule?: { day1: number; day2: number; day3: number; channels: Array<'whatsapp' | 'sms'> }
   reminder_template_sms?: string
   agent_fee_percent?: number
   report_auto_send_day?: number
@@ -27,6 +25,7 @@ export class AgentService {
 
   async getByUserId(userId: string): Promise<object> {
     const user = await User.findByPk(userId, {
+      attributes: { exclude: ['password_hash'] },
       include: [{ model: Agent, as: 'agent' }],
     })
     if (!user) throw new AppError('User not found', 404)
@@ -53,29 +52,54 @@ export class AgentService {
       }
     }
 
-    const phone = dto.phone === undefined ? undefined : String(dto.phone).trim()
-    if (phone && !/^\+?[0-9]{9,15}$/.test(phone)) {
-      throw new AppError('Phone number should be 9–15 digits, e.g. +254712345678', 400)
-    }
-
-    // Only fields an agent may change — never id, user_id or waltern_fee_percent
-    const editable = [
-      'business_name', 'paybill_number', 'mpesa_number',
-      'kopokopo_till_number', 'kopokopo_client_id', 'kopokopo_client_secret',
-      'reminder_schedule', 'reminder_template_wa', 'reminder_template_sms',
-      'agent_fee_percent', 'report_auto_send_day',
-    ] as const
+    const phone = dto.phone === undefined ? undefined : requireKePhone(dto.phone)
     const changes: Record<string, unknown> = {}
-    for (const key of editable) {
-      if (dto[key] !== undefined) changes[key] = dto[key]
+    const text = (v: unknown, max: number) => (v === null || v === undefined ? null : String(v).trim().slice(0, max) || null)
+    if (dto.business_name !== undefined) {
+      const name = String(dto.business_name).trim()
+      if (name.length < 2) throw new AppError('Enter your business name', 400)
+      changes.business_name = name.slice(0, 100)
     }
+    if (dto.office_location !== undefined) changes.office_location = text(dto.office_location, 120)
+    if (dto.id_number !== undefined) {
+      const id = text(dto.id_number, 10)
+      if (id && !/^[0-9]{6,10}$/.test(id)) throw new AppError('ID number must be 6 to 10 digits', 400)
+      changes.id_number = id
+    }
+    if (dto.kra_pin !== undefined) {
+      const pin = text(dto.kra_pin, 11)?.toUpperCase() ?? null
+      if (pin && !/^[AP][0-9]{9}[A-Z]$/.test(pin)) throw new AppError('KRA PIN looks like A123456789B', 400)
+      changes.kra_pin = pin
+    }
+    if (dto.payout_bank !== undefined || dto.payout_account !== undefined || dto.payout_paybill !== undefined || dto.payout_account_name !== undefined) {
+      const bankCode = dto.payout_bank ?? agent.payout_bank
+      const bank = bankByCode(bankCode)
+      const paybill = bank?.paybill ?? String(dto.payout_paybill ?? agent.payout_paybill ?? '').trim()
+      const account = String(dto.payout_account ?? agent.payout_account ?? '').trim()
+      const accountName = String(dto.payout_account_name ?? agent.payout_account_name ?? '').trim()
+      if (!/^[0-9]{5,7}$/.test(paybill)) throw new AppError('Choose your bank, or enter its paybill number', 400)
+      if (!/^[0-9A-Za-z-]{5,30}$/.test(account)) throw new AppError('Enter the bank account number', 400)
+      if (accountName.length < 2) throw new AppError('Enter the account name', 400)
+      Object.assign(changes, { payout_bank: bank?.code ?? 'other', payout_paybill: paybill, payout_account: account, payout_account_name: accountName.slice(0, 120) })
+    }
+    if (dto.reminder_schedule !== undefined) {
+      const r = dto.reminder_schedule
+      const days = [r?.day1, r?.day2, r?.day3].map(Number)
+      if (days.some(d => !Number.isInteger(d) || d < 1 || d > 28)) throw new AppError('Reminder days must be between 1 and 28', 400)
+      changes.reminder_schedule = { day1: days[0], day2: days[1], day3: days[2], channels: ['sms'] }
+    }
+    if (dto.reminder_template_sms !== undefined) changes.reminder_template_sms = text(dto.reminder_template_sms, 480)
+    if (dto.agent_fee_percent !== undefined) changes.agent_fee_percent = Number(dto.agent_fee_percent)
+    if (dto.report_auto_send_day !== undefined) changes.report_auto_send_day = Number(dto.report_auto_send_day)
     await agent.update(changes)
-
-    // Phone lives on the user record (validated above)
-    if (phone !== undefined) {
-      await User.update({ phone: phone || null }, { where: { id: agent.user_id } })
+    const userChanges: Record<string, unknown> = {}
+    if (phone !== undefined) userChanges.phone = phone
+    if (dto.full_name !== undefined) {
+      const name = String(dto.full_name).trim()
+      if (name.length < 3) throw new AppError('Enter your full name', 400)
+      userChanges.full_name = name.slice(0, 120)
     }
-
+    if (Object.keys(userChanges).length) await User.update(userChanges, { where: { id: agent.user_id } })
     logger.info(`Agent updated — id: ${agentId}`)
     return agent.reload()
   }
@@ -92,7 +116,7 @@ export class AgentService {
         include: [{ model: Unit, as: 'units' }],
       }),
       Payment.findAll({
-        where: { agent_id: agentId, month: mon, year },
+        where: { agent_id: agentId, month: mon, year, is_voided: false },
       }),
     ])
 
@@ -104,7 +128,7 @@ export class AgentService {
     )
     const grossCollected = payments.reduce((sum: number, p: Payment) => sum + p.gross_amount, 0)
     const agentEarnings = payments.reduce((sum: number, p: Payment) => sum + p.agent_amount, 0)
-    const walternFees = payments.reduce((sum: number, p: Payment) => sum + p.waltern_fee, 0)
+    const platformFees = payments.reduce((sum: number, p: Payment) => sum + p.platform_fee, 0)
 
     return {
       period: { month: mon, year },
@@ -120,7 +144,7 @@ export class AgentService {
       financials: {
         gross_collected: grossCollected,
         agent_earnings: agentEarnings,
-        waltern_fees: walternFees,
+        platform_fees: platformFees,
         payments_count: payments.length,
       },
     }
@@ -133,7 +157,7 @@ export class AgentService {
       : [now.getFullYear(), now.getMonth() + 1]
 
     const payments = await Payment.findAll({
-      where: { agent_id: agentId, month: mon, year },
+      where: { agent_id: agentId, month: mon, year, is_voided: false },
       include: [
         { model: Unit, as: 'unit', attributes: ['unit_number'] },
         { model: Property, as: 'property', attributes: ['name'] },
@@ -142,14 +166,14 @@ export class AgentService {
     })
 
     const totalGross = payments.reduce((sum: number, p: Payment) => sum + p.gross_amount, 0)
-    const totalWalternFee = payments.reduce((sum: number, p: Payment) => sum + p.waltern_fee, 0)
+    const totalPlatformFee = payments.reduce((sum: number, p: Payment) => sum + p.platform_fee, 0)
 
     return {
       period: { month: mon, year },
       summary: {
         total_gross: totalGross,
-        waltern_commission: totalWalternFee,
-        waltern_rate: '0.5%',
+        platform_commission: totalPlatformFee,
+        platform_rate: '0.5%',
         payment_count: payments.length,
       },
       breakdown: payments.map(p => ({
@@ -157,7 +181,7 @@ export class AgentService {
         unit: (p.unit as Unit)?.unit_number,
         property: (p.property as Property)?.name,
         gross: p.gross_amount,
-        waltern_fee: p.waltern_fee,
+        platform_fee: p.platform_fee,
         date: p.created_at,
       })),
     }

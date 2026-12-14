@@ -25,6 +25,9 @@ export enum PaymentMethod {
     { fields: ['agent_id', 'month', 'year'], name: 'payments_agent_month_year' },
     { fields: ['property_id', 'month', 'year'], name: 'payments_property_month_year' },
     { fields: ['unit_id', 'month', 'year'], name: 'payments_unit_month_year' },
+    { fields: ['tenant_id'], name: 'payments_tenant' },
+    { fields: ['agent_id', 'created_at'], name: 'payments_agent_created' },
+    { fields: ['payout_status'], name: 'payments_payout_status' },
   ],
 })
 export class Payment extends Model {
@@ -59,7 +62,7 @@ export class Payment extends Model {
   @Default(0)
   @AllowNull(false)
   @Column(DataType.INTEGER)
-  declare waltern_fee: number
+  declare platform_fee: number
 
   @AllowNull(false)
   @Column(DataType.INTEGER)
@@ -108,20 +111,42 @@ export class Payment extends Model {
   @Column(DataType.DATE)
   declare voided_at: Date | null
 
-  // IntaSend disbursement tracking
-  @Default('pending')
-  @Column(DataType.STRING(20))
-  declare b2c_status: string
+  @Column(DataType.STRING(120))
+  declare payer_name: string | null
 
+  @Column(DataType.STRING(500))
+  declare notes: string | null
+
+  /**
+   * Payout of agent_amount to the agent's bank:
+   *  none        — money never passed through the platform (cash/bank entry)
+   *  pending     — waiting to be sent
+   *  processing  — sent to Safaricom, waiting for the result
+   *  sent        — confirmed by Safaricom
+   *  failed      — Safaricom rejected it (retried automatically)
+   *  held        — cannot be sent yet (no payout account / payouts not set up)
+   */
+  @Default('none')
+  @Column(DataType.STRING(20))
+  declare payout_status: string
+
+  /** Safaricom ConversationID of the payout request */
   @Column(DataType.STRING(100))
-  declare intasend_ref: string | null
+  declare payout_ref: string | null
+
+  /** Safaricom receipt of the completed payout */
+  @Column(DataType.STRING(40))
+  declare payout_receipt: string | null
+
+  @Column(DataType.STRING(255))
+  declare payout_error: string | null
 
   @Default(0)
   @Column(DataType.INTEGER)
-  declare b2c_attempts: number
+  declare payout_attempts: number
 
   @Column(DataType.DATE)
-  declare b2c_last_attempt_at: Date | null
+  declare payout_last_attempt_at: Date | null
 
 
   @CreatedAt

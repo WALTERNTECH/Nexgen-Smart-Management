@@ -30,7 +30,7 @@ export interface Property {
 export interface Payment {
   id: string
   gross_amount: number
-  waltern_fee: number
+  platform_fee: number
   agent_amount: number
   payment_method: string
   mpesa_receipt: string | null
@@ -45,7 +45,7 @@ export interface Payment {
 export interface PaymentsResponse {
   summary: {
     totalGross: number
-    totalWalternFee: number
+    totalPlatformFee: number
     totalAgentFee: number
     netToOwner: number
     count: number

@@ -19,7 +19,7 @@ export async function getDashboardStats(req: Request, res: Response, next: NextF
 
 export async function getRecentActivity(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const limit = req.query.limit ? Number(req.query.limit) : 30
+    const limit = Math.min(Math.max(Number(req.query.limit) || 30, 1), 200)
     const data = await svc.recentActivity(limit)
     res.json({ success: true, data })
   } catch (err) { next(err) }
@@ -27,7 +27,7 @@ export async function getRecentActivity(req: Request, res: Response, next: NextF
 
 export async function listAgents(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const data = await svc.listAgents(req.query.month as string | undefined)
+    const data = await svc.listAgents(req.query.month as string | undefined, { search: req.query.search as string | undefined, page: Number(req.query.page) || 1, pageSize: Number(req.query.pageSize) || 200 })
     res.json({ success: true, data })
   } catch (err) { next(err) }
 }
@@ -81,7 +81,7 @@ export async function searchUsers(req: Request, res: Response, next: NextFunctio
 
 export async function getRecentPayments(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const limit = req.query.limit ? Number(req.query.limit) : 50
+    const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 500)
     const data = await svc.recentPayments(limit)
     res.json({ success: true, data })
   } catch (err) { next(err) }

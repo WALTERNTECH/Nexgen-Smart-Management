@@ -84,11 +84,76 @@ export async function syncDatabase(): Promise<void> {
       if (rows.length === 0) await sequelize.query(`CREATE SCHEMA "${DB_SCHEMA}"`)
     }
 
+    const S = DB_SCHEMA
+    const q = (sql: string) => sequelize.query(sql).catch((e: Error) => logger.warn('Patch skipped: ' + e.message))
+    const renameColumn = (table: string, from: string, to: string) => q(`
+      DO $$ BEGIN
+        IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = '${S}' AND table_name = '${table}' AND column_name = '${from}')
+           AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = '${S}' AND table_name = '${table}' AND column_name = '${to}')
+        THEN ALTER TABLE "${S}"."${table}" RENAME COLUMN "${from}" TO "${to}"; END IF;
+      END $$`)
+
+    // ── Before sync: bring existing tables to the model shape, so that sync
+    //    can create indexes on the new columns.
+    await renameColumn('payments', 'waltern_fee', 'platform_fee')
+    await renameColumn('payments', 'b2c_status', 'payout_status')
+    await renameColumn('payments', 'intasend_ref', 'payout_ref')
+    await renameColumn('payments', 'b2c_attempts', 'payout_attempts')
+    await renameColumn('payments', 'b2c_last_attempt_at', 'payout_last_attempt_at')
+    await renameColumn('agents', 'waltern_fee_percent', 'platform_fee_percent')
+    await renameColumn('owner_reports', 'waltern_fee_total', 'platform_fee_total')
+
+    const columns: Array<[string, string, string]> = [
+      ['tenants', 'password_hash', 'VARCHAR(255)'],
+      ['tenants', 'must_change_password', 'BOOLEAN DEFAULT true'],
+      ['tenants', 'last_login_at', 'TIMESTAMPTZ'],
+      ['tenants', 'email', 'VARCHAR(255)'],
+      ['tenants', 'emergency_contact', 'VARCHAR(120)'],
+      ['tenants', 'opening_balance', 'INTEGER DEFAULT 0'],
+      ['tenants', 'move_out_date', 'DATE'],
+      ['tenants', 'deposit_refunded', 'INTEGER DEFAULT 0'],
+      ['tenants', 'move_out_note', 'VARCHAR(500)'],
+      ['owners', 'password_hash', 'VARCHAR(255)'],
+      ['owners', 'must_change_password', 'BOOLEAN DEFAULT true'],
+      ['owners', 'last_login_at', 'TIMESTAMPTZ'],
+      ['users', 'deactivation_reason', 'TEXT'],
+      ['users', 'deactivated_by', 'UUID'],
+      ['users', 'deactivated_at', 'TIMESTAMPTZ'],
+      ['users', 'last_login_at', 'TIMESTAMPTZ'],
+      ['payments', 'is_voided', 'BOOLEAN DEFAULT false'],
+      ['payments', 'payer_name', 'VARCHAR(120)'],
+      ['payments', 'notes', 'VARCHAR(500)'],
+      ['payments', 'payout_status', "VARCHAR(20) DEFAULT 'none'"],
+      ['payments', 'payout_ref', 'VARCHAR(100)'],
+      ['payments', 'payout_receipt', 'VARCHAR(40)'],
+      ['payments', 'payout_error', 'VARCHAR(255)'],
+      ['payments', 'payout_attempts', 'INTEGER DEFAULT 0'],
+      ['payments', 'payout_last_attempt_at', 'TIMESTAMPTZ'],
+      ['agents', 'office_location', 'VARCHAR(120)'],
+      ['agents', 'id_number', 'VARCHAR(20)'],
+      ['agents', 'kra_pin', 'VARCHAR(20)'],
+      ['agents', 'payout_bank', 'VARCHAR(40)'],
+      ['agents', 'payout_paybill', 'VARCHAR(10)'],
+      ['agents', 'payout_account', 'VARCHAR(40)'],
+      ['agents', 'payout_account_name', 'VARCHAR(120)'],
+      ['properties', 'pay_code', 'VARCHAR(8)'],
+      ['properties', 'rent_due_day', 'INTEGER DEFAULT 5'],
+      ['properties', 'late_fee', 'INTEGER DEFAULT 0'],
+      ['properties', 'water_billing', "VARCHAR(10) DEFAULT 'none'"],
+      ['properties', 'water_rate', 'INTEGER DEFAULT 0'],
+      ['properties', 'electricity_billing', "VARCHAR(10) DEFAULT 'none'"],
+      ['properties', 'electricity_rate', 'INTEGER DEFAULT 0'],
+      ['properties', 'service_charge', 'INTEGER DEFAULT 0'],
+    ]
+    for (const [table, column, type] of columns) {
+      await q(`ALTER TABLE IF EXISTS "${S}"."${table}" ADD COLUMN IF NOT EXISTS "${column}" ${type}`)
+    }
+
     await sequelize.sync({ force: false })
 
     // Key/value store with expiry (stands in for Redis when REDIS_URL is unset)
     await sequelize.query(`
-      CREATE TABLE IF NOT EXISTS "${DB_SCHEMA}"."kv_store" (
+      CREATE TABLE IF NOT EXISTS "${S}"."kv_store" (
         key        TEXT PRIMARY KEY,
         value      TEXT NOT NULL,
         expires_at TIMESTAMPTZ
@@ -98,7 +163,7 @@ export async function syncDatabase(): Promise<void> {
     // once here and read by the cron jobs from this table, so it never needs
     // to be copied anywhere.
     await sequelize.query(
-      `INSERT INTO "${DB_SCHEMA}"."kv_store" (key, value) VALUES ('cron_token', :token)
+      `INSERT INTO "${S}"."kv_store" (key, value) VALUES ('cron_token', :token)
        ON CONFLICT (key) DO NOTHING`,
       { replacements: { token: crypto.randomBytes(32).toString('hex') } },
     )
@@ -114,34 +179,28 @@ export async function syncDatabase(): Promise<void> {
         const typeName = `enum_${tableName}_${column}`
         for (const v of values) {
           await sequelize
-            .query(`ALTER TYPE "${DB_SCHEMA}"."${typeName}" ADD VALUE IF NOT EXISTS '${v.replace(/'/g, "''")}'`)
+            .query(`ALTER TYPE "${S}"."${typeName}" ADD VALUE IF NOT EXISTS '${v.replace(/'/g, "''")}'`)
             .catch((e: Error) => logger.warn(`Enum patch skipped (${typeName}): ${e.message}`))
         }
       }
     }
 
-    // Columns that Sequelize sync does not add to existing tables
-    const patches = [
-      `ALTER TABLE IF EXISTS "tenants" ADD COLUMN IF NOT EXISTS "password_hash" VARCHAR(255)`,
-      `ALTER TABLE IF EXISTS "tenants" ADD COLUMN IF NOT EXISTS "must_change_password" BOOLEAN DEFAULT true`,
-      `ALTER TABLE IF EXISTS "tenants" ADD COLUMN IF NOT EXISTS "last_login_at" TIMESTAMPTZ`,
-      `ALTER TABLE IF EXISTS "owners" ADD COLUMN IF NOT EXISTS "password_hash" VARCHAR(255)`,
-      `ALTER TABLE IF EXISTS "owners" ADD COLUMN IF NOT EXISTS "must_change_password" BOOLEAN DEFAULT true`,
-      `ALTER TABLE IF EXISTS "owners" ADD COLUMN IF NOT EXISTS "last_login_at" TIMESTAMPTZ`,
-      `ALTER TABLE IF EXISTS "payments" ADD COLUMN IF NOT EXISTS "is_voided" BOOLEAN DEFAULT false`,
-      `ALTER TABLE IF EXISTS "payments" ADD COLUMN IF NOT EXISTS "void_reason" VARCHAR(255)`,
-      `ALTER TABLE IF EXISTS "users" ADD COLUMN IF NOT EXISTS "deactivation_reason" TEXT`,
-      `ALTER TABLE IF EXISTS "users" ADD COLUMN IF NOT EXISTS "deactivated_by" UUID`,
-      `ALTER TABLE IF EXISTS "users" ADD COLUMN IF NOT EXISTS "deactivated_at" TIMESTAMPTZ`,
-      `ALTER TABLE IF EXISTS "users" ADD COLUMN IF NOT EXISTS "last_login_at" TIMESTAMPTZ`,
-      `ALTER TABLE IF EXISTS "payments" ADD COLUMN IF NOT EXISTS "b2c_status" VARCHAR(20) DEFAULT 'pending'`,
-      `ALTER TABLE IF EXISTS "payments" ADD COLUMN IF NOT EXISTS "intasend_ref" VARCHAR(100)`,
-      `ALTER TABLE IF EXISTS "payments" ADD COLUMN IF NOT EXISTS "b2c_attempts" INTEGER DEFAULT 0`,
-      `ALTER TABLE IF EXISTS "payments" ADD COLUMN IF NOT EXISTS "b2c_last_attempt_at" TIMESTAMPTZ`,
-    ].map(sql => sql.replace(/TABLE IF EXISTS "(\w+)"/, `TABLE IF EXISTS "${DB_SCHEMA}"."$1"`))
-    for (const sql of patches) {
-      await sequelize.query(sql).catch((e: Error) => logger.warn('Patch skipped: ' + e.message))
-    }
+    // ── After sync: indexes the models can't express
+    // One automatic charge of each kind per tenant per month (makes the
+    // monthly billing run safe to repeat).
+    await q(`CREATE UNIQUE INDEX IF NOT EXISTS charges_one_per_month ON "${S}"."charges" (tenant_id, type, year, month)
+              WHERE type IN ('rent','water','electricity','service','penalty')`)
+    await q(`CREATE UNIQUE INDEX IF NOT EXISTS charges_one_opening ON "${S}"."charges" (tenant_id) WHERE type = 'opening'`)
+    await q(`CREATE INDEX IF NOT EXISTS owners_agent ON "${S}"."owners" (agent_id)`)
+    await q(`CREATE INDEX IF NOT EXISTS unit_type_groups_property ON "${S}"."unit_type_groups" (property_id)`)
+    await q(`CREATE INDEX IF NOT EXISTS maintenance_property ON "${S}"."maintenance_items" (property_id)`)
+    await q(`CREATE INDEX IF NOT EXISTS reminder_logs_tenant_created ON "${S}"."reminder_logs" (tenant_id, created_at)`)
+    await q(`CREATE INDEX IF NOT EXISTS owner_reports_property ON "${S}"."owner_reports" (property_id, year, month)`)
+    await q(`CREATE INDEX IF NOT EXISTS stk_requests_checkout ON "${S}"."stk_requests" (checkout_request_id)`)
+
+    // Every property needs a pay code (tenants type it as the M-Pesa account)
+    const { assignMissingPayCodes } = await import('../services/payCode')
+    await assignMissingPayCodes()
 
     logger.info('Database synchronized')
   } catch (error) {

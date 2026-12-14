@@ -1,0 +1,119 @@
+export type Utility = 'none' | 'metered' | 'flat'
+
+export interface Owner {
+  id: string; full_name: string; phone: string; email?: string | null; mpesa_number?: string | null
+  created_at: string; properties?: Array<{ id: string; name: string }>
+}
+
+export interface RentTier { id: string; name: string; rent_amount: number; sort_order: number }
+export interface Unit { id: string; unit_number: string; status: 'occupied' | 'vacant'; floor: string | null; unit_type_group_id: string | null }
+
+export interface Property {
+  id: string; name: string; location: string; default_rent: number; is_active: boolean; pay_code: string | null
+  rent_due_day: number; late_fee: number
+  water_billing: Utility; water_rate: number; electricity_billing: Utility; electricity_rate: number; service_charge: number
+  owner?: { id: string; full_name: string; phone: string; email?: string | null }
+  units?: Unit[]; unit_type_groups?: RentTier[]
+  created_at: string
+}
+
+export type BoardStatus = 'paid' | 'partial' | 'unpaid' | 'vacant'
+export interface BoardUnit {
+  unit_id: string; unit_number: string; account: string; floor: string | null; rent_type: string; rent: number
+  rent_due: number; brought_forward: number; amount_paid: number; balance: number; credit: number
+  breakdown: Record<string, number> | null; last_paid_at: string | null; status: BoardStatus
+  tenant: { id: string; name: string; phone: string; move_in: string } | null
+}
+export interface Board {
+  property: { id: string; name: string; pay_code: string | null }
+  period: { month: number; year: number }
+  summary: { total_units: number; paid: number; partial: number; unpaid: number; vacant: number; total_expected: number; total_collected: number; total_arrears: number }
+  units: BoardUnit[]
+}
+
+export interface Tenant {
+  id: string; unit_id: string; full_name: string; phone: string; email: string | null; national_id: string | null
+  emergency_contact: string | null; lease_start: string; lease_end: string | null
+  deposit_amount: number; deposit_paid: boolean; opening_balance: number; is_active: boolean
+  move_out_date: string | null; deposit_refunded: number | null; move_out_note: string | null
+  created_at: string; balance: number | null
+  unit?: { id: string; unit_number: string; property_id: string; property?: { id: string; name: string; pay_code: string | null } }
+}
+
+export interface Paged<T> { rows: T[]; meta: { page: number; pageSize: number; total: number } }
+
+export type PayoutStatus = 'none' | 'pending' | 'processing' | 'sent' | 'failed' | 'held'
+export interface Payment {
+  id: string; unit_id: string; tenant_id: string | null; property_id: string
+  gross_amount: number; platform_fee: number; agent_amount: number; month: number; year: number
+  payment_method: 'paybill' | 'mpesa_stk' | 'cash' | 'bank' | 'kopokopo'
+  mpesa_receipt: string | null; payer_phone: string | null; payer_name: string | null; notes: string | null
+  payout_status: PayoutStatus; payout_receipt: string | null; payout_error: string | null
+  is_voided: boolean; voided_reason: string | null; created_at: string
+  unit?: { id: string; unit_number: string }; tenant?: { id: string; full_name: string; phone: string } | null
+  property?: { id: string; name: string }
+}
+
+export interface Unmatched {
+  id: string; trans_id: string; amount: number; bill_ref: string | null; msisdn: string | null
+  payer_name: string | null; trans_time: string | null; status: string; created_at: string
+}
+
+export interface Overview {
+  period: { year: number; month: number }
+  properties: number; units: number; occupied: number; owners: number; tenants: number
+  expected: number; collected: number; fees: number; payment_count: number; paid_out: number; payout_pending: number
+  arrears: number; tenants_owing: number; tenants_paid: number; tenants_partial: number
+  unmatched_payments: number; expenses: number
+  leases_expiring: Array<{ id: string; full_name: string; lease_end: string; unit: string; property: string }>
+}
+
+export interface StatementLine {
+  id: string; date: string; period: string; kind: 'charge' | 'payment'; type: string; description: string
+  debit: number; credit: number; ref: string | null; balance: number
+}
+export interface Statement {
+  tenant: { id: string; full_name: string; phone: string; email: string | null; lease_start: string; is_active: boolean; deposit_amount: number; deposit_paid: boolean }
+  unit: { id: string; unit_number: string; account: string }
+  property: { id: string; name: string; location: string }
+  lines: StatementLine[]
+  totals: { charged: number; paid: number; balance: number }
+}
+
+export interface AgentProfile {
+  id: string; email: string; full_name: string; phone: string | null; role: string
+  agent: {
+    id: string; business_name: string; office_location: string | null; id_number: string | null; kra_pin: string | null
+    payout_bank: string | null; payout_paybill: string | null; payout_account: string | null; payout_account_name: string | null
+    reminder_schedule: { day1: number; day2: number; day3: number; channels: string[] }
+    reminder_template_sms: string | null; agent_fee_percent: number; platform_fee_percent: number; report_auto_send_day: number
+  }
+}
+
+export interface Bank { code: string; name: string; paybill: string }
+export interface PayInfo { paybill: string; live: boolean; environment: string; stk: boolean }
+
+export interface Report {
+  id: string; property_id: string; month: number; year: number
+  total_expected: number; total_collected: number; platform_fee_total: number; agent_fee_amount: number
+  maintenance_total: number; net_to_owner: number; collection_rate: number
+  owner_token: string | null; sent_at: string | null; created_at: string; updated_at: string
+  property?: { id: string; name: string; location: string }
+}
+
+export interface Expense {
+  id: string; property_id: string; unit_id: string | null; description: string; amount: number; month: number; year: number
+  created_at: string; property?: { id: string; name: string }; unit?: { id: string; unit_number: string } | null
+}
+
+export interface ReminderLog {
+  id: string; channel: string; status: 'pending' | 'delivered' | 'failed'; triggered_by: 'manual' | 'auto'
+  message_body: string | null; error_message: string | null; created_at: string
+  tenant?: { id: string; full_name: string; phone: string }; unit?: { id: string; unit_number: string }
+}
+
+export interface ReadingSheet {
+  property: { id: string; name: string }; utility: 'water' | 'electricity'; billing: Utility; rate: number
+  period: { year: number; month: number }
+  units: Array<{ unit_id: string; unit_number: string; tenant: { id: string; name: string } | null; previous_reading: number | null; current_reading: number | null; amount: number | null; saved: boolean }>
+}

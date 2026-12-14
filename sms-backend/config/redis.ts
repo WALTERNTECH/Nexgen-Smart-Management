@@ -114,7 +114,7 @@ export async function redisGetJson<T>(key: string): Promise<T | null> {
 }
 export const REDIS_KEYS = {
   darajaToken: 'daraja_token',
-  kopokopoToken: 'kopokopo_token',
+
 
   stkRequest: (checkoutRequestId: string) =>
     `stk_request:${checkoutRequestId}`,

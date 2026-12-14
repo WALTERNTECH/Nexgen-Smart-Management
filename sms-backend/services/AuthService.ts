@@ -7,6 +7,9 @@ import { logger } from '@config/logger'
 import { AppError } from '@middleware/errorHandler'
 import { redisSet, redisGet, redisDel } from '@config/redis'
 import { LoginResult, RegisterDto, JwtPayload } from '@shared-types/auth.types'
+import { requireKePhone } from './phone'
+import { bankByCode } from './banks'
+import { sequelize } from '@config/db'
 
 const SALT_ROUNDS = 12
 const REFRESH_TTL = 30 * 24 * 60 * 60 // 30 days in seconds
@@ -30,25 +33,38 @@ function refreshKey(userId: string): string {
 export class AuthService {
 
   async register(dto: RegisterDto): Promise<LoginResult> {
-    const existing = await User.findOne({ where: { email: dto.email.toLowerCase() } })
-    if (existing) throw new AppError('Email already registered', 409)
+    const email = dto.email.toLowerCase().trim()
+    const phone = requireKePhone(dto.phone)
+    const bank = bankByCode(dto.payoutBank)
+    const paybill = bank?.paybill ?? (dto.payoutPaybill ?? '').trim()
+    if (!/^\d{5,7}$/.test(paybill)) throw new AppError('Choose your bank, or enter its paybill number', 400)
+
+    const existing = await User.findOne({ where: { email } })
+    if (existing) throw new AppError('An account with this email already exists — sign in instead', 409)
 
     const password_hash = await bcrypt.hash(dto.password, SALT_ROUNDS)
-
-    const user = await User.create({
-      email: dto.email.toLowerCase().trim(),
-      password_hash,
-      full_name: `${dto.firstName} ${dto.lastName}`.trim(),
-      phone: dto.phone,
-      role: UserRole.AGENT,
-      is_active: true,
+    const { user, agent } = await sequelize.transaction(async (transaction) => {
+      const user = await User.create({
+        email,
+        password_hash,
+        full_name: `${dto.firstName.trim()} ${dto.lastName.trim()}`,
+        phone,
+        role: UserRole.AGENT,
+        is_active: true,
+      }, { transaction })
+      const agent = await Agent.create({
+        user_id: user.id,
+        business_name: dto.businessName.trim(),
+        office_location: dto.officeLocation?.trim() || null,
+        id_number: dto.idNumber?.trim() || null,
+        kra_pin: dto.kraPin?.trim().toUpperCase() || null,
+        payout_bank: bank?.code ?? 'other',
+        payout_paybill: paybill,
+        payout_account: dto.payoutAccount.trim(),
+        payout_account_name: dto.payoutAccountName.trim(),
+      }, { transaction })
+      return { user, agent }
     })
-
-    const agent = await Agent.create({
-      user_id: user.id,
-      business_name: dto.businessName ?? `${dto.firstName}'s Properties`,
-    })
-
     logger.info(`New agent registered — userId: ${user.id}, agentId: ${agent.id}`)
     return this._buildLoginResult(user, agent.id)
   }

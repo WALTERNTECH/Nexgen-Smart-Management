@@ -24,6 +24,15 @@ export interface WhatsAppResult {
  * curl testing against the same endpoint with identical credentials,
  * which succeeds. Calling the REST API directly avoids this entirely.
  */
+/**
+ * Numbers that must never be texted, e.g. the made-up numbers the smoke test
+ * uses (SMS_SUPPRESS_PREFIXES=+2547000000 covers 0700000000-0700000099). Comma-separated +254 prefixes.
+ */
+function suppressed(phone: string): boolean {
+  const n = String(phone ?? '').replace(/\s/g, '').replace(/^0/, '+254').replace(/^254/, '+254')
+  return (process.env.SMS_SUPPRESS_PREFIXES ?? '').split(',').map(p => p.trim()).filter(Boolean).some(p => n.startsWith(p))
+}
+
 export class NotificationService {
 
   private get baseUrl(): string {
@@ -34,6 +43,10 @@ export class NotificationService {
   }
 
   async sendSms(phone: string, message: string): Promise<SmsResult> {
+    if (suppressed(phone)) {
+      logger.info('SMS skipped: test number')
+      return { messageId: 'suppressed', status: 'Suppressed' }
+    }
     if (!env.africastalking.apiKey) {
       throw new AppError(
         "Africa's Talking not configured — set AT_API_KEY in .env",
@@ -54,6 +67,7 @@ export class NotificationService {
             : {}),
         }),
         {
+          timeout: 10_000,
           headers: {
             apiKey: env.africastalking.apiKey,
             'Content-Type': 'application/x-www-form-urlencoded',
@@ -93,6 +107,7 @@ export class NotificationService {
   }
 
   async sendWhatsApp(phone: string, message: string): Promise<WhatsAppResult> {
+    if (suppressed(phone)) return { messageId: 'suppressed', status: 'Suppressed' }
     if (!env.africastalking.apiKey) {
       throw new AppError(
         "Africa's Talking not configured — set AT_API_KEY in .env",
@@ -116,6 +131,7 @@ export class NotificationService {
           message: { type: 'text', body: { text: message } },
         },
         {
+          timeout: 10_000,
           headers: {
             apiKey: env.africastalking.apiKey,
             'Content-Type': 'application/json',

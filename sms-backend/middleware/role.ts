@@ -22,3 +22,12 @@ export const requireAgent = requireRole(UserRole.AGENT)
 export const requireAdmin = requireRole(UserRole.ADMIN, UserRole.SUPER_ADMIN)
 export const requireSuperAdmin = requireRole(UserRole.SUPER_ADMIN)
 export const requireAgentOrAdmin = requireRole(UserRole.AGENT, UserRole.ADMIN)
+
+/** Agent-only areas: the token must belong to an agent account. */
+export function requireAgentAccount(req: Request, res: Response, next: NextFunction): void {
+  if (!req.user?.agentId) {
+    res.status(403).json({ success: false, message: 'This area is for agent accounts' })
+    return
+  }
+  next()
+}

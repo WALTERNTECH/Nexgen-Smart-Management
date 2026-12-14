@@ -7,7 +7,7 @@ export async function up(queryInterface: QueryInterface): Promise<void> {
     unit_id: { type: DataTypes.UUID, allowNull: false, references: { model: 'units', key: 'id' } },
     agent_id: { type: DataTypes.UUID, allowNull: false, references: { model: 'agents', key: 'id' } },
     gross_amount: { type: DataTypes.DECIMAL(12, 2), allowNull: false },
-    waltern_fee: { type: DataTypes.DECIMAL(12, 2), allowNull: false },
+    platform_fee: { type: DataTypes.DECIMAL(12, 2), allowNull: false },
     agent_amount: { type: DataTypes.DECIMAL(12, 2), allowNull: false },
     commission_rate: { type: DataTypes.DECIMAL(6, 4), allowNull: false, defaultValue: 0.005 },
     channel: { type: DataTypes.ENUM('mpesa', 'bank', 'manual', 'stk_push'), allowNull: false },

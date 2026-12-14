@@ -1,6 +1,7 @@
 import cron from 'node-cron'
 import { Agent } from '@models/index'
 import { ReminderService } from '@services/ReminderService'
+import { ReminderTrigger } from '@models/ReminderLog'
 import { logger } from '@config/logger'
 import { nairobiDate } from './time'
 
@@ -10,7 +11,8 @@ const reminderSvc = new ReminderService()
  * Sends overdue-rent reminders for each agent whose reminder_schedule
  * (default days 1, 7 and 15) includes today (Nairobi time).
  */
-export async function runReminders(): Promise<{ agents: number; sent: number; failed: number; skipped: number }> {
+export async function runReminders(budgetMs = 45_000): Promise<{ agents: number; sent: number; failed: number; skipped: number }> {
+  const started = Date.now()
   const { day: dayOfMonth } = nairobiDate()
   logger.info(`[ReminderCron] Running — day ${dayOfMonth} of month`)
 
@@ -21,6 +23,8 @@ export async function runReminders(): Promise<{ agents: number; sent: number; fa
   })
 
   for (const agent of agents) {
+    // Out of time: the next run (every 15 minutes) carries on, skipping tenants already reminded today
+    if (Date.now() - started > budgetMs) break
     try {
       const schedule = agent.reminder_schedule as { day1?: number; day2?: number; day3?: number }
       const reminderDays = [schedule?.day1 ?? 1, schedule?.day2 ?? 7, schedule?.day3 ?? 15]
@@ -28,7 +32,7 @@ export async function runReminders(): Promise<{ agents: number; sent: number; fa
 
       totals.agents++
       logger.info(`[ReminderCron] Processing agent ${agent.id} — day ${dayOfMonth}`)
-      const result = await reminderSvc.sendBulkOverdue(agent.user_id)
+      const result = await reminderSvc.sendBulkOverdue(agent.id, undefined, ReminderTrigger.AUTO)
       totals.sent += result.sent
       totals.failed += result.failed
       totals.skipped += result.skipped
@@ -45,7 +49,7 @@ export async function runReminders(): Promise<{ agents: number; sent: number; fa
 
 /** In-process schedule for a long-running server (not used on Vercel). */
 export function startReminderCron(): void {
-  cron.schedule('0 8 * * *', async () => {
+  cron.schedule('*/15 8-11 * * *', async () => {
     try { await runReminders() } catch (err) { logger.error('[ReminderCron] Fatal error:', err) }
   }, { timezone: 'Africa/Nairobi' })
 

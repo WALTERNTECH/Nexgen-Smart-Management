@@ -4,6 +4,26 @@ import { Owner, Property, Unit, UnitTypeGroup, Payment, Tenant } from '@models/i
 import { AppError } from '@middleware/errorHandler'
 import { logger } from '@config/logger'
 import { NotificationService } from '@services/NotificationService'
+import { requireKePhone, toKePhone } from './phone'
+
+type OwnerInput = { full_name?: string; phone?: string; email?: string | null; mpesa_number?: string | null }
+
+function cleanOwner(dto: OwnerInput, creating: boolean): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  if (dto.full_name !== undefined || creating) {
+    const name = String(dto.full_name ?? '').trim()
+    if (name.length < 3) throw new AppError("Enter the owner's full name", 400)
+    out.full_name = name.slice(0, 120)
+  }
+  if (dto.phone !== undefined || creating) out.phone = requireKePhone(dto.phone, "Owner's phone")
+  if (dto.email !== undefined) {
+    const email = String(dto.email ?? '').trim().toLowerCase()
+    if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new AppError('Enter a valid email address', 400)
+    out.email = email || null
+  }
+  if (dto.mpesa_number !== undefined) out.mpesa_number = dto.mpesa_number ? requireKePhone(dto.mpesa_number, 'M-Pesa number') : null
+  return out
+}
 
 const notif = new NotificationService()
 
@@ -15,7 +35,7 @@ export class OwnerService {
     // Find all owners with this phone, pick the one whose password matches
     const { Op } = require('sequelize')
     const owners = await Owner.findAll({
-      where: { phone, password_hash: { [Op.ne]: null } },
+      where: { phone: toKePhone(phone) ?? phone, password_hash: { [Op.ne]: null } },
       order: [['created_at', 'DESC']],
     })
     if (!owners.length) {
@@ -160,12 +180,12 @@ export class OwnerService {
     })
 
     const totalGross = payments.reduce((s, p) => s + p.gross_amount, 0)
-    const totalWalternFee = payments.reduce((s, p) => s + p.waltern_fee, 0)
-    const totalAgentFee = payments.reduce((s, p) => s + (p.gross_amount - p.waltern_fee - p.agent_amount), 0)
-    const netToOwner = totalGross - totalWalternFee - totalAgentFee
+    const totalPlatformFee = payments.reduce((s, p) => s + p.platform_fee, 0)
+    const totalAgentFee = payments.reduce((s, p) => s + (p.gross_amount - p.platform_fee - p.agent_amount), 0)
+    const netToOwner = totalGross - totalPlatformFee - totalAgentFee
 
     return {
-      summary: { totalGross, totalWalternFee, totalAgentFee, netToOwner, count: payments.length },
+      summary: { totalGross, totalPlatformFee, totalAgentFee, netToOwner, count: payments.length },
       payments,
     }
   }
@@ -181,9 +201,9 @@ export class OwnerService {
     if (!owner?.phone) return
 
     const message =
-      `Waltern Tech: Your tenant ${tenantName} has vacated unit ${unitNumber} ` +
+      `NEXGEN: Your tenant ${tenantName} has vacated unit ${unitNumber} ` +
       `at ${propertyName}. The unit is now vacant. ` +
-      `Please log in to the Owner Portal for details.`
+      `Contact your agent for details.`
 
     try {
       await notif.sendSms(owner.phone, message)
@@ -209,7 +229,8 @@ export class OwnerService {
     return Owner.findAll({
       where: { agent_id: agentId },
       attributes: { exclude: ['password_hash'] },
-      order: [['full_name', 'ASC']],
+      include: [{ model: Property, as: 'properties', attributes: ['id', 'name'], where: { is_active: true }, required: false }],
+      order: [['created_at', 'DESC']],
     })
   }
 
@@ -224,7 +245,7 @@ export class OwnerService {
     const password_hash = await bcrypt.hash(temporaryPassword, 12)
 
     const owner = await Owner.create({
-      ...dto,
+      ...cleanOwner(dto, true),
       agent_id: agentId,
       must_change_password: true,
     })
@@ -243,7 +264,7 @@ export class OwnerService {
   }): Promise<Owner> {
     const owner = await Owner.findOne({ where: { id: ownerId, agent_id: agentId } })
     if (!owner) throw new AppError('Owner not found', 404)
-    await owner.update(pick(dto, ['full_name', 'phone', 'email', 'mpesa_number'] as const))
+    await owner.update(cleanOwner(pick(dto, ['full_name', 'phone', 'email', 'mpesa_number'] as const) as OwnerInput, false))
     return owner.reload()
   }
   async getReports(ownerId: string): Promise<object[]> {

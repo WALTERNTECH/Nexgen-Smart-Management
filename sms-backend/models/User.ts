@@ -70,4 +70,5 @@ export class User extends Model {
     delete values['password_hash']
     return values
   }
+
 }

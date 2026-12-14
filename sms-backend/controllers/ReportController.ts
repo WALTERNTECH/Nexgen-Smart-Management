@@ -6,8 +6,6 @@
  */
 import { Request, Response, NextFunction } from 'express'
 import { ReportService } from '@services/ReportService'
-import path from 'path'
-import { env } from '@config/env'
 
 const svc = new ReportService()
 
@@ -61,5 +59,24 @@ export async function deleteReport(req: Request, res: Response, next: NextFuncti
   try {
     await svc.deleteReport(req.user!.agentId!, req.params.id)
     res.json({ success: true, message: 'Report deleted' })
+  } catch (err) { next(err) }
+}
+
+/** GET /api/reports/:id/details — every figure behind the report, live */
+export async function getReportDetails(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const data = await svc.details(req.user!.agentId!, req.params.id)
+    res.json({ success: true, data })
+  } catch (err) { next(err) }
+}
+
+/** GET /api/reports/:id/pdf — the statement as a PDF download */
+export async function getReportPdf(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const { buffer, filename } = await svc.pdf(req.user!.agentId!, req.params.id)
+    res.setHeader('Content-Type', 'application/pdf')
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`)
+    res.setHeader('Cache-Control', 'private, no-store')
+    res.send(buffer)
   } catch (err) { next(err) }
 }
