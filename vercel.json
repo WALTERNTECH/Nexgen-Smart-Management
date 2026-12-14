@@ -1,0 +1,14 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "npm ci",
+  "buildCommand": "npm run build && node sms-backend/dist/scripts/syncDb.js",
+  "outputDirectory": "sms-backend/static",
+  "functions": {
+    "api/index.js": {
+      "maxDuration": 60,
+      "includeFiles": "{sms-backend/dist/**,node_modules/pdfkit/js/data/**,node_modules/bcrypt/prebuilds/linux-x64/**}"
+    }
+  },
+  "rewrites": [{ "source": "/(.*)", "destination": "/api" }]
+}

@@ -1,0 +1,8 @@
+sms-web
+sms-admin
+sms-mobile
+sms-owner
+tests
+.local
+**/node_modules
+sms-backend/dist
