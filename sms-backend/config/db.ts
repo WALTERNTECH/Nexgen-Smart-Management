@@ -125,6 +125,7 @@ export async function syncDatabase(): Promise<void> {
       ['payments', 'is_voided', 'BOOLEAN DEFAULT false'],
       ['payments', 'payer_name', 'VARCHAR(120)'],
       ['payments', 'notes', 'VARCHAR(500)'],
+      ['payments', 'client_ref', 'VARCHAR(64)'],
       ['payments', 'payout_status', "VARCHAR(20) DEFAULT 'none'"],
       ['payments', 'payout_ref', 'VARCHAR(100)'],
       ['payments', 'payout_receipt', 'VARCHAR(40)'],
@@ -195,6 +196,7 @@ export async function syncDatabase(): Promise<void> {
               WHERE type IN ('rent','water','electricity','service','penalty')`)
     await q(`CREATE UNIQUE INDEX IF NOT EXISTS charges_one_opening ON "${S}"."charges" (tenant_id) WHERE type = 'opening'`)
     await q(`CREATE UNIQUE INDEX IF NOT EXISTS charges_one_deposit ON "${S}"."charges" (tenant_id) WHERE type = 'deposit'`)
+    await q(`CREATE UNIQUE INDEX IF NOT EXISTS payments_client_ref ON "${S}"."payments" (agent_id, client_ref) WHERE client_ref IS NOT NULL`)
     await q(`CREATE INDEX IF NOT EXISTS payments_tenant ON "${S}"."payments" (tenant_id) WHERE is_voided IS NOT TRUE`)
     await q(`CREATE INDEX IF NOT EXISTS tenants_lease_end ON "${S}"."tenants" (lease_end) WHERE is_active`)
     await q(`CREATE INDEX IF NOT EXISTS owners_agent ON "${S}"."owners" (agent_id)`)

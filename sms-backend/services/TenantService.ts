@@ -69,6 +69,10 @@ function cleanTenantInput(dto: Partial<CreateTenantDto>, creating: boolean): Rec
       out[k] = n
     }
   }
+  // Every tenancy has a deposit: required when moving a tenant in, and it can't be removed later
+  if ((creating || dto.deposit_amount !== undefined) && !(Number(out.deposit_amount) >= 1)) {
+    throw new AppError('Enter the deposit amount — every tenant must have a deposit', 400)
+  }
   if (dto.deposit_paid !== undefined) out.deposit_paid = dto.deposit_paid === true || String(dto.deposit_paid).toLowerCase() === 'true' || String(dto.deposit_paid).toLowerCase() === 'yes'
   for (const k of ['notice_date', 'planned_move_out'] as const) {
     if (dto[k] === undefined) continue

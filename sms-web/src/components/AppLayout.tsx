@@ -1,6 +1,13 @@
-import { useEffect, useState, type ComponentType } from 'react'
+import { useCallback, useEffect, useState, type ComponentType } from 'react'
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
+import toast from 'react-hot-toast'
+import { CloudUpload } from 'lucide-react'
+import { discardPayment, retryPayment, syncPayments, useOutbox } from '../lib/outbox'
+import { get } from '../lib/api'
+import { kes, plural, dateTime, thisMonth } from '../lib/format'
+import { useProperties } from '../lib/queries'
+import { Button, Confirm, Modal } from './ui'
 import {
   BarChart3, Bell, Building2, ChevronDown, Droplets, FileSignature, FileText, Grid2x2, LayoutDashboard, LogOut, Menu, Receipt,
   Settings, UserRound, Users, Wallet, WifiOff, Wrench, X,
@@ -87,6 +94,8 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   const qc = useQueryClient()
   const nav = useNavigate()
   const profile = useProfile()
+  const pending = useOutbox(user?.id).length
+  const [askSignOut, setAskSignOut] = useState(false)
   const signOut = async () => {
     try { await api.post('/api/auth/logout') } catch { /* ignore */ }
     clear()
@@ -113,16 +122,109 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
             <div className="truncate text-[13.5px] font-semibold text-white">{user?.firstName} {user?.lastName}</div>
             <div className="truncate text-[12px] text-ink-400">{business ?? user?.email}</div>
           </div>
-          <button onClick={signOut} className="rounded-lg p-2 text-ink-400 hover:bg-white/[0.06] hover:text-white" title="Sign out" aria-label="Sign out">
+          <button onClick={() => (pending ? setAskSignOut(true) : void signOut())} className="rounded-lg p-2 text-ink-400 hover:bg-white/[0.06] hover:text-white" title="Sign out" aria-label="Sign out">
             <LogOut className="h-4 w-4" />
           </button>
         </div>
       </div>
+      <Confirm open={askSignOut} onClose={() => setAskSignOut(false)} onConfirm={() => { setAskSignOut(false); void signOut() }} confirmLabel="Sign out"
+        title="Payments not synced yet"
+        text={<>{plural(pending, 'payment', 'payments')} recorded offline {pending === 1 ? 'is' : 'are'} still on this computer. {pending === 1 ? 'It stays' : 'They stay'} safe and will sync the next time you sign in here — but not from another device.</>} />
     </div>
   )
 }
 
 /** Shown while the internet is down: saved data stays readable, saving waits. */
+/**
+ * Sends payments recorded offline as soon as the connection is back, and
+ * keeps each property's rent board saved on this computer, so payments can be
+ * recorded against the right tenant without internet.
+ */
+function useOfflineSync() {
+  const qc = useQueryClient()
+  const user = useAuth((s) => s.user)
+  const online = useOnline()
+  const outbox = useOutbox(user?.id)
+  const waiting = outbox.filter((p) => p.status === 'waiting').length
+  const properties = useProperties()
+
+  const sync = useCallback(async (manual = false) => {
+    if (!user) return
+    const n = await syncPayments(user.id)
+    if (n > 0) {
+      toast.success(`${plural(n, 'payment', 'payments')} recorded offline ${n === 1 ? 'is' : 'are'} now saved`)
+      for (const k of ['overview', 'payments', 'board', 'tenants', 'tenant', 'tenant-months', 'statement', 'payment-summary']) qc.invalidateQueries({ queryKey: [k] })
+    } else if (manual && !navigator.onLine) toast.error('Still offline — they will sync when the internet is back')
+  }, [user, qc])
+
+  // On start, when the connection returns, and every 30 s while some wait
+  useEffect(() => { if (online && waiting) void sync() }, [online, waiting, sync])
+  useEffect(() => {
+    if (!waiting) return
+    const t = setInterval(() => { if (navigator.onLine) void sync() }, 30_000)
+    return () => clearInterval(t)
+  }, [waiting, sync])
+
+  // Keep every property's rent board on this computer (first 40 properties)
+  useEffect(() => {
+    if (!online || !properties.data) return
+    const month = thisMonth()
+    for (const p of properties.data.slice(0, 40)) {
+      void qc.prefetchQuery({ queryKey: ['board', p.id, month], queryFn: () => get(`/api/billing/board/${p.id}`, { month }), staleTime: 5 * 60_000 })
+    }
+  }, [online, properties.data, qc])
+
+  return { outbox, sync }
+}
+
+/** "3 payments waiting to sync" — with the list, retry and discard. */
+function OutboxBar() {
+  const { outbox, sync } = useOfflineSync()
+  const [open, setOpen] = useState(false)
+  const [discard, setDiscard] = useState<string | null>(null)
+  if (!outbox.length) return null
+  const failed = outbox.filter((p) => p.status === 'failed').length
+  const total = outbox.reduce((s, p) => s + p.body.gross_amount, 0)
+  return (
+    <>
+      <button onClick={() => setOpen(true)}
+        className={cls('no-print sticky top-14 z-20 flex w-full items-center justify-center gap-2 px-4 py-2 text-center text-[13px] font-semibold lg:top-0',
+          failed ? 'bg-bad-50 text-bad-700' : 'bg-gold-50 text-ink-900')}>
+        <CloudUpload className="h-4 w-4 shrink-0" />
+        {failed
+          ? `${plural(failed, 'payment', 'payments')} recorded offline could not be saved — tap to fix`
+          : `${plural(outbox.length, 'payment', 'payments')} (${kes(total)}) saved on this computer, waiting to sync — tap to see`}
+      </button>
+      <Modal open={open} onClose={() => setOpen(false)} size="lg" title="Payments waiting to sync"
+        subtitle="Recorded without internet. They are sent automatically when the connection is back."
+        footer={<><Button variant="secondary" onClick={() => setOpen(false)}>Close</Button><Button icon={<CloudUpload className="h-4 w-4" />} onClick={() => void sync(true)}>Sync now</Button></>}>
+        <ul className="divide-y divide-ink-100 rounded-xl border border-ink-200">
+          {outbox.map((p) => (
+            <li key={p.id} className="flex flex-col gap-2 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <div className="font-semibold">{p.label.tenant || 'Tenant'} · {p.label.unit}</div>
+                <div className="text-[12.5px] text-ink-500">{p.label.property} · {p.body.payment_method === 'cash' ? 'Cash' : p.body.payment_method === 'bank' ? 'Bank' : 'M-Pesa'} · received {dateTime(p.receivedAt)}</div>
+                {p.status === 'failed' && <div className="mt-0.5 text-[12.5px] font-medium text-bad-700">{p.error}</div>}
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <span className="num font-bold">{kes(p.body.gross_amount)}</span>
+                {p.status === 'syncing' ? <span className="chip bg-ink-100 text-ink-600">Sending…</span>
+                  : p.status === 'failed' ? <>
+                    <Button size="sm" variant="secondary" onClick={() => void retryPayment(p.id).then(() => sync(true))}>Try again</Button>
+                    <Button size="sm" variant="ghost" onClick={() => setDiscard(p.id)}>Discard</Button>
+                  </> : <span className="chip bg-gold-50 text-ink-800">Waiting</span>}
+              </div>
+            </li>
+          ))}
+        </ul>
+      </Modal>
+      <Confirm open={!!discard} onClose={() => setDiscard(null)} danger confirmLabel="Discard"
+        onConfirm={() => { if (discard) void discardPayment(discard); setDiscard(null) }}
+        title="Discard this payment?" text="It is removed from this computer and will not be saved. Record it again if the money was received." />
+    </>
+  )
+}
+
 function OfflineNotice() {
   const online = useOnline()
   if (online) return null
@@ -174,6 +276,7 @@ export function AppLayout() {
 
       <main className="lg:pl-[264px] print:pl-0">
         <OfflineNotice />
+        <OutboxBar />
         <div className="mx-auto w-full max-w-[1240px] px-4 pb-28 pt-5 sm:px-6 lg:px-10 lg:pb-12 lg:pt-9">
           <Outlet />
         </div>

@@ -117,6 +117,10 @@ export class Payment extends Model {
   @Column(DataType.STRING(500))
   declare notes: string | null
 
+  /** Set by the app for payments recorded offline: syncing twice saves once. */
+  @Column(DataType.STRING(64))
+  declare client_ref: string | null
+
   /**
    * Payout of agent_amount to the agent's bank:
    *  none        — money never passed through the platform (cash/bank entry)

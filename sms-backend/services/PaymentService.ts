@@ -22,6 +22,8 @@ export interface ManualPaymentDto {
   mpesa_receipt?: string
   payer_phone?: string
   notes?: string
+  client_ref?: string
+  received_at?: string
 }
 
 export class PaymentService {

@@ -20,8 +20,9 @@ export async function listPayments(req: Request, res: Response, next: NextFuncti
 /** POST /api/payments/manual — cash, bank or an M-Pesa receipt recorded by hand */
 export async function createManualPayment(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const data = await svc.createManual(req.user!.agentId!, req.user!.id, req.body)
-    res.status(201).json({ success: true, data })
+    const data = await svc.createManual(req.user!.agentId!, req.user!.id, req.body) as Awaited<ReturnType<typeof svc.createManual>> & { duplicate?: boolean }
+    // 200 when an offline payment was already synced earlier
+    res.status(data.duplicate ? 200 : 201).json({ success: true, data, duplicate: !!data.duplicate })
   } catch (err) { next(err) }
 }
 

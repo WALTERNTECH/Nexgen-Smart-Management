@@ -112,7 +112,7 @@ const [u1, u2, u3] = units.slice().sort((a, b) => a.unit_number.localeCompare(b.
 const tenant = await call('POST', '/api/tenants', { token: t, body: { unit_id: u1.id, full_name: 'Smoke Tenant', phone: '0700000003', lease_start: `${monthStr}-01`, deposit_amount: 16000, deposit_paid: true } })
 const tenantId = tenant?.data?.id
 await call('POST', '/api/tenants', { token: t, body: { unit_id: u1.id, full_name: 'Second On Same Unit', phone: '0700000005', lease_start: `${monthStr}-01` }, expect: [400, 409] })
-const tenant2 = await call('POST', '/api/tenants', { token: t, body: { unit_id: u2.id, full_name: 'Smoke Tenant Two', phone: '0700000004', lease_start: `${monthStr}-02` } })
+const tenant2 = await call('POST', '/api/tenants', { token: t, body: { unit_id: u2.id, full_name: 'Smoke Tenant Two', phone: '0700000004', lease_start: `${monthStr}-02`, deposit_amount: 15000, deposit_paid: true } })
 const tenant2Id = tenant2?.data?.id
 {
   const l = await call('GET', '/api/tenants?sort=recent&status=active', { token: t })

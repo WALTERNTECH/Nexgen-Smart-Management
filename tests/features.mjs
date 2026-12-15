@@ -70,7 +70,7 @@ const propId = prop?.id
 await call('POST', `/api/properties/${propId}/rent-groups`, { token: t, body: { name: 'Bedsitter', rent_amount: 10000, unit_count: 8, unit_prefix: 'B', starting_number: 1 } })
 const units = ((await call('GET', `/api/units/property/${propId}`, { token: t }))?.data ?? []).sort((a, b) => a.unit_number.localeCompare(b.unit_number, undefined, { numeric: true }))
 const [uA, uB, uC, uD, uE, uF] = units
-const addTenant = async (unit, name, phone, extra = {}) => (await call('POST', '/api/tenants', { token: t, body: { unit_id: unit.id, full_name: name, phone, lease_start: `${monthStr}-01`, ...extra } }))?.data
+const addTenant = async (unit, name, phone, extra = {}) => (await call('POST', '/api/tenants', { token: t, body: { unit_id: unit.id, full_name: name, phone, lease_start: `${monthStr}-01`, deposit_amount: 10000, deposit_paid: true, ...extra } }))?.data
 const A = await addTenant(uA, 'Alice Advance', '0700000013', { national_id: '12345678' })
 const B = await addTenant(uB, 'Brian Partial', '0700000014')
 const C = await addTenant(uC, 'Carol Unpaid', '0700000015')
@@ -99,6 +99,19 @@ check(board?.units?.find(r => r.unit_id === uC.id)?.status === 'unpaid', 'no pay
 
 // ── Fee only on paybill money ───────────────────────────────────────────────
 const cash = (await call('POST', '/api/payments/manual', { token: t, body: { unit_id: uE.id, gross_amount: 3000, month, year, payment_method: 'cash' } }))?.data
+// ── Recorded offline, synced later (twice) ──────────────────────────────────
+{
+  const ref = `off-${run}-0001`
+  const at = new Date(Date.now() - 3 * 3600_000).toISOString()
+  const body = { unit_id: uC.id, gross_amount: 1500, month, year, payment_method: 'cash', client_ref: ref, received_at: at }
+  const first = (await call('POST', '/api/payments/manual', { token: t, body, expect: 201 }))?.data
+  const again = (await call('POST', '/api/payments/manual', { token: t, body, expect: 200 }))?.data
+  check(first?.id && again?.id === first.id, 'offline payment synced twice is saved once')
+  check(Math.abs(new Date(first?.created_at).getTime() - new Date(at).getTime()) < 2000, `offline payment keeps the time it was received (${first?.created_at})`)
+  await call('POST', '/api/payments/manual', { token: t, body: { ...body, client_ref: `off-${run}-0002`, received_at: new Date(Date.now() + 86400_000).toISOString() }, expect: 400 })
+  const v = await call('PATCH', `/api/payments/${first?.id}/void`, { token: t, body: { reason: 'test entry' } })
+  check(v?.data?.is_voided === true, 'offline test payment voided')
+}
 check(cash?.platform_fee === 0 && cash?.agent_amount === 3000, `cash payment carries no platform fee (fee ${cash?.platform_fee})`)
 {
   const pays = (await call('GET', `/api/payments?month=${monthStr}`, { token: t }))?.data ?? []
@@ -227,13 +240,14 @@ await call('PATCH', `/api/tenants/${C?.id}`, { token: t, body: { notice_date: na
 {
   const rows = [
     { unit: uF.unit_number, full_name: 'Imported One', phone: '0700000017', lease_start: `${monthStr}-01`, deposit_amount: '10000', deposit_paid: 'yes' },
-    { unit: units[6].unit_number.toLowerCase(), full_name: 'Imported Two', phone: '+254 700 000 018', lease_start: `${monthStr}-01`, opening_balance: '2500' },
+    { unit: units[6].unit_number.toLowerCase(), full_name: 'Imported Two', phone: '+254 700 000 018', lease_start: `${monthStr}-01`, opening_balance: '2500', deposit_amount: '10000', deposit_paid: 'yes' },
+    { unit: units[7].unit_number, full_name: 'No Deposit', phone: '0700000021', lease_start: `${monthStr}-01` },
     { unit: uA.unit_number, full_name: 'Taken Unit', phone: '0700000019', lease_start: `${monthStr}-01` },
     { unit: units[7].unit_number, full_name: 'Bad Phone', phone: '12345', lease_start: `${monthStr}-01` },
     { unit: 'Z99', full_name: 'No Such Unit', phone: '0700000020', lease_start: `${monthStr}-01` },
   ]
   const dry = (await call('POST', '/api/tenants/import', { token: t, body: { propertyId: propId, rows, dryRun: true } }))?.data
-  check(dry?.ready === 2 && dry?.errors?.length === 3 && dry?.created === 0, `import check: 2 ready, 3 rejected (${dry?.errors?.map(e => e.message).join(' | ')})`)
+  check(dry?.ready === 2 && dry?.errors?.length === 4 && dry?.created === 0 && dry?.errors?.some(e => /deposit/i.test(e.message)), `import check: 2 ready, 4 rejected incl. no deposit (${dry?.errors?.map(e => e.message).join(' | ')})`)
   const imp = (await call('POST', '/api/tenants/import', { token: t, body: { propertyId: propId, rows } }))?.data
   check(imp?.created === 2, `imported ${imp?.created} tenants`)
   board = (await call('GET', `/api/billing/board/${propId}?month=${monthStr}`, { token: t }))?.data
@@ -244,6 +258,9 @@ await call('PATCH', `/api/tenants/${C?.id}`, { token: t, body: { notice_date: na
 
 // ── Field limits ─────────────────────────────────────────────────────────────
 await call('POST', '/api/tenants', { token: t, body: { unit_id: units[7].id, full_name: 'X', phone: '0700000021', lease_start: `${monthStr}-01` }, expect: 400 })
+await call('POST', '/api/tenants', { token: t, body: { unit_id: units[7].id, full_name: 'No Deposit Here', phone: '0700000021', lease_start: `${monthStr}-01` }, expect: 400 })
+await call('POST', '/api/tenants', { token: t, body: { unit_id: units[7].id, full_name: 'Zero Deposit', phone: '0700000021', lease_start: `${monthStr}-01`, deposit_amount: 0 }, expect: 400 })
+await call('PATCH', `/api/tenants/${A?.id}`, { token: t, body: { deposit_amount: 0 }, expect: 400 })
 await call('POST', '/api/tenants', { token: t, body: { unit_id: units[7].id, full_name: 'Date Wrong', phone: '0700000021', lease_start: '1890-01-01' }, expect: 400 })
 await call('POST', '/api/tenants', { token: t, body: { unit_id: units[7].id, full_name: 'Big Deposit', phone: '0700000021', lease_start: `${monthStr}-01`, deposit_amount: 99999999999 }, expect: 400 })
 await call('POST', '/api/payments/manual', { token: t, body: { unit_id: uE.id, gross_amount: -5, month, year, payment_method: 'cash' }, expect: 400 })

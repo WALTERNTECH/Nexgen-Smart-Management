@@ -11,6 +11,9 @@ export const manualPaymentSchema = Joi.object({
   mpesa_receipt: Joi.string().max(20).optional(),
   payer_phone: Joi.string().pattern(/^\+?[0-9]{9,15}$/).optional(),
   notes: Joi.string().max(500).optional(),
+  // Recorded offline: a key so a repeated sync saves once, and when it was received
+  client_ref: Joi.string().pattern(/^[A-Za-z0-9-]{8,64}$/).optional(),
+  received_at: Joi.date().iso().optional(),
 })
 
 export const stkPushSchema = Joi.object({

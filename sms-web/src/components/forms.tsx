@@ -3,10 +3,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import { CheckCircle2, Loader2, Plus, Smartphone, Trash2, XCircle } from 'lucide-react'
 import { api, errorMessage, get, post } from '../lib/api'
+import { isNetworkFailure, newPaymentId, queuePayment, type PaymentBody } from '../lib/outbox'
+import { useAuth } from '../lib/auth'
+import { useOnline } from '../lib/offline'
 import type { Board, BoardUnit, Owner, Statement, Tenant } from '../lib/types'
 import { useProperties } from '../lib/queries'
 import { cls, date, kes, localDigits, MONTHS, thisMonth, today } from '../lib/format'
-import { Button, Check, Field, Input, Modal, MoneyInput, PhoneInput, Select, Textarea, phoneError, Loading } from './ui'
+import { Button, Field, Input, Modal, MoneyInput, PhoneInput, Select, Textarea, phoneError, Loading } from './ui'
 
 /** Invalidate everything that depends on payments or balances. */
 export function useRefreshMoney() {
@@ -50,15 +53,35 @@ export function RecordPaymentModal({ open, onClose, preset }: {
   const unit = board.data?.units.find((u) => u.unit_id === unitId)
   const occupied = board.data?.units.filter((u) => u.tenant) ?? []
 
+  const user = useAuth((s) => s.user)
+  const online = useOnline()
   const save = useMutation({
-    mutationFn: () => {
+    // Works with or without internet: with no answer from the server the
+    // payment is kept on this computer and synced when the connection is back
+    mutationFn: async (): Promise<'saved' | 'queued'> => {
       const [y, m] = month.split('-').map(Number)
-      return post('/api/payments/manual', {
+      const body: PaymentBody = {
         unit_id: unitId, tenant_id: unit?.tenant?.id, gross_amount: Number(amount), month: m, year: y,
         payment_method: method, mpesa_receipt: receipt.trim() || undefined, notes: notes.trim() || undefined,
-      })
+      }
+      const label = { property: properties.data?.find((p) => p.id === propertyId)?.name ?? '', propertyId, unit: unit?.unit_number ?? '', tenant: unit?.tenant?.name ?? '' }
+      const id = newPaymentId()
+      const at = new Date().toISOString()
+      if (!navigator.onLine) { await queuePayment(user!.id, body, label, id, at); return 'queued' }
+      try {
+        await post('/api/payments/manual', { ...body, client_ref: id, received_at: at })
+        return 'saved'
+      } catch (e) {
+        if (!isNetworkFailure(e)) throw e
+        await queuePayment(user!.id, body, label, id, at)
+        return 'queued'
+      }
     },
-    onSuccess: () => { toast.success('Payment recorded'); refresh(); onClose() },
+    onSuccess: (r) => {
+      if (r === 'queued') toast.success('Saved on this computer — it syncs automatically when you are back online', { duration: 6000 })
+      else { toast.success('Payment recorded'); refresh() }
+      onClose()
+    },
     onError: (e) => setError(errorMessage(e)),
   })
 
@@ -66,6 +89,7 @@ export function RecordPaymentModal({ open, onClose, preset }: {
     setError(null)
     if (!unitId) return setError('Choose the unit')
     if (!Number(amount)) return setError('Enter the amount received')
+    if (!unit?.tenant) return setError('This unit has no tenant')
     if (method === 'paybill' && !/^[A-Z0-9]{10}$/i.test(receipt.trim())) return setError('Enter the 10-character M-Pesa code')
     save.mutate()
   }
@@ -123,6 +147,7 @@ export function RecordPaymentModal({ open, onClose, preset }: {
         </div>
         <Field label="Note" optional><Input value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={200} /></Field>
         <p className="text-[12.5px] text-ink-500">Payments made to the NEXGEN paybill are recorded automatically — you don't need to enter them.</p>
+        {!online && <div className="rounded-xl bg-gold-50 px-3.5 py-2.5 text-[13.5px] text-ink-800">You are offline. The payment is saved on this computer and synced automatically when the internet is back. The tenant gets their SMS receipt then.</div>}
         {error && <div className="rounded-xl bg-bad-50 px-3.5 py-2.5 text-[13.5px] text-bad-700">{error}</div>}
       </div>
     </Modal>
@@ -192,7 +217,7 @@ export function StkModal({ open, onClose, unit }: { open: boolean; onClose: () =
 
 interface TenantForm {
   propertyId: string; unit_id: string; full_name: string; phone: string; email: string; national_id: string
-  emergency_contact: string; lease_start: string; lease_end: string; deposit_amount: string; deposit_paid: boolean; opening_balance: string
+  emergency_contact: string; lease_start: string; lease_end: string; deposit_amount: string; deposit_paid: boolean | null; opening_balance: string
 }
 
 export function TenantModal({ open, onClose, tenant, preset }: {
@@ -202,7 +227,7 @@ export function TenantModal({ open, onClose, tenant, preset }: {
   const refresh = useRefreshMoney()
   const properties = useProperties()
   const editing = !!tenant
-  const blank: TenantForm = { propertyId: '', unit_id: '', full_name: '', phone: '', email: '', national_id: '', emergency_contact: '', lease_start: today(), lease_end: '', deposit_amount: '', deposit_paid: true, opening_balance: '' }
+  const blank: TenantForm = { propertyId: '', unit_id: '', full_name: '', phone: '', email: '', national_id: '', emergency_contact: '', lease_start: today(), lease_end: '', deposit_amount: '', deposit_paid: null, opening_balance: '' }
   const [f, setF] = useState<TenantForm>(blank)
   const [errors, setErrors] = useState<Partial<Record<keyof TenantForm, string>>>({})
   const [error, setError] = useState<string | null>(null)
@@ -231,7 +256,7 @@ export function TenantModal({ open, onClose, tenant, preset }: {
       const body = {
         full_name: f.full_name.trim(), phone: `+254${f.phone}`, email: f.email.trim() || null, national_id: f.national_id.trim() || null,
         emergency_contact: f.emergency_contact.trim() || null, lease_start: f.lease_start, lease_end: f.lease_end || null,
-        deposit_amount: Number(f.deposit_amount) || 0, deposit_paid: f.deposit_paid,
+        deposit_amount: Number(f.deposit_amount) || 0, deposit_paid: !!f.deposit_paid,
       }
       return editing
         ? api.patch(`/api/tenants/${tenant!.id}`, body)
@@ -254,6 +279,8 @@ export function TenantModal({ open, onClose, tenant, preset }: {
     if (f.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(f.email.trim())) e.email = 'Enter a valid email'
     if (!f.lease_start) e.lease_start = 'Enter the move-in date'
     if (f.lease_end && f.lease_end < f.lease_start) e.lease_end = 'Must be after the move-in date'
+    if (!(Number(f.deposit_amount) >= 1)) e.deposit_amount = 'Every tenant must have a deposit'
+    if (f.deposit_paid === null) e.deposit_paid = 'Say whether the deposit has been paid'
     setErrors(e)
     if (Object.keys(e).length === 0) save.mutate()
   }
@@ -272,7 +299,13 @@ export function TenantModal({ open, onClose, tenant, preset }: {
               </Select>
             </Field>
             <Field label="Vacant unit" error={errors.unit_id} hint={property && !vacant.length ? 'No vacant units in this property' : undefined}>
-              <Select value={f.unit_id} onChange={(e) => set('unit_id', e.target.value)} disabled={!property} invalid={!!errors.unit_id}>
+              <Select value={f.unit_id} onChange={(e) => {
+                set('unit_id', e.target.value)
+                // A month's rent is the usual deposit: fill it in unless already typed
+                const u = vacant.find((x) => x.id === e.target.value)
+                const rent = property?.unit_type_groups?.find((g) => g.id === u?.unit_type_group_id)?.rent_amount ?? property?.default_rent
+                if (rent && !f.deposit_amount) set('deposit_amount', String(rent))
+              }} disabled={!property} invalid={!!errors.unit_id}>
                 <option value="">{property ? 'Choose unit' : 'Choose a property first'}</option>
                 {vacant.map((u) => <option key={u.id} value={u.id}>{u.unit_number}</option>)}
               </Select>
@@ -286,11 +319,20 @@ export function TenantModal({ open, onClose, tenant, preset }: {
           <Field label="ID / passport number" optional><Input value={f.national_id} onChange={(e) => set('national_id', e.target.value.slice(0, 12))} /></Field>
           <Field label="Move-in date" error={errors.lease_start}><Input type="date" value={f.lease_start} onChange={(e) => set('lease_start', e.target.value)} invalid={!!errors.lease_start} /></Field>
           <Field label="Lease ends" optional error={errors.lease_end}><Input type="date" value={f.lease_end} onChange={(e) => set('lease_end', e.target.value)} invalid={!!errors.lease_end} /></Field>
-          <Field label="Deposit"><MoneyInput value={f.deposit_amount} onChange={(v) => set('deposit_amount', v)} /></Field>
+          <Field label="Deposit" error={errors.deposit_amount} hint={!errors.deposit_amount && !editing ? 'Required. Filled with one month’s rent — change it if yours differs.' : undefined}><MoneyInput value={f.deposit_amount} onChange={(v) => set('deposit_amount', v)} invalid={!!errors.deposit_amount} /></Field>
           <Field label="Emergency contact" optional><Input value={f.emergency_contact} onChange={(e) => set('emergency_contact', e.target.value)} /></Field>
         </div>
-        <Check checked={f.deposit_paid} onChange={(v) => set('deposit_paid', v)} label="Deposit has been paid" />
-        {!editing && !f.deposit_paid && Number(f.deposit_amount) > 0 && <p className="-mt-2 text-[12.5px] text-ink-500">Not paid yet: the deposit is added to the tenant’s account and shows in their balance until it is paid.</p>}
+        <Field label="Has the deposit been paid?" error={errors.deposit_paid}>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {([[true, 'Yes, it is paid', 'Recorded as held.'], [false, 'Not yet', 'Added to the tenant’s balance until paid.']] as const).map(([v, t, h]) => (
+              <button key={t} type="button" onClick={() => set('deposit_paid', v)}
+                className={cls('rounded-xl border px-3.5 py-2.5 text-left transition', f.deposit_paid === v ? 'border-ink-900 bg-ink-900 text-white' : 'border-ink-300 bg-white hover:border-ink-500')}>
+                <div className="text-[14px] font-semibold">{t}</div>
+                <div className={cls('text-[12.5px]', f.deposit_paid === v ? 'text-ink-300' : 'text-ink-500')}>{h}</div>
+              </button>
+            ))}
+          </div>
+        </Field>
         {!editing && (
           <Field label="Arrears brought forward" optional hint="Anything the tenant already owed before you started using NEXGEN.">
             <MoneyInput value={f.opening_balance} onChange={(v) => set('opening_balance', v)} />

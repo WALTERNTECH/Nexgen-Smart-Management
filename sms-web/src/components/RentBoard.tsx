@@ -5,6 +5,8 @@ import { get } from '../lib/api'
 import type { Board, BoardUnit } from '../lib/types'
 import { cls, date, kes, monthLabel, thisMonth } from '../lib/format'
 import { Link } from 'react-router-dom'
+import { useAuth } from '../lib/auth'
+import { useOutbox } from '../lib/outbox'
 import { usePayInfo } from '../lib/queries'
 import { Badge, Button, Empty, ErrorBox, Loading, MonthPicker, SearchInput, Tabs } from './ui'
 import { RecordPaymentModal, StatementModal, StkModal, TenantModal } from './forms'
@@ -13,11 +15,14 @@ type Filter = 'all' | 'owing' | 'paid' | 'vacant'
 
 /** Tags under a tenant: paid ahead, and a notice to vacate. */
 function Tags({ u }: { u: BoardUnit }) {
+  const user = useAuth((s) => s.user)
+  const waiting = useOutbox(user?.id).filter((p) => p.body.unit_id === u.unit_id).reduce((s, p) => s + p.body.gross_amount, 0)
   if (!u.tenant) return null
   const ahead = u.months_ahead > 0 && u.paid_through
-  if (!ahead && !u.tenant.moving_out) return null
+  if (!ahead && !u.tenant.moving_out && !waiting) return null
   return (
     <div className="mt-1 flex flex-wrap gap-1">
+      {waiting > 0 && <span className="chip bg-gold-50 text-ink-800">{kes(waiting)} waiting to sync</span>}
       {ahead && <span className="chip bg-ok-50 text-ok-700">Paid to {monthLabel(u.paid_through!)}</span>}
       {u.tenant.moving_out && <span className="chip bg-warn-50 text-warn-700">Moving out {date(u.tenant.moving_out, { day: 'numeric', month: 'short' })}</span>}
     </div>

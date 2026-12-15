@@ -1,4 +1,5 @@
 import { Op, UniqueConstraintError } from 'sequelize'
+import { sequelize, DB_SCHEMA } from '@config/db'
 import { Payment, Unit, Tenant, Property, Agent, SuspensePayment, StkRequest } from '@models/index'
 import { PaymentMethod } from '@models/Payment'
 import { StkStatus } from '@models/StkRequest'
@@ -117,6 +118,7 @@ export class PaymentEngine {
     unit: Unit; property: Property; tenantId: string | null; amount: number; method: PaymentMethod
     receipt: string | null; phone: string | null; payerName: string | null; period: { year: number; month: number }
     viaPlatform: boolean; recordedBy: string | null; notes?: string | null
+    clientRef?: string | null; receivedAt?: Date | null
   }): Promise<Payment> {
     const agent = await Agent.findByPk(a.property.agent_id)
     if (!agent) throw new AppError('Agent not found for this property', 500)
@@ -138,12 +140,18 @@ export class PaymentEngine {
       payer_phone: a.phone,
       payer_name: a.payerName,
       notes: a.notes ?? null,
+      client_ref: a.clientRef ?? null,
       split_confirmed: a.viaPlatform,
       recorded_by: a.recordedBy,
-      confirmed_at: new Date(),
+      confirmed_at: a.receivedAt ?? new Date(),
       // Only money that came through the platform paybill is paid out
       payout_status: a.viaPlatform ? 'pending' : 'none',
     })
+    // Offline entries keep the time the money was actually received
+    if (a.receivedAt) {
+      await sequelize.query(`UPDATE "${DB_SCHEMA}".payments SET created_at = :at WHERE id = :id`, { replacements: { at: a.receivedAt, id: payment.id } })
+      await payment.reload()
+    }
     logger.info(`Payment recorded — ${a.unit.unit_number} @ ${a.property.name}: KES ${a.amount} (fee ${fee}, agent ${a.amount - fee}) via ${a.method}`)
     return payment
   }
@@ -176,7 +184,21 @@ export class PaymentEngine {
   async recordManual(agentId: string, userId: string, dto: {
     unit_id: string; tenant_id?: string; gross_amount: number; month: number; year: number
     payment_method: PaymentMethod; mpesa_receipt?: string; payer_phone?: string; notes?: string
-  }): Promise<Payment> {
+    client_ref?: string; received_at?: string | Date
+  }): Promise<Payment & { duplicate?: boolean }> {
+    const clientRef = dto.client_ref?.trim() || null
+    // A payment recorded offline may be sent more than once while syncing
+    if (clientRef) {
+      const seen = await Payment.findOne({ where: { agent_id: agentId, client_ref: clientRef } })
+      if (seen) return Object.assign(seen, { duplicate: true })
+    }
+    let receivedAt: Date | null = null
+    if (dto.received_at) {
+      receivedAt = new Date(dto.received_at)
+      const age = Date.now() - receivedAt.getTime()
+      if (Number.isNaN(age) || age < -10 * 60_000) throw new AppError('The payment date is in the future', 400)
+      if (age > 60 * 24 * 3600_000) throw new AppError('Payments recorded offline must be synced within 60 days', 400)
+    }
     const unit = await Unit.findByPk(dto.unit_id)
     const property = unit ? await Property.findByPk(unit.property_id) : null
     if (!unit || !property || property.agent_id !== agentId) throw new AppError('Unit not found', 404)
@@ -196,11 +218,21 @@ export class PaymentEngine {
       const current = await Tenant.findOne({ where: { unit_id: unit.id, is_active: true }, order: [['lease_start', 'DESC']] })
       tenantId = current?.id ?? null
     }
-    const payment = await this.create({
-      unit, property, tenantId, amount: Math.round(dto.gross_amount), method: dto.payment_method,
-      receipt, phone: dto.payer_phone ?? null, payerName: null, period: { year: dto.year, month: dto.month },
-      viaPlatform: false, recordedBy: userId, notes: dto.notes ?? null,
-    })
+    let payment: Payment
+    try {
+      payment = await this.create({
+        unit, property, tenantId, amount: Math.round(dto.gross_amount), method: dto.payment_method,
+        receipt, phone: dto.payer_phone ?? null, payerName: null, period: { year: dto.year, month: dto.month },
+        viaPlatform: false, recordedBy: userId, notes: dto.notes ?? null, clientRef, receivedAt,
+      })
+    } catch (err) {
+      // Two syncs of the same offline payment at once: the second finds the first
+      if (clientRef && err instanceof UniqueConstraintError) {
+        const seen = await Payment.findOne({ where: { agent_id: agentId, client_ref: clientRef } })
+        if (seen) return Object.assign(seen, { duplicate: true })
+      }
+      throw err
+    }
     const tenant = tenantId ? await Tenant.findByPk(tenantId) : null
     await this.afterRecorded(payment, tenant, unit, property)
     return payment

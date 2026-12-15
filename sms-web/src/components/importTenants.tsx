@@ -158,7 +158,7 @@ export function ImportTenantsModal({ open, onClose }: { open: boolean; onClose: 
       <div className="space-y-4">
         <ol className="list-decimal space-y-1 pl-5 text-[13.5px] text-ink-700">
           <li>Download the template and fill one row per tenant (Excel: Save As → CSV).</li>
-          <li>Units must already exist in the property and be vacant.</li>
+          <li>Units must already exist in the property and be vacant. Every tenant needs a deposit amount.</li>
           <li>Check the file, fix any rows we flag, then add the tenants.</li>
         </ol>
         <Button size="sm" variant="secondary" icon={<Download className="h-4 w-4" />} onClick={template}>Download template</Button>
