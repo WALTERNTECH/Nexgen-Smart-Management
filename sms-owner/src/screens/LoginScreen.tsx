@@ -30,7 +30,7 @@ export default function LoginScreen() {
           <View style={styles.iconWrap}>
             <Ionicons name="business" size={32} color="#8B5CF6" />
           </View>
-          <Text style={styles.brand}>NEXGEN</Text>
+          <Text style={styles.brand}>FPESA MarketSync</Text>
           <Text style={styles.brandSub}>OWNER PORTAL</Text>
           <Text style={styles.heroTitle}>Your properties.{'\n'}Your income.{'\n'}<Text style={styles.heroAccent}>Your insights.</Text></Text>
           <Text style={styles.heroSub}>View occupancy, track rental income, set rent amounts, and receive monthly statements — without calling your agent.</Text>
@@ -61,7 +61,7 @@ export default function LoginScreen() {
           <Text style={styles.note}>Don't have login details? Your property agent will set up your account and share your credentials.</Text>
         </View>
 
-        <Text style={styles.footer}>NEXGEN Smart Management · Property Management Platform · Nairobi, Kenya</Text>
+        <Text style={styles.footer}>FPESA MarketSync · Property Management Platform · Nairobi, Kenya</Text>
       </ScrollView>
     </KeyboardAvoidingView>
   )

@@ -10,7 +10,7 @@ import { publicApiUrl } from './MpesaService'
 
 export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 const kes = (n: number) => `KES ${Math.round(n).toLocaleString('en-KE')}`
-const BRAND = 'NEXGEN Smart Management'
+const BRAND = 'FPESA MarketSync'
 
 export interface ReportData {
   property: { id: string; name: string; location: string; pay_code: string | null }

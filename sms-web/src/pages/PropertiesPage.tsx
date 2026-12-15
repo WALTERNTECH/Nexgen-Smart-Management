@@ -271,7 +271,7 @@ export function PropertyDetailPage() {
         </div>
         <div className="flex items-center gap-3 rounded-2xl bg-ink-900 px-4 py-3 text-white">
           <div>
-            <div className="text-[11.5px] text-ink-400">Tenants pay to {pay.data?.paybill ? `Paybill ${pay.data.paybill}` : 'the NEXGEN paybill'}</div>
+            <div className="text-[11.5px] text-ink-400">Tenants pay to {pay.data?.paybill ? `Paybill ${pay.data.paybill}` : 'the FPESA paybill'}</div>
             <div className="text-[13px]">Account: <b className="font-mono tracking-wider text-gold-400">{p.pay_code}</b> + unit number</div>
           </div>
           <button onClick={copy} className="rounded-lg p-2 text-ink-300 hover:bg-white/10 hover:text-white" aria-label="Copy code"><Copy className="h-4 w-4" /></button>

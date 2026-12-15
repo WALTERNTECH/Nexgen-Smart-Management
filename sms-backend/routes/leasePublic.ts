@@ -55,7 +55,7 @@ function headers(res: Response) {
 function notFound(res: Response, err: unknown) {
   const code = (err as { statusCode?: number }).statusCode
   const msg = code === 410 ? 'This link has expired. Ask your agent to send the lease again.' : 'This link is not valid. Ask your agent to send the lease again.'
-  res.status(code === 410 ? 410 : 404).send(page('Lease not found', `<div class="card"><div class="brand">NEXGEN Smart Management</div><h1>Lease not available</h1><p class="muted">${esc(msg)}</p></div>`))
+  res.status(code === 410 ? 410 : 404).send(page('Lease not found', `<div class="card"><div class="brand">FPESA MarketSync</div><h1>Lease not available</h1><p class="muted">${esc(msg)}</p></div>`))
 }
 
 router.get('/:token', async (req: Request, res: Response) => {
@@ -81,14 +81,14 @@ router.get('/:token', async (req: Request, res: Response) => {
 
   if (lease.status === 'signed') {
     return res.send(page(`${lease.title} — signed`, `
-      <div class="card"><div class="brand">${esc(agent.business_name)} · NEXGEN Smart Management</div>
+      <div class="card"><div class="brand">${esc(agent.business_name)} · FPESA MarketSync</div>
         <h1>${esc(lease.title)}</h1>
         <div class="ok">Signed by ${esc(lease.signer_name)} on ${esc(longDate(lease.signed_at))}</div>${termsHtml}
         <p style="margin-top:16px"><a class="btn" href="/lease/${token}/signed.pdf">Download your signed copy (PDF)</a></p></div>`))
   }
 
   res.send(page(lease.title, `
-    <div class="card"><div class="brand">${esc(agent.business_name)} · NEXGEN Smart Management</div>
+    <div class="card"><div class="brand">${esc(agent.business_name)} · FPESA MarketSync</div>
       <h1>${esc(lease.title)}</h1>
       <p class="muted">Sent to you by ${esc(agent.business_name)}. Read it, then sign at the bottom.</p>${termsHtml}</div>
     <div class="card"><h2>The agreement</h2>${docHtml}</div>

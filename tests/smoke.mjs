@@ -187,7 +187,7 @@ if (report?.data?.owner_token) {
   await call('GET', `/api/reports/owner/${report.data.owner_token}`)
   const r = await fetch(`${API}/owner/report/${report.data.owner_token}`)
   const html = await r.text()
-  check(r.status === 200 && html.includes('Smoke Court II') && html.includes('NEXGEN') && !/waltern/i.test(html), `${r.status} owner statement page`)
+  check(r.status === 200 && html.includes('Smoke Court II') && html.includes('FPESA MarketSync') && !/waltern/i.test(html), `${r.status} owner statement page`)
 }
 
 // ── Move out ─────────────────────────────────────────────────────────────────

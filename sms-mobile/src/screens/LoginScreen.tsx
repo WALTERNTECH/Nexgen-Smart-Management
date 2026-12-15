@@ -31,7 +31,7 @@ export default function LoginScreen() {
           <View style={styles.iconWrap}>
             <Ionicons name="home" size={32} color="#10B981" />
           </View>
-          <Text style={styles.brand}>NEXGEN</Text>
+          <Text style={styles.brand}>FPESA MarketSync</Text>
           <Text style={styles.brandSub}>TENANT PORTAL</Text>
           <Text style={styles.heroTitle}>Your home,{'\n'}your payments,{'\n'}<Text style={styles.heroAccent}>your control.</Text></Text>
           <Text style={styles.heroSub}>Pay rent, track your lease, and view payment history — all from your phone.</Text>
@@ -63,7 +63,7 @@ export default function LoginScreen() {
           <Text style={styles.note}>Don't have a password? Contact your property agent to get your login credentials.</Text>
         </View>
 
-        <Text style={styles.footer}>NEXGEN Smart Management · Nairobi, Kenya</Text>
+        <Text style={styles.footer}>FPESA MarketSync · Nairobi, Kenya</Text>
       </ScrollView>
     </KeyboardAvoidingView>
   )

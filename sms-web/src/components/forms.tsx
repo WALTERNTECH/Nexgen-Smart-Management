@@ -57,7 +57,7 @@ export function RecordPaymentModal({ open, onClose, preset }: {
   const online = useOnline()
   const save = useMutation({
     // Works with or without internet: with no answer from the server the
-    // payment is kept on this computer and synced when the connection is back
+    // payment is kept on this device and synced when the connection is back
     mutationFn: async (): Promise<'saved' | 'queued'> => {
       const [y, m] = month.split('-').map(Number)
       const body: PaymentBody = {
@@ -78,7 +78,7 @@ export function RecordPaymentModal({ open, onClose, preset }: {
       }
     },
     onSuccess: (r) => {
-      if (r === 'queued') toast.success('Saved on this computer — it syncs automatically when you are back online', { duration: 6000 })
+      if (r === 'queued') toast.success('Saved on this device — it syncs automatically when you are back online', { duration: 6000 })
       else { toast.success('Payment recorded'); refresh() }
       onClose()
     },
@@ -98,6 +98,7 @@ export function RecordPaymentModal({ open, onClose, preset }: {
     <Modal open={open} onClose={onClose} title="Record a payment" subtitle="Rent paid in cash, by bank, or to your own M-Pesa."
       footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} onClick={submit}>Save payment</Button></>}>
       <div className="space-y-4">
+        {!online && <div className="rounded-xl bg-gold-50 px-3.5 py-2.5 text-[13.5px] text-ink-800"><b>You are offline.</b> The payment is saved on this device and syncs automatically when the internet is back. The tenant gets their SMS receipt then.</div>}
         <Field label="Property">
           <Select value={propertyId} onChange={(e) => { setPropertyId(e.target.value); setUnitId('') }}>
             <option value="">Choose property</option>
@@ -146,8 +147,7 @@ export function RecordPaymentModal({ open, onClose, preset }: {
           </Field>
         </div>
         <Field label="Note" optional><Input value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={200} /></Field>
-        <p className="text-[12.5px] text-ink-500">Payments made to the NEXGEN paybill are recorded automatically — you don't need to enter them.</p>
-        {!online && <div className="rounded-xl bg-gold-50 px-3.5 py-2.5 text-[13.5px] text-ink-800">You are offline. The payment is saved on this computer and synced automatically when the internet is back. The tenant gets their SMS receipt then.</div>}
+        <p className="text-[12.5px] text-ink-500">Payments made to the FPESA paybill are recorded automatically — you don't need to enter them.</p>
         {error && <div className="rounded-xl bg-bad-50 px-3.5 py-2.5 text-[13.5px] text-bad-700">{error}</div>}
       </div>
     </Modal>
@@ -334,7 +334,7 @@ export function TenantModal({ open, onClose, tenant, preset }: {
           </div>
         </Field>
         {!editing && (
-          <Field label="Arrears brought forward" optional hint="Anything the tenant already owed before you started using NEXGEN.">
+          <Field label="Arrears brought forward" optional hint="Anything the tenant already owed before you started using FPESA MarketSync.">
             <MoneyInput value={f.opening_balance} onChange={(v) => set('opening_balance', v)} />
           </Field>
         )}

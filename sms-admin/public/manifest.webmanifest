@@ -1,7 +1,7 @@
 {
-  "name": "NEXGEN Admin",
-  "short_name": "NEXGEN Admin",
-  "description": "NEXGEN Smart Management — admin console.",
+  "name": "FPESA Admin",
+  "short_name": "FPESA Admin",
+  "description": "FPESA MarketSync — admin console.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

@@ -30,7 +30,7 @@ function AuthShell({ children, wide }: { children: ReactNode; wide?: boolean }) 
           </div>
         </div>
       </div>
-      <p className="pb-6 text-center text-[12px] text-ink-400">© {new Date().getFullYear()} NEXGEN Smart Management System</p>
+      <p className="pb-6 text-center text-[12px] text-ink-400">© {new Date().getFullYear()} FPESA MarketSync Solutions</p>
     </div>
   )
 }

@@ -4,13 +4,13 @@ import { isAxiosError } from 'axios'
 import { api, errorMessage } from './api'
 
 /**
- * Payments recorded on this computer while offline (or when the server could
+ * Payments recorded on this device while offline (or when the server could
  * not be reached). They wait here, in the computer's own storage, and are sent
  * as soon as the connection is back. Each carries a key, so a payment that is
  * sent twice (a dropped connection mid-sync) is still saved only once.
  *
  * Kept apart from the cached records, so signing out never loses one: it
- * syncs the next time the same person signs in on this computer.
+ * syncs the next time the same person signs in on this device.
  */
 const store = createStore('nexgen-outbox', 'payments')
 
@@ -61,7 +61,7 @@ async function drop(id: string) {
   emit()
 }
 
-/** Keep a payment on this computer. Pass the id and time of a send that got no answer, so it can't be saved twice. */
+/** Keep a payment on this device. Pass the id and time of a send that got no answer, so it can't be saved twice. */
 export async function queuePayment(userId: string, body: PaymentBody, label: QueuedPayment['label'], id = newPaymentId(), receivedAt = new Date().toISOString()): Promise<QueuedPayment> {
   const p: QueuedPayment = { id, userId, receivedAt, body, label, status: 'waiting' }
   await save(p)
@@ -115,7 +115,7 @@ export function syncPayments(userId: string): Promise<number> {
 function subscribe(cb: () => void) { listeners.add(cb); return () => { listeners.delete(cb) } }
 const snapshot = () => items
 
-/** This user's payments still on this computer. */
+/** This user's payments still on this device. */
 export function useOutbox(userId: string | undefined): QueuedPayment[] {
   const all = useSyncExternalStore(subscribe, snapshot, snapshot)
   return userId ? all.filter((p) => p.userId === userId) : []

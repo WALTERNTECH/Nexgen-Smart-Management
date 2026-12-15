@@ -62,7 +62,7 @@ export default function ProfileScreen() {
         </TouchableOpacity>
       </View>
 
-      <Text style={styles.footer}>NEXGEN Smart Management &bull; Tenant Portal v1.0</Text>
+      <Text style={styles.footer}>FPESA MarketSync &bull; Tenant Portal v1.0</Text>
 
       <Modal visible={showChangePw} transparent animationType="slide">
         <View style={styles.modalOverlay}>

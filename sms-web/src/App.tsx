@@ -48,7 +48,7 @@ const NOT_SAVED = new Set(['lease-preview', 'tenant-pick', 'reminder-preview', '
 keepStorage()
 
 /** Once the app is idle, load every screen's code so the service worker keeps
- *  it on this computer: later visits are instant and work without internet. */
+ *  it on this device: later visits are instant and work without internet. */
 const warm = () => { for (const load of SCREENS) void load().catch(() => undefined) }
 if (typeof window !== 'undefined') {
   window.addEventListener('load', () => {

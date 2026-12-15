@@ -129,7 +129,7 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
       </div>
       <Confirm open={askSignOut} onClose={() => setAskSignOut(false)} onConfirm={() => { setAskSignOut(false); void signOut() }} confirmLabel="Sign out"
         title="Payments not synced yet"
-        text={<>{plural(pending, 'payment', 'payments')} recorded offline {pending === 1 ? 'is' : 'are'} still on this computer. {pending === 1 ? 'It stays' : 'They stay'} safe and will sync the next time you sign in here — but not from another device.</>} />
+        text={<>{plural(pending, 'payment', 'payments')} recorded offline {pending === 1 ? 'is' : 'are'} still on this device. {pending === 1 ? 'It stays' : 'They stay'} safe and will sync the next time you sign in here — but not from another device.</>} />
     </div>
   )
 }
@@ -137,7 +137,7 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
 /** Shown while the internet is down: saved data stays readable, saving waits. */
 /**
  * Sends payments recorded offline as soon as the connection is back, and
- * keeps each property's rent board saved on this computer, so payments can be
+ * keeps each property's rent board saved on this device, so payments can be
  * recorded against the right tenant without internet.
  */
 function useOfflineSync() {
@@ -165,7 +165,7 @@ function useOfflineSync() {
     return () => clearInterval(t)
   }, [waiting, sync])
 
-  // Keep every property's rent board on this computer (first 40 properties)
+  // Keep every property's rent board on this device (first 40 properties)
   useEffect(() => {
     if (!online || !properties.data) return
     const month = thisMonth()
@@ -188,12 +188,12 @@ function OutboxBar() {
   return (
     <>
       <button onClick={() => setOpen(true)}
-        className={cls('no-print sticky top-14 z-20 flex w-full items-center justify-center gap-2 px-4 py-2 text-center text-[13px] font-semibold lg:top-0',
+        className={cls('no-print flex w-full items-center justify-center gap-2 px-4 py-2 text-center text-[13px] font-semibold',
           failed ? 'bg-bad-50 text-bad-700' : 'bg-gold-50 text-ink-900')}>
         <CloudUpload className="h-4 w-4 shrink-0" />
         {failed
           ? `${plural(failed, 'payment', 'payments')} recorded offline could not be saved — tap to fix`
-          : `${plural(outbox.length, 'payment', 'payments')} (${kes(total)}) saved on this computer, waiting to sync — tap to see`}
+          : `${plural(outbox.length, 'payment', 'payments')} (${kes(total)}) saved on this device, waiting to sync — tap to see`}
       </button>
       <Modal open={open} onClose={() => setOpen(false)} size="lg" title="Payments waiting to sync"
         subtitle="Recorded without internet. They are sent automatically when the connection is back."
@@ -220,7 +220,7 @@ function OutboxBar() {
       </Modal>
       <Confirm open={!!discard} onClose={() => setDiscard(null)} danger confirmLabel="Discard"
         onConfirm={() => { if (discard) void discardPayment(discard); setDiscard(null) }}
-        title="Discard this payment?" text="It is removed from this computer and will not be saved. Record it again if the money was received." />
+        title="Discard this payment?" text="It is removed from this device and will not be saved. Record it again if the money was received." />
     </>
   )
 }
@@ -229,9 +229,9 @@ function OfflineNotice() {
   const online = useOnline()
   if (online) return null
   return (
-    <div className="no-print sticky top-14 z-20 flex items-center justify-center gap-2 bg-ink-900 px-4 py-2 text-center text-[13px] font-medium text-white lg:top-0">
+    <div className="no-print flex items-center justify-center gap-2 bg-ink-900 px-4 py-2 text-center text-[13px] font-medium text-white">
       <WifiOff className="h-4 w-4 shrink-0 text-gold-400" />
-      You are offline. Showing the records saved on this device; changes can be saved once you are back online.
+      You are offline. Showing the records saved on this device. Payments you record are kept here and sync when you are back online.
     </div>
   )
 }
@@ -254,7 +254,7 @@ export function AppLayout() {
       <header className="no-print pt-safe sticky top-0 z-30 border-b border-ink-200 bg-white/95 backdrop-blur lg:hidden">
         <div className="flex h-14 items-center justify-between px-4">
           <Link to="/"><Brand compact /></Link>
-          <span className="absolute left-1/2 -translate-x-1/2 text-[13px] font-extrabold tracking-[0.14em] text-ink-900">NEXGEN</span>
+          <span className="absolute left-1/2 -translate-x-1/2 text-[13px] font-extrabold tracking-[0.14em] text-ink-900">FPESA MARKETSYNC</span>
           <button onClick={() => setDrawer(true)} className="-mr-2 rounded-xl p-2 text-ink-800 hover:bg-ink-100" aria-label="Open menu">
             <Menu className="h-6 w-6" />
           </button>
@@ -275,8 +275,11 @@ export function AppLayout() {
       )}
 
       <main className="lg:pl-[264px] print:pl-0">
-        <OfflineNotice />
-        <OutboxBar />
+        {/* one sticky strip, so the two notices stack instead of overlapping */}
+        <div className="no-print sticky top-14 z-20 lg:top-0">
+          <OfflineNotice />
+          <OutboxBar />
+        </div>
         <div className="mx-auto w-full max-w-[1240px] px-4 pb-28 pt-5 sm:px-6 lg:px-10 lg:pb-12 lg:pt-9">
           <Outlet />
         </div>

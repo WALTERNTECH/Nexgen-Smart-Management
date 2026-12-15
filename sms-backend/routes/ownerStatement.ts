@@ -51,7 +51,7 @@ export async function ownerStatementPage(req: Request, res: Response): Promise<v
     const msg = (err as { statusCode?: number }).statusCode === 404
       ? 'This statement is no longer available.'
       : 'This statement link is invalid or has expired. Ask your agent for a new one.'
-    res.status(404).send(page('Statement not found', `<div class="card"><div class="brand">NEXGEN Smart Management</div><h1>Statement not found</h1><p class="muted">${esc(msg)}</p></div>`))
+    res.status(404).send(page('Statement not found', `<div class="card"><div class="brand">FPESA MarketSync</div><h1>Statement not found</h1><p class="muted">${esc(msg)}</p></div>`))
     return
   }
 
@@ -68,7 +68,7 @@ export async function ownerStatementPage(req: Request, res: Response): Promise<v
 
   res.send(page(`${d.property.name} — ${d.period.label}`, `
     <div class="card">
-      <div class="brand">NEXGEN Smart Management · Owner statement</div>
+      <div class="brand">FPESA MarketSync · Owner statement</div>
       <h1>${esc(d.property.name)}</h1>
       <p class="muted">${esc(d.period.label)} · ${esc(d.property.location)}${d.owner ? ` · ${esc(d.owner.full_name)}` : ''}</p>
       <div class="grid" style="margin-top:14px">

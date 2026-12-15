@@ -9,7 +9,7 @@ import { NotificationService } from './NotificationService'
 import { publicApiUrl, mpesa } from './MpesaService'
 import { accountFor } from './payCode'
 
-const BRAND = 'NEXGEN Smart Management'
+const BRAND = 'FPESA MarketSync'
 const LINK_DAYS = 30
 const MAX_PDF = 3 * 1024 * 1024
 const MAX_SIGNATURE = 200_000
@@ -171,7 +171,7 @@ export class LeaseService {
       notice: String(input.notice ?? '').trim().slice(0, 40) || 'one month’s',
       due_day: p.rent_due_day ?? 5, late_fee: p.late_fee ?? 0, service_charge: p.service_charge ?? 0,
       water: utility(p.water_billing, p.water_rate, 'water'), electricity: utility(p.electricity_billing, p.electricity_rate, 'electricity'),
-      paybill: paybill || 'the NEXGEN paybill', account: accountFor(p.pay_code, c.unit.unit_number),
+      paybill: paybill || 'the FPESA paybill', account: accountFor(p.pay_code, c.unit.unit_number),
     }
   }
 
@@ -204,7 +204,7 @@ export class LeaseService {
       'Account': t.account,
       'Notice Period': t.notice,
     }
-    const text = /^\d+$/.test(t.paybill) ? body : body.replace(/(to\s+)?Paybill\s+(no\.?\s*|number\s*)?\[Paybill\]/gi, (_m, to) => `${to ? 'to ' : ''}the NEXGEN paybill`)
+    const text = /^\d+$/.test(t.paybill) ? body : body.replace(/(to\s+)?Paybill\s+(no\.?\s*|number\s*)?\[Paybill\]/gi, (_m, to) => `${to ? 'to ' : ''}the FPESA paybill`)
     return text.replace(/\[([A-Za-z ]{2,24})\]/g, (m, key: string) => {
       const hit = Object.keys(v).find(k => k.toLowerCase() === key.trim().toLowerCase())
       return hit !== undefined ? v[hit] : m
@@ -394,7 +394,7 @@ export class LeaseService {
     logger.info(`Lease signed — lease ${lease.id}, tenant ${tenant.id}`)
     const agentPhone = (agent.user as User | undefined)?.phone
     if (agentPhone) {
-      this.notify.sendSms(agentPhone, `${tenant.full_name} has signed the lease for ${unit.unit_number}, ${property.name}. It is saved on their tenant record in NEXGEN.`)
+      this.notify.sendSms(agentPhone, `${tenant.full_name} has signed the lease for ${unit.unit_number}, ${property.name}. It is saved on their tenant record in FPESA MarketSync.`)
         .catch(err => logger.warn('Lease-signed SMS to agent not sent: ' + (err as Error).message))
     }
     return { signed_at: lease.signed_at }

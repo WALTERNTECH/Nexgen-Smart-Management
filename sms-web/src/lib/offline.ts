@@ -3,7 +3,7 @@ import { clear, createStore, del, get, set } from 'idb-keyval'
 import { useSyncExternalStore } from 'react'
 
 /**
- * Keeps what the app has loaded in this computer's own storage (IndexedDB),
+ * Keeps what the app has loaded in this device's own storage (IndexedDB),
  * so it opens instantly with the last data, works for reading when the
  * internet drops, and only fetches what changed. Cleared on sign-out, so a
  * shared office computer never shows one agent's records to the next.

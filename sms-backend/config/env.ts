@@ -63,8 +63,8 @@ export const env = {
   },
 
   brand: {
-    name: 'NEXGEN Smart Management',
-    smsPrefix: 'NEXGEN',
+    name: 'FPESA MarketSync',
+    smsPrefix: 'FPESA',
   },
 
   africastalking: {

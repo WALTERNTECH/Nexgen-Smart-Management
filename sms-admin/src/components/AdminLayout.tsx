@@ -82,7 +82,7 @@ export function AdminLayout() {
       <header className="pt-safe sticky top-0 z-30 border-b border-ink-200 bg-white/95 backdrop-blur lg:hidden">
         <div className="flex h-14 items-center justify-between px-4">
           <Brand compact />
-          <span className="text-[13px] font-extrabold tracking-[0.14em]">NEXGEN ADMIN</span>
+          <span className="text-[13px] font-extrabold tracking-[0.14em]">FPESA ADMIN</span>
           <button onClick={() => setDrawer(true)} className="-mr-2 rounded-xl p-2 hover:bg-ink-100" aria-label="Open menu"><Menu className="h-6 w-6" /></button>
         </div>
       </header>

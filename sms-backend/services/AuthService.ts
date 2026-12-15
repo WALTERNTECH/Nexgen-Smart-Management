@@ -165,13 +165,13 @@ export class AuthService {
   async forgotPassword(identifier: unknown): Promise<{ phoneHint: string; devCode?: string }> {
     const user = await this.findForReset(identifier)
     if (!user) throw new AppError('No account found with that email or phone number', 404)
-    if (!user.is_active) throw new AppError('This account is deactivated — contact NEXGEN support', 403)
-    if (!user.phone) throw new AppError('This account has no phone number. Ask the NEXGEN administrator to reset your password.', 400)
+    if (!user.is_active) throw new AppError('This account is deactivated — contact FPESA MarketSync support', 403)
+    if (!user.phone) throw new AppError('This account has no phone number. Ask the FPESA MarketSync administrator to reset your password.', 400)
     if (await redisGet(`pwreset-wait:${user.id}`)) throw new AppError('A code was just sent. Wait a minute before asking for another.', 429)
     const code = crypto.randomInt(0, 1_000_000).toString().padStart(6, '0')
     await redisSet(`pwreset:${user.id}`, JSON.stringify({ hash: this.codeHash(user.id, code), tries: 0 }), 15 * 60)
     await redisSet(`pwreset-wait:${user.id}`, '1', 60)
-    await new NotificationService().sendSms(user.phone, `Your NEXGEN password reset code is ${code}. It expires in 15 minutes. If you did not ask for this, ignore this message.`)
+    await new NotificationService().sendSms(user.phone, `Your FPESA MarketSync password reset code is ${code}. It expires in 15 minutes. If you did not ask for this, ignore this message.`)
     logger.info(`Password reset code sent — userId: ${user.id}`)
     return {
       phoneHint: `•••• ${user.phone.slice(-3)}`,

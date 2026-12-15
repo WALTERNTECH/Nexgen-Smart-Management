@@ -53,8 +53,8 @@ export interface ReminderVars {
 /** Fills a template with one tenant's own figures. */
 export function renderReminder(template: string, v: ReminderVars): string {
   const first = v.tenantName.trim().split(/\s+/)[0] ?? v.tenantName
-  // Until the platform paybill is set, name it in words ("Paybill [Paybill]" → "the NEXGEN paybill")
-  const base = v.paybill ? template : template.replace(/(M-?Pesa\s+)?Paybill\s+(no\.?\s*|number\s*)?\[Paybill\]/gi, 'the NEXGEN paybill')
+  // Until the platform paybill is set, name it in words ("Paybill [Paybill]" → "the FPESA paybill")
+  const base = v.paybill ? template : template.replace(/(M-?Pesa\s+)?Paybill\s+(no\.?\s*|number\s*)?\[Paybill\]/gi, 'the FPESA paybill')
   const out = base
     .replace(/\[Tenant Name\]/gi, v.tenantName)
     .replace(/\[First Name\]/gi, first)
@@ -66,7 +66,7 @@ export function renderReminder(template: string, v: ReminderVars): string {
     .replace(/\[Arrears\]/gi, kes(Math.max(v.arrears, 0)))
     .replace(/\[Month Charge\]|\[Rent\]/gi, kes(v.monthCharge))
     .replace(/\[Month\]/gi, v.month)
-    .replace(/\[Paybill\]/gi, v.paybill || 'the NEXGEN paybill')
+    .replace(/\[Paybill\]/gi, v.paybill || 'the FPESA paybill')
     .replace(/\[Account\]/gi, v.account)
   // Older templates wrote "KES [Amount Due]"
   return out.replace(/KES\s+KES/g, 'KES').replace(/\s{2,}/g, ' ').trim()

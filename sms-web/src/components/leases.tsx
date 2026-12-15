@@ -115,9 +115,9 @@ export function SendLeaseModal({ open, onClose, tenant: given }: { open: boolean
       {sent ? <SentLink sent={sent} tenant={tenant!} /> : !tenant ? <TenantPicker onPick={setPicked} /> : (
         <div className="grid gap-5 lg:grid-cols-[minmax(0,320px)_minmax(0,1fr)]">
           <div className="space-y-4">
-            <Field label="Agreement" hint={!templates.data?.length ? 'Using the NEXGEN standard agreement. Add your own under Leases.' : undefined}>
+            <Field label="Agreement" hint={!templates.data?.length ? 'Using the FPESA standard agreement. Add your own under Leases.' : undefined}>
               <Select value={templateId} onChange={(e) => setTemplateId(e.target.value)}>
-                <option value="">NEXGEN standard agreement</option>
+                <option value="">FPESA standard agreement</option>
                 {templates.data?.map((t) => <option key={t.id} value={t.id}>{t.name}{t.kind === 'pdf' ? ' (PDF)' : ''}</option>)}
               </Select>
             </Field>

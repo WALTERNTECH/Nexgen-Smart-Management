@@ -247,7 +247,7 @@ export function SettingsPage() {
         <div id="payout" className="scroll-mt-24">
           <Card title={<span className="flex items-center gap-2"><Landmark className="h-4 w-4 text-gold-600" />Payout bank account</span>}>
             <div className="space-y-4">
-              <p className="text-[13.5px] text-ink-600">Rent paid to the NEXGEN paybill is recorded, the {Number(p.agent.platform_fee_percent ?? 0.5)}% platform fee kept, and the rest sent here automatically.</p>
+              <p className="text-[13.5px] text-ink-600">Rent paid to the FPESA paybill is recorded, the {Number(p.agent.platform_fee_percent ?? 0.5)}% platform fee kept, and the rest sent here automatically.</p>
               <Field label="Bank">
                 <Select value={form.payout_bank} onChange={(e) => set('payout_bank')(e.target.value)}>
                   <option value="">Choose your bank</option>
@@ -313,7 +313,7 @@ export function SettingsPage() {
         </Card>
 
         <Card title="App">
-          <p className="mb-3 text-[13.5px] text-ink-600">Install NEXGEN on your phone or computer for one-tap access, full screen.</p>
+          <p className="mb-3 text-[13.5px] text-ink-600">Install FPESA MarketSync on your phone or computer for one-tap access, full screen.</p>
           <InstallButton variant="button" />
           <p className="mt-3 text-[12.5px] text-ink-500">Already installed, or your browser doesn't support installing? Use your browser menu → “Install app” / “Add to Home Screen”.</p>
         </Card>

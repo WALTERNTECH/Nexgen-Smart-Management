@@ -55,14 +55,14 @@ export function LeasesPage() {
           </div>
           {templates.isLoading ? <Loading /> : !templates.data?.length ? (
             <Card><Empty icon={<FileText className="h-5 w-5" />} title="No agreements saved yet"
-              text="Leases go out on the NEXGEN standard agreement until you write your own or upload the PDF you already use." /></Card>
+              text="Leases go out on the FPESA standard agreement until you write your own or upload the PDF you already use." /></Card>
           ) : (
             <div className="grid gap-3 md:grid-cols-2">
               {templates.data.map((t) => (
                 <div key={t.id} className="card flex items-start justify-between gap-3 p-5">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2"><FileSignature className="h-4 w-4 shrink-0 text-gold-600" /><span className="truncate font-bold">{t.name}</span></div>
-                    <div className="mt-1 text-[12.5px] text-ink-500">{t.kind === 'pdf' ? `Your PDF · ${t.file_name} · ${kb(t.file_size)}` : 'Written in NEXGEN, filled in per tenant'} · updated {date(t.updated_at)}</div>
+                    <div className="mt-1 text-[12.5px] text-ink-500">{t.kind === 'pdf' ? `Your PDF · ${t.file_name} · ${kb(t.file_size)}` : 'Written in FPESA MarketSync, filled in per tenant'} · updated {date(t.updated_at)}</div>
                   </div>
                   <div className="flex shrink-0 gap-1">
                     {t.kind === 'pdf' && <button title="Open PDF" onClick={() => openPdf(t)} className="rounded-lg p-2 text-ink-500 hover:bg-ink-100 hover:text-ink-900"><FileText className="h-4 w-4" /></button>}

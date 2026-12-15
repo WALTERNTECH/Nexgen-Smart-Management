@@ -201,7 +201,7 @@ export class OwnerService {
     if (!owner?.phone) return
 
     const message =
-      `NEXGEN: Your tenant ${tenantName} has vacated unit ${unitNumber} ` +
+      `FPESA MarketSync: Your tenant ${tenantName} has vacated unit ${unitNumber} ` +
       `at ${propertyName}. The unit is now vacant. ` +
       `Contact your agent for details.`
 

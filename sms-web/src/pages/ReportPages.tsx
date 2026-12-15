@@ -182,7 +182,7 @@ export function RecordsPage() {
           </>}
         </div>
       </div>
-      <div className="mb-3 hidden print:block"><h2 className="text-[18px] font-bold">NEXGEN Smart Management — {title}</h2><p className="text-[12px]">Printed {dateTime(new Date())}</p></div>
+      <div className="mb-3 hidden print:block"><h2 className="text-[18px] font-bold">FPESA MarketSync — {title}</h2><p className="text-[12px]">Printed {dateTime(new Date())}</p></div>
       {loading ? <Loading /> : table.rows.length === 0 ? <div className="card"><Empty title={`No ${title.toLowerCase()}`} /></div> : (
         <div className="card overflow-x-auto p-0">
           <table className="w-full min-w-[640px] text-[13.5px]">

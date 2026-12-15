@@ -1,6 +1,6 @@
 {
-  "name": "NEXGEN Smart Management",
-  "short_name": "NEXGEN",
+  "name": "FPESA MarketSync",
+  "short_name": "FPESA",
   "description": "Rent collection, tenants, utilities and owner reports for property agents.",
   "start_url": "/",
   "scope": "/",

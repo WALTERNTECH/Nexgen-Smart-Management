@@ -1,7 +1,7 @@
 {
   "name": "sms-backend",
   "version": "1.0.0",
-  "description": "NEXGEN Smart Management System — API smoke tests",
+  "description": "FPESA MarketSync Solutions — API smoke tests",
   "main": "dist/server.js",
   "scripts": {
     "dev": "nodemon",

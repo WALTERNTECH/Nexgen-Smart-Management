@@ -34,7 +34,7 @@ export function InstallButton({ variant = 'sidebar', className }: { variant?: 's
           <li className="flex gap-3"><span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-ink-900 text-[13px] font-bold text-white">2</span>
             <span>Scroll and tap <SquarePlus className="mx-0.5 inline h-4 w-4 align-[-2px]" /> <b>Add to Home Screen</b>.</span></li>
           <li className="flex gap-3"><span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-ink-900 text-[13px] font-bold text-white">3</span>
-            <span>Tap <b>Add</b>. NEXGEN opens from your home screen like any app.</span></li>
+            <span>Tap <b>Add</b>. FPESA MarketSync opens from your home screen like any app.</span></li>
         </ol>
       </Modal>
     </>
