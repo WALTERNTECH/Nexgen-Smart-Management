@@ -12,13 +12,16 @@ const reminderSvc = new ReminderService()
  * Sends overdue-rent reminders for each agent whose reminder_schedule
  * (default days 1, 7 and 15) includes today (Nairobi time).
  */
-export async function runReminders(budgetMs = 45_000): Promise<{ agents: number; sent: number; failed: number; skipped: number }> {
+export async function runReminders(budgetMs = 45_000): Promise<{ agents: number; sent: number; failed: number; skipped: number; leaseNotices: number }> {
   const started = Date.now()
   const { year, month, day: dayOfMonth } = nairobiDate()
   const stamp = `${year}-${month}-${dayOfMonth}`
   logger.info(`[ReminderCron] Running — day ${dayOfMonth} of month`)
 
-  const totals = { agents: 0, sent: 0, failed: 0, skipped: 0 }
+  const totals = { agents: 0, sent: 0, failed: 0, skipped: 0, leaseNotices: 0 }
+
+  // Leases ending in 30 days: one notice per tenant
+  try { totals.leaseNotices = await reminderSvc.leaseEndNotices(10_000) } catch (err) { logger.error('[ReminderCron] Lease-end notices failed:', err) }
 
   const agents = await Agent.findAll({
     attributes: ['id', 'reminder_schedule'],
@@ -44,7 +47,7 @@ export async function runReminders(budgetMs = 45_000): Promise<{ agents: number;
       totals.failed += result.failed
       totals.skipped += result.skipped
       // Fewer than a full batch (150) means every owing tenant has been handled
-      if (result.sent + result.failed < 150) await redisSet(doneKey, '1', 20 * 3600)
+      if (!result.remaining) await redisSet(doneKey, '1', 20 * 3600)
       logger.info(`[ReminderCron] Agent ${agent.id} — sent: ${result.sent}, failed: ${result.failed}, skipped: ${result.skipped}`)
     } catch (agentErr) {
       // One agent failing must not stop the others

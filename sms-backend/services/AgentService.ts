@@ -17,6 +17,7 @@ export interface UpdateAgentDto {
   payout_account_name?: string
   reminder_schedule?: { day1: number; day2: number; day3: number; channels: Array<'whatsapp' | 'sms'> }
   reminder_template_sms?: string
+  reminder_template_partial?: string
   agent_fee_percent?: number
   report_auto_send_day?: number
 }
@@ -89,6 +90,7 @@ export class AgentService {
       changes.reminder_schedule = { day1: days[0], day2: days[1], day3: days[2], channels: ['sms'] }
     }
     if (dto.reminder_template_sms !== undefined) changes.reminder_template_sms = text(dto.reminder_template_sms, 480)
+    if (dto.reminder_template_partial !== undefined) changes.reminder_template_partial = text(dto.reminder_template_partial, 480)
     if (dto.agent_fee_percent !== undefined) changes.agent_fee_percent = Number(dto.agent_fee_percent)
     if (dto.report_auto_send_day !== undefined) changes.report_auto_send_day = Number(dto.report_auto_send_day)
     await agent.update(changes)

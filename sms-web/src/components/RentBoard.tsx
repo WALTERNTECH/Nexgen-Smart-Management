@@ -3,19 +3,33 @@ import { useQuery } from '@tanstack/react-query'
 import { Banknote, FileText, MoreHorizontal, Smartphone, UserPlus } from 'lucide-react'
 import { get } from '../lib/api'
 import type { Board, BoardUnit } from '../lib/types'
-import { cls, date, kes, thisMonth } from '../lib/format'
+import { cls, date, kes, monthLabel, thisMonth } from '../lib/format'
+import { Link } from 'react-router-dom'
 import { usePayInfo } from '../lib/queries'
 import { Badge, Button, Empty, ErrorBox, Loading, MonthPicker, SearchInput, Tabs } from './ui'
 import { RecordPaymentModal, StatementModal, StkModal, TenantModal } from './forms'
 
 type Filter = 'all' | 'owing' | 'paid' | 'vacant'
 
+/** Tags under a tenant: paid ahead, and a notice to vacate. */
+function Tags({ u }: { u: BoardUnit }) {
+  if (!u.tenant) return null
+  const ahead = u.months_ahead > 0 && u.paid_through
+  if (!ahead && !u.tenant.moving_out) return null
+  return (
+    <div className="mt-1 flex flex-wrap gap-1">
+      {ahead && <span className="chip bg-ok-50 text-ok-700">Paid to {monthLabel(u.paid_through!)}</span>}
+      {u.tenant.moving_out && <span className="chip bg-warn-50 text-warn-700">Moving out {date(u.tenant.moving_out, { day: 'numeric', month: 'short' })}</span>}
+    </div>
+  )
+}
+
 function Breakdown({ u }: { u: BoardUnit }) {
   const b = u.breakdown
   if (!b) return null
   const parts = Object.entries(b).filter(([k, v]) => v > 0 && k !== 'rent')
   if (!parts.length && !u.brought_forward) return null
-  const names: Record<string, string> = { water: 'Water', electricity: 'Power', service: 'Service', penalty: 'Late fee', other: 'Other' }
+  const names: Record<string, string> = { water: 'Water', electricity: 'Power', service: 'Service', penalty: 'Late fee', deposit: 'Deposit', other: 'Other' }
   return (
     <div className="mt-0.5 whitespace-normal text-[11.5px] leading-snug text-ink-500">
       {[...(u.brought_forward > 0 ? [`Arrears ${kes(u.brought_forward)}`] : []), ...parts.map(([k, v]) => `${names[k] ?? k} ${kes(v)}`)]
@@ -52,7 +66,7 @@ export function RentBoard({ propertyId }: { propertyId: string }) {
   }, [q.data, filter, search])
 
   if (q.isLoading) return <Loading />
-  if (q.isError || !q.data) return <ErrorBox message="Could not load the rent board." onRetry={() => q.refetch()} />
+  if (!q.data) return <ErrorBox message="Could not load the rent board." onRetry={() => q.refetch()} />
   const sm = q.data.summary
   const rate = sm.total_expected ? Math.round((sm.total_collected / sm.total_expected) * 100) : 0
   const stkOn = pay.data?.live && pay.data.stk
@@ -122,7 +136,7 @@ export function RentBoard({ propertyId }: { propertyId: string }) {
                 {units.map((u) => (
                   <tr key={u.unit_id} className="hover:bg-ink-50/50">
                     <td className="td"><div className="font-semibold">{u.unit_number} <span className="font-normal text-ink-500">· {u.rent_type}</span></div><div className="font-mono text-[12px] text-ink-500">{u.account}</div></td>
-                    <td className="td">{u.tenant ? <><div className="font-medium">{u.tenant.name}</div><div className="text-[12px] text-ink-500">Since {date(u.tenant.move_in)}</div></> : <span className="text-ink-400">—</span>}</td>
+                    <td className="td">{u.tenant ? <><Link to={`/tenants/${u.tenant.id}`} className="font-medium text-ink-900 hover:underline">{u.tenant.name}</Link><div className="text-[12px] text-ink-500">Since {date(u.tenant.move_in)}</div><Tags u={u} /></> : <span className="text-ink-400">—</span>}</td>
                     <td className="td num whitespace-nowrap text-right">{u.tenant ? <>{kes(u.rent_due)}<Breakdown u={u} /></> : '—'}</td>
                     <td className="td num whitespace-nowrap text-right text-ok-700">{u.tenant ? kes(u.amount_paid) : '—'}</td>
                     <td className="td num whitespace-nowrap text-right font-semibold">{u.tenant ? (u.credit ? <span className="text-ok-700">+{kes(u.credit)}</span> : kes(u.balance)) : '—'}</td>
@@ -141,8 +155,9 @@ export function RentBoard({ propertyId }: { propertyId: string }) {
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2"><span className="text-[15px] font-bold">{u.unit_number}</span><Badge status={u.status} /></div>
-                    <div className="mt-0.5 truncate text-[13.5px] text-ink-600">{u.tenant ? `${u.tenant.name} · since ${date(u.tenant.move_in, { month: 'short', year: 'numeric' })}` : 'Vacant'}</div>
+                    <div className="mt-0.5 truncate text-[13.5px] text-ink-600">{u.tenant ? <Link to={`/tenants/${u.tenant.id}`} className="hover:underline">{u.tenant.name} · since {date(u.tenant.move_in, { month: 'short', year: 'numeric' })}</Link> : 'Vacant'}</div>
                     <div className="mt-0.5 font-mono text-[12px] text-ink-500">Acc {u.account}</div>
+                    <Tags u={u} />
                   </div>
                   {u.tenant && (
                     <div className="shrink-0 text-right">

@@ -47,6 +47,20 @@ export class AuthController {
     } catch (err) { next(err) }
   }
 
+  forgotPassword = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const data = await svc.forgotPassword(req.body?.identifier ?? req.body?.email ?? req.body?.phone)
+      res.json({ success: true, data })
+    } catch (err) { next(err) }
+  }
+
+  resetPassword = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      await svc.resetPassword(req.body?.identifier, req.body?.code, req.body?.newPassword)
+      res.json({ success: true, message: 'Password changed — sign in with your new password' })
+    } catch (err) { next(err) }
+  }
+
   changePassword = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { currentPassword, newPassword } = req.body

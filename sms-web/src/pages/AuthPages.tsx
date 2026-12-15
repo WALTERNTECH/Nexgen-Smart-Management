@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom'
-import { ArrowLeft, Eye, EyeOff, Landmark, Lock, ShieldCheck } from 'lucide-react'
+import { ArrowLeft, Eye, EyeOff, KeyRound, Landmark, Lock, MessageSquareText, ShieldCheck } from 'lucide-react'
+import { useQueryClient } from '@tanstack/react-query'
+import { clearLocalData } from '../lib/offline'
 import toast from 'react-hot-toast'
 import { api, errorMessage } from '../lib/api'
 import { useAuth, type SessionUser } from '../lib/auth'
@@ -53,7 +55,8 @@ export function LoginPage() {
   const nav = useNavigate()
   const [params] = useSearchParams()
   const { token, setAuth } = useAuth()
-  const [email, setEmail] = useState('')
+  const qc = useQueryClient()
+  const [email, setEmail] = useState(params.get('email') ?? '')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -68,6 +71,9 @@ export function LoginPage() {
       const res = await api.post<{ data: AuthResult }>('/api/auth/login', { email: email.trim(), password })
       const { accessToken, user } = res.data.data
       if (user.role !== 'agent' || !user.agentId) { setError('This sign-in is for agents. Admins use the admin console.'); return }
+      // Start clean: nothing saved on this device from an earlier session
+      qc.clear()
+      await clearLocalData()
       setAuth(user, accessToken)
       nav('/', { replace: true })
     } catch (err) {
@@ -91,12 +97,104 @@ export function LoginPage() {
         <Field label="Password">
           <PasswordInput value={password} onChange={setPassword} autoComplete="current-password" />
         </Field>
+        <div className="-mt-1 text-right">
+          <Link to={`/forgot-password${email.trim() ? `?email=${encodeURIComponent(email.trim())}` : ''}`} className="text-[13.5px] font-semibold text-ink-700 hover:text-ink-900 hover:underline">Forgot password?</Link>
+        </div>
         {error && <div className="rounded-xl bg-bad-50 px-3.5 py-2.5 text-[13.5px] text-bad-700">{error}</div>}
         <Button type="submit" block loading={busy} icon={<Lock className="h-4 w-4" />}>Sign in</Button>
       </form>
       <div className="mt-6 border-t border-ink-100 pt-5 text-center text-[14px] text-ink-600">
         New agent? <Link to="/register" className="font-semibold text-ink-900 underline decoration-gold-400 decoration-2 underline-offset-4">Create an account</Link>
       </div>
+    </AuthShell>
+  )
+}
+
+// ── Forgot password: a code by SMS, then a new password ───────────────────
+
+export function ForgotPasswordPage() {
+  const nav = useNavigate()
+  const [params] = useSearchParams()
+  const [step, setStep] = useState<'ask' | 'reset'>('ask')
+  const [identifier, setIdentifier] = useState(params.get('email') ?? '')
+  const [hint, setHint] = useState('')
+  const [code, setCode] = useState('')
+  const [password, setPassword] = useState('')
+  const [confirm, setConfirm] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [wait, setWait] = useState(0)
+  useEffect(() => {
+    if (wait <= 0) return
+    const t = setTimeout(() => setWait((w) => w - 1), 1000)
+    return () => clearTimeout(t)
+  }, [wait])
+
+  const sendCode = async (e?: FormEvent) => {
+    e?.preventDefault()
+    setError(null)
+    if (!identifier.trim()) { setError('Enter the email or phone number on your account'); return }
+    setBusy(true)
+    try {
+      const res = await api.post<{ data: { phoneHint: string } }>('/api/auth/forgot-password', { identifier: identifier.trim() })
+      setHint(res.data.data.phoneHint)
+      setStep('reset')
+      setWait(60)
+      toast.success('Code sent by SMS')
+    } catch (err) {
+      setError(errorMessage(err, 'Could not send the code'))
+    } finally { setBusy(false) }
+  }
+
+  const reset = async (e: FormEvent) => {
+    e.preventDefault()
+    setError(null)
+    if (!/^\d{6}$/.test(code)) { setError('Enter the 6-digit code from the SMS'); return }
+    if (password.length < 8) { setError('The new password must be at least 8 characters'); return }
+    if (password !== confirm) { setError('The two passwords do not match'); return }
+    setBusy(true)
+    try {
+      await api.post('/api/auth/reset-password', { identifier: identifier.trim(), code, newPassword: password })
+      toast.success('Password changed — sign in with your new password')
+      nav(`/login${identifier.includes('@') ? `?email=${encodeURIComponent(identifier.trim())}` : ''}`, { replace: true })
+    } catch (err) {
+      setError(errorMessage(err, 'Could not change the password'))
+    } finally { setBusy(false) }
+  }
+
+  return (
+    <AuthShell>
+      <Link to="/login" className="mb-4 inline-flex items-center gap-1.5 text-[13.5px] font-semibold text-ink-600 hover:text-ink-900"><ArrowLeft className="h-4 w-4" />Back to sign in</Link>
+      <h1 className="text-[22px] font-bold tracking-tight text-ink-900">Reset your password</h1>
+      {step === 'ask' ? (
+        <>
+          <p className="mt-1 text-[14px] text-ink-500">We will text a 6-digit code to the phone number on your account.</p>
+          <form onSubmit={sendCode} className="mt-6 space-y-4" noValidate>
+            <Field label="Email or phone number">
+              <Input value={identifier} onChange={(e) => setIdentifier(e.target.value)} autoComplete="username" autoFocus placeholder="you@agency.co.ke or 0712 345 678" />
+            </Field>
+            {error && <div className="rounded-xl bg-bad-50 px-3.5 py-2.5 text-[13.5px] text-bad-700">{error}</div>}
+            <Button type="submit" block loading={busy} icon={<MessageSquareText className="h-4 w-4" />}>Send me a code</Button>
+          </form>
+        </>
+      ) : (
+        <>
+          <p className="mt-1 text-[14px] text-ink-500">We texted a code to your phone ending <span className="font-semibold text-ink-800">{hint.replace(/[^0-9]/g, '')}</span>. It expires in 15 minutes.</p>
+          <form onSubmit={reset} className="mt-6 space-y-4" noValidate>
+            <Field label="Code from the SMS">
+              <Input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} autoFocus
+                className="text-center text-[20px] font-bold tracking-[0.5em]" placeholder="••••••" />
+            </Field>
+            <Field label="New password" hint="At least 8 characters"><PasswordInput value={password} onChange={setPassword} autoComplete="new-password" /></Field>
+            <Field label="Repeat the new password"><PasswordInput value={confirm} onChange={setConfirm} autoComplete="new-password" /></Field>
+            {error && <div className="rounded-xl bg-bad-50 px-3.5 py-2.5 text-[13.5px] text-bad-700">{error}</div>}
+            <Button type="submit" block loading={busy} icon={<KeyRound className="h-4 w-4" />}>Change password</Button>
+            <p className="text-center text-[13.5px] text-ink-500">
+              No SMS? {wait > 0 ? <>You can ask again in {wait}s.</> : <button type="button" onClick={() => sendCode()} className="font-semibold text-ink-900 underline decoration-gold-400 decoration-2 underline-offset-4">Send a new code</button>}
+            </p>
+          </form>
+        </>
+      )}
     </AuthShell>
   )
 }

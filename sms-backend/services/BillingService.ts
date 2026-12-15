@@ -29,6 +29,54 @@ export function parseMonth(month?: unknown): { year: number; month: number } {
 }
 
 const ym = (y: number, m: number) => y * 12 + m
+const pad2 = (n: number) => String(n).padStart(2, '0')
+/** "2027-06" for a month offset from a given month */
+export function addMonths(year: number, month: number, n: number): string {
+  const i = year * 12 + (month - 1) + n
+  return `${Math.floor(i / 12)}-${pad2((i % 12) + 1)}`
+}
+
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+/** "2027-06" → "June 2027" */
+export function monthLabel(period: string): string {
+  const [y, m] = period.split('-').map(Number)
+  return `${MONTH_NAMES[(m || 1) - 1]} ${y}`
+}
+
+/** What a tenant is billed every month: rent, flat-rate utilities and the service charge. */
+const MONTHLY_SQL = `(COALESCE(g.rent_amount, p.default_rent, 0)
+  + CASE WHEN p.water_billing = 'flat' THEN COALESCE(p.water_rate, 0) ELSE 0 END
+  + CASE WHEN p.electricity_billing = 'flat' THEN COALESCE(p.electricity_rate, 0) ELSE 0 END
+  + COALESCE(p.service_charge, 0))`
+
+export interface TenantTotal {
+  chargedMonth: number; paidMonth: number; broughtForward: number; balance: number
+  breakdown: Record<string, number>; lastPaidAt: string | null
+  /** Billed every month (rent + flat utilities + service charge) */
+  monthly: number
+  /** Whole future months already covered by credit */
+  monthsAhead: number
+  /** Last month fully paid ("2027-06"), or null when something is owed */
+  paidThrough: string | null
+  /** Credit left over after the whole months, towards the next one */
+  towardNext: number
+}
+
+/**
+ * Turns a credit balance into months paid ahead. A tenant who pays six
+ * months' rent in January is paid through June: each month, the new rent
+ * charge is covered by the credit until it runs out.
+ */
+export function aheadOf(balance: number, monthly: number, year: number, month: number) {
+  if (balance > 0) return { monthsAhead: 0, paidThrough: null, towardNext: 0 }
+  const credit = -balance
+  const monthsAhead = monthly > 0 ? Math.floor(credit / monthly) : 0
+  return {
+    monthsAhead,
+    paidThrough: addMonths(year, month, monthsAhead),
+    towardNext: monthly > 0 ? credit - monthsAhead * monthly : credit,
+  }
+}
 
 export class BillingService {
   /**
@@ -42,6 +90,10 @@ export class BillingService {
    * go in as the opening balance.
    */
   async ensureCharges(scope: Scope, year: number, month: number): Promise<void> {
+    // Never bill ahead: future months are charged when they arrive, so money
+    // paid in advance shows as credit that covers them one by one.
+    const now = nairobiDate()
+    if (ym(year, month) > ym(now.year, now.month)) { year = now.year; month = now.month }
     const replacements = { ...scope, year, month }
     const filter = scopeSql(scope)
     await sequelize.query(`
@@ -125,17 +177,19 @@ export class BillingService {
   async tenantTotals(scope: Scope, year: number, month: number) {
     const rows = await sequelize.query<{
       tenant_id: string; charged_to_date: string; charged_month: string
-      rent: string; water: string; electricity: string; service: string; penalty: string; other: string
-      paid_to_date: string; paid_month: string; last_paid_at: string | null
+      rent: string; water: string; electricity: string; service: string; penalty: string; other: string; deposit: string
+      paid_to_date: string; paid_month: string; last_paid_at: string | null; monthly: string
     }>(`
       SELECT t.id AS tenant_id,
         COALESCE(c.to_date, 0) AS charged_to_date, COALESCE(c.this_month, 0) AS charged_month,
         COALESCE(c.rent, 0) AS rent, COALESCE(c.water, 0) AS water, COALESCE(c.electricity, 0) AS electricity,
-        COALESCE(c.service, 0) AS service, COALESCE(c.penalty, 0) AS penalty, COALESCE(c.other, 0) AS other,
-        COALESCE(x.to_date, 0) AS paid_to_date, COALESCE(x.this_month, 0) AS paid_month, x.last_paid_at
+        COALESCE(c.service, 0) AS service, COALESCE(c.penalty, 0) AS penalty, COALESCE(c.other, 0) AS other, COALESCE(c.deposit, 0) AS deposit,
+        COALESCE(x.to_date, 0) AS paid_to_date, COALESCE(x.this_month, 0) AS paid_month, x.last_paid_at,
+        ${MONTHLY_SQL} AS monthly
       FROM ${S}.tenants t
       JOIN ${S}.units u ON u.id = t.unit_id
       JOIN ${S}.properties p ON p.id = u.property_id
+      LEFT JOIN ${S}.unit_type_groups g ON g.id = u.unit_type_group_id
       LEFT JOIN LATERAL (
         SELECT sum(amount) FILTER (WHERE year * 12 + month <= :ym) AS to_date,
                sum(amount) FILTER (WHERE year * 12 + month = :ym) AS this_month,
@@ -144,7 +198,8 @@ export class BillingService {
                sum(amount) FILTER (WHERE year * 12 + month = :ym AND type = 'electricity') AS electricity,
                sum(amount) FILTER (WHERE year * 12 + month = :ym AND type = 'service') AS service,
                sum(amount) FILTER (WHERE year * 12 + month = :ym AND type = 'penalty') AS penalty,
-               sum(amount) FILTER (WHERE year * 12 + month = :ym AND type IN ('other', 'opening')) AS other
+               sum(amount) FILTER (WHERE year * 12 + month = :ym AND type IN ('other', 'opening')) AS other,
+               sum(amount) FILTER (WHERE year * 12 + month = :ym AND type = 'deposit') AS deposit
         FROM ${S}.charges WHERE tenant_id = t.id
       ) c ON true
       LEFT JOIN LATERAL (
@@ -156,21 +211,22 @@ export class BillingService {
       WHERE t.is_active = true ${scopeSql(scope)}`,
     { replacements: { ...scope, ym: ym(year, month) }, type: QueryTypes.SELECT })
 
-    const map = new Map<string, {
-      chargedMonth: number; paidMonth: number; broughtForward: number; balance: number
-      breakdown: Record<string, number>; lastPaidAt: string | null
-    }>()
+    const map = new Map<string, TenantTotal>()
     for (const r of rows) {
       const chargedToDate = Number(r.charged_to_date), chargedMonth = Number(r.charged_month)
       const paidToDate = Number(r.paid_to_date), paidMonth = Number(r.paid_month)
+      const balance = chargedToDate - paidToDate
+      const monthly = Number(r.monthly)
       map.set(r.tenant_id, {
+        monthly,
+        ...aheadOf(balance, monthly, year, month),
         chargedMonth,
         paidMonth,
         broughtForward: (chargedToDate - chargedMonth) - (paidToDate - paidMonth),
-        balance: chargedToDate - paidToDate,
+        balance,
         breakdown: {
           rent: Number(r.rent), water: Number(r.water), electricity: Number(r.electricity),
-          service: Number(r.service), penalty: Number(r.penalty), other: Number(r.other),
+          service: Number(r.service), penalty: Number(r.penalty), other: Number(r.other), deposit: Number(r.deposit),
         },
         lastPaidAt: r.last_paid_at,
       })
@@ -178,9 +234,14 @@ export class BillingService {
     return map
   }
 
-  static statusOf(balance: number, paidMonth: number): BoardStatus {
-    if (balance <= 0) return 'paid'
-    if (paidMonth > 0) return 'partial'
+  /**
+   * paid: nothing owed. partial: owes, but something was paid this month or
+   * credit carried over from an earlier payment covered part of it.
+   * unpaid: nothing paid towards what is owed.
+   */
+  static statusOf(t: { balance: number; paidMonth: number; broughtForward: number } | undefined): BoardStatus {
+    if (!t || t.balance <= 0) return 'paid'
+    if (t.paidMonth > 0 || t.broughtForward < 0) return 'partial'
     return 'unpaid'
   }
 
@@ -200,7 +261,7 @@ export class BillingService {
       include: [
         { model: UnitTypeGroup, as: 'unit_type_group', attributes: ['id', 'name', 'rent_amount'] },
         { model: Tenant, as: 'tenants', where: { is_active: true }, required: false,
-          attributes: ['id', 'full_name', 'phone', 'lease_start'] },
+          attributes: ['id', 'full_name', 'phone', 'lease_start', 'planned_move_out'] },
       ],
     })
     units.sort((a, b) => a.unit_number.localeCompare(b.unit_number, undefined, { numeric: true }))
@@ -235,8 +296,10 @@ export class BillingService {
         credit: balance < 0 ? -balance : 0,
         breakdown: t?.breakdown ?? null,
         last_paid_at: t?.lastPaidAt ?? null,
-        status: (tenant ? BillingService.statusOf(balance, t?.paidMonth ?? 0) : 'vacant') as BoardStatus,
-        tenant: tenant ? { id: tenant.id, name: tenant.full_name, phone: tenant.phone, move_in: tenant.lease_start } : null,
+        status: (tenant ? BillingService.statusOf(t) : 'vacant') as BoardStatus,
+        months_ahead: t?.monthsAhead ?? 0,
+        paid_through: t?.paidThrough ?? null,
+        tenant: tenant ? { id: tenant.id, name: tenant.full_name, phone: tenant.phone, move_in: tenant.lease_start, moving_out: tenant.planned_move_out ?? null } : null,
       }
     })
     const occupied = rows.filter(r => r.status !== 'vacant')
@@ -310,6 +373,80 @@ export class BillingService {
         paid: lines.reduce((s, l) => s + l.credit, 0),
         balance: running,
       },
+    }
+  }
+
+  /**
+   * Month by month for one tenant: what each month cost, how much of it is
+   * covered, and its status. Payments settle the oldest months first (the
+   * same rule as the balance), and credit left over is carried forward over
+   * the coming months, so six months paid at once shows six months as paid.
+   */
+  async months(agentId: string, tenantId: string) {
+    const { tenant, property } = await this.tenantInScope(agentId, tenantId)
+    const now = nairobiDate()
+    if (tenant.is_active) await this.ensureCharges({ tenantId }, now.year, now.month)
+    const [charges, paidRows, monthlyRows] = await Promise.all([
+      sequelize.query<{ y: number; m: number; amount: string }>(`
+        SELECT year AS y, month AS m, sum(amount) AS amount FROM ${S}.charges
+        WHERE tenant_id = :tenantId GROUP BY year, month ORDER BY year, month`,
+      { replacements: { tenantId }, type: QueryTypes.SELECT }),
+      sequelize.query<{ y: number; m: number; amount: string }>(`
+        SELECT year AS y, month AS m, sum(gross_amount) AS amount FROM ${S}.payments
+        WHERE tenant_id = :tenantId AND is_voided IS NOT TRUE GROUP BY year, month`,
+      { replacements: { tenantId }, type: QueryTypes.SELECT }),
+      sequelize.query<{ monthly: string }>(`
+        SELECT ${MONTHLY_SQL} AS monthly FROM ${S}.tenants t
+        JOIN ${S}.units u ON u.id = t.unit_id JOIN ${S}.properties p ON p.id = u.property_id
+        LEFT JOIN ${S}.unit_type_groups g ON g.id = u.unit_type_group_id WHERE t.id = :tenantId`,
+      { replacements: { tenantId }, type: QueryTypes.SELECT }),
+    ])
+    const monthly = Number(monthlyRows[0]?.monthly ?? 0)
+    const paidIn = new Map(paidRows.map(r => [ym(r.y, r.m), Number(r.amount)]))
+    let pool = paidRows.reduce((s, r) => s + Number(r.amount), 0)
+    const totalPaid = pool
+    type Month = { period: string; due: number; covered: number; paid_in_month: number; status: 'paid' | 'partial' | 'unpaid' | 'ahead' | 'upcoming' }
+    const rows: Month[] = []
+    for (const c of charges) {
+      const due = Number(c.amount)
+      const covered = Math.min(due, Math.max(pool, 0))
+      pool -= covered
+      rows.push({
+        period: `${c.y}-${pad2(c.m)}`, due, covered, paid_in_month: paidIn.get(ym(c.y, c.m)) ?? 0,
+        status: due <= 0 || covered >= due ? 'paid' : covered > 0 ? 'partial' : 'unpaid',
+      })
+    }
+    // Credit left after every billed month covers the months to come
+    let monthsAhead = 0
+    if (tenant.is_active && monthly > 0) {
+      const last = charges.length ? ym(charges[charges.length - 1].y, charges[charges.length - 1].m) : ym(now.year, now.month)
+      // Months covered by credit, then the next two that are not
+      let notCovered = 0
+      for (let i = 1; i <= 36 && notCovered < 2; i++) {
+        const covered = Math.min(monthly, Math.max(pool, 0))
+        pool -= covered
+        if (covered >= monthly) monthsAhead++
+        else notCovered++
+        const idx = last - 1 + i
+        rows.push({
+          period: `${Math.floor(idx / 12)}-${pad2((idx % 12) + 1)}`, due: monthly, covered, paid_in_month: 0,
+          status: covered >= monthly ? 'ahead' : covered > 0 ? 'partial' : 'upcoming',
+        })
+      }
+    }
+    const charged = charges.reduce((s, c) => s + Number(c.amount), 0)
+    const balance = charged - totalPaid
+    const ahead = aheadOf(balance, monthly, now.year, now.month)
+    return {
+      tenant: { id: tenant.id, full_name: tenant.full_name, lease_start: tenant.lease_start, is_active: tenant.is_active },
+      property: { id: property.id, name: property.name },
+      monthly,
+      balance,
+      months_paid: rows.filter(r => r.status === 'paid' && r.due > 0).length + monthsAhead,
+      months_ahead: monthsAhead,
+      paid_through: tenant.is_active ? ahead.paidThrough : null,
+      toward_next: ahead.towardNext,
+      months: rows,
     }
   }
 
@@ -490,7 +627,7 @@ export class BillingService {
     let arrears = 0, owing = 0, paidUp = 0, partial = 0
     for (const t of totals.values()) {
       if (t.balance > 0) { arrears += t.balance; owing++ }
-      const st = BillingService.statusOf(t.balance, t.paidMonth)
+      const st = BillingService.statusOf(t)
       if (st === 'paid') paidUp++
       if (st === 'partial') partial++
     }
@@ -502,6 +639,14 @@ export class BillingService {
       order: [['lease_end', 'ASC']],
       limit: 8,
     })
+    const movingOut = await Tenant.findAll({
+      where: { is_active: true, planned_move_out: { [Op.ne]: null } },
+      include: [{ model: Unit, as: 'unit', required: true, attributes: ['id', 'unit_number'],
+        include: [{ model: Property, as: 'property', required: true, where: { agent_id: agentId }, attributes: ['id', 'name'] }] }],
+      attributes: ['id', 'full_name', 'planned_move_out'],
+      order: [['planned_move_out', 'ASC']],
+      limit: 8,
+    })
     const n = (k: string) => Number(row?.[k] ?? 0)
     return {
       period: { year, month },
@@ -511,6 +656,10 @@ export class BillingService {
       paid_out: n('paid_out'), payout_pending: n('payout_pending'),
       arrears, tenants_owing: owing, tenants_paid: paidUp, tenants_partial: partial,
       unmatched_payments: n('unmatched'), expenses: n('expenses'),
+      moving_out: movingOut.map(t => ({
+        id: t.id, full_name: t.full_name, planned_move_out: t.planned_move_out,
+        unit: (t.unit as Unit).unit_number, property: ((t.unit as Unit).property as Property).name,
+      })),
       leases_expiring: expiring.map(t => ({
         id: t.id, full_name: t.full_name, lease_end: t.lease_end,
         unit: (t.unit as Unit).unit_number, property: ((t.unit as Unit).property as Property).name,

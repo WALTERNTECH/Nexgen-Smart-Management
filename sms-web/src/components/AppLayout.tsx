@@ -2,13 +2,14 @@ import { useEffect, useState, type ComponentType } from 'react'
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import {
-  BarChart3, Bell, Building2, ChevronDown, Droplets, FileText, Grid2x2, LayoutDashboard, LogOut, Menu, Receipt,
-  Settings, UserRound, Users, Wallet, Wrench, X,
+  BarChart3, Bell, Building2, ChevronDown, Droplets, FileSignature, FileText, Grid2x2, LayoutDashboard, LogOut, Menu, Receipt,
+  Settings, UserRound, Users, Wallet, WifiOff, Wrench, X,
 } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { api } from '../lib/api'
 import { cls } from '../lib/format'
 import { useProfile } from '../lib/queries'
+import { clearLocalData, useOnline } from '../lib/offline'
 import { Brand } from './Brand'
 import { InstallButton } from './InstallButton'
 
@@ -27,6 +28,7 @@ const GROUPS: Group[] = [
     { to: '/properties', label: 'Properties', icon: Building2 },
     { to: '/tenants', label: 'Tenants', icon: Users },
     { to: '/owners', label: 'Owners', icon: UserRound },
+    { to: '/leases', label: 'Leases', icon: FileSignature },
   ] },
   { label: 'Communication', items: [
     { to: '/reminders', label: 'Reminders', icon: Bell },
@@ -89,6 +91,7 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
     try { await api.post('/api/auth/logout') } catch { /* ignore */ }
     clear()
     qc.clear()
+    await clearLocalData()
     nav('/login')
   }
   const business = profile.data?.agent.business_name
@@ -115,6 +118,18 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
           </button>
         </div>
       </div>
+    </div>
+  )
+}
+
+/** Shown while the internet is down: saved data stays readable, saving waits. */
+function OfflineNotice() {
+  const online = useOnline()
+  if (online) return null
+  return (
+    <div className="no-print sticky top-14 z-20 flex items-center justify-center gap-2 bg-ink-900 px-4 py-2 text-center text-[13px] font-medium text-white lg:top-0">
+      <WifiOff className="h-4 w-4 shrink-0 text-gold-400" />
+      You are offline. Showing the records saved on this device; changes can be saved once you are back online.
     </div>
   )
 }
@@ -158,6 +173,7 @@ export function AppLayout() {
       )}
 
       <main className="lg:pl-[264px] print:pl-0">
+        <OfflineNotice />
         <div className="mx-auto w-full max-w-[1240px] px-4 pb-28 pt-5 sm:px-6 lg:px-10 lg:pb-12 lg:pt-9">
           <Outlet />
         </div>

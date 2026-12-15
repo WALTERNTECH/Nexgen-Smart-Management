@@ -54,7 +54,7 @@ export function PropertiesPage() {
           <option value="occupancy">Most occupied</option>
         </Select>
       </div>
-      {properties.isLoading ? <Loading /> : properties.isError ? <ErrorBox message="Could not load properties." onRetry={() => properties.refetch()} /> : list.length === 0 ? (
+      {properties.isLoading ? <Loading /> : (properties.isError && !properties.data) ? <ErrorBox message="Could not load properties." onRetry={() => properties.refetch()} /> : list.length === 0 ? (
         <div className="card"><Empty icon={<Building2 className="h-5 w-5" />} title={properties.data?.length ? 'No properties match' : 'Add your first property'}
           text={properties.data?.length ? 'Try a different search.' : 'Set up the building, its unit types and rent, and how water and electricity are billed.'}
           action={!properties.data?.length && <Button icon={<Plus className="h-4 w-4" />} onClick={() => setParams({ add: '1' })}>Add property</Button>} /></div>
@@ -251,7 +251,7 @@ export function PropertyDetailPage() {
   const pay = usePayInfo()
   const [tab, setTab] = useState<'board' | 'units' | 'settings'>('board')
   if (q.isLoading) return <Loading />
-  if (q.isError || !q.data) {
+  if (!q.data) {
     const notFound = (q.error as { response?: { status?: number } } | null)?.response?.status === 404
     return <ErrorBox message={notFound ? "Property not found." : "Could not load this property. Check your connection."} onRetry={notFound ? undefined : () => q.refetch()} />
   }

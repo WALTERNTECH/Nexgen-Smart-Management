@@ -58,6 +58,7 @@ export function LoginPage() {
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [resetting, setResetting] = useState(false)
   useEffect(() => { document.body.classList.add('auth-bg'); return () => document.body.classList.remove('auth-bg') }, [])
   if (token) return <Navigate to="/" replace />
   const submit = async (e: FormEvent) => {
@@ -79,17 +80,69 @@ export function LoginPage() {
       <div className="w-full max-w-[400px]">
         <div className="mb-7 flex justify-center"><Brand /></div>
         <div className="rounded-2xl border border-ink-200 bg-white p-6 shadow-[0_1px_3px_rgba(17,20,24,.06),0_12px_32px_-16px_rgba(17,20,24,.18)] sm:p-8">
+          {resetting ? <ResetPassword email={email} onDone={(e) => { setResetting(false); setEmail(e); setPassword('') }} /> : <>
           <h1 className="text-[22px] font-bold tracking-tight">Admin sign in</h1>
           <p className="mt-1 text-[14px] text-ink-500">Platform administration.</p>
           <form onSubmit={submit} className="mt-6 space-y-4">
             <Field label="Email address"><Input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} autoFocus /></Field>
             <Field label="Password"><Input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
+            <div className="-mt-1 text-right"><button type="button" onClick={() => setResetting(true)} className="text-[13.5px] font-semibold text-ink-700 hover:text-ink-900 hover:underline">Forgot password?</button></div>
             {error && <div className="rounded-xl bg-bad-50 px-3.5 py-2.5 text-[13.5px] text-bad-700">{error}</div>}
             <Button type="submit" block loading={busy} icon={<Lock className="h-4 w-4" />}>Sign in</Button>
           </form>
+          </>}
         </div>
       </div>
     </div>
+  )
+}
+
+/** Forgotten password: a 6-digit code by SMS to the phone on the account. */
+function ResetPassword({ email, onDone }: { email: string; onDone: (email: string) => void }) {
+  const [identifier, setIdentifier] = useState(email)
+  const [sent, setSent] = useState<string | null>(null)
+  const [code, setCode] = useState('')
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const ask = async (e: FormEvent) => {
+    e.preventDefault(); setError(null); setBusy(true)
+    try {
+      const r = await api.post<{ data: { phoneHint: string } }>('/api/auth/forgot-password', { identifier: identifier.trim() })
+      setSent(r.data.data.phoneHint)
+    } catch (err) { setError(errorMessage(err, 'Could not send the code')) } finally { setBusy(false) }
+  }
+  const reset = async (e: FormEvent) => {
+    e.preventDefault(); setError(null)
+    if (!/^\d{6}$/.test(code)) return setError('Enter the 6-digit code from the SMS')
+    if (password.length < 8) return setError('The new password must be at least 8 characters')
+    setBusy(true)
+    try {
+      await api.post('/api/auth/reset-password', { identifier: identifier.trim(), code, newPassword: password })
+      toast.success('Password changed — sign in with the new one')
+      onDone(identifier.includes('@') ? identifier.trim() : '')
+    } catch (err) { setError(errorMessage(err, 'Could not change the password')) } finally { setBusy(false) }
+  }
+  return (
+    <>
+      <h1 className="text-[22px] font-bold tracking-tight">Reset your password</h1>
+      <p className="mt-1 text-[14px] text-ink-500">{sent ? `Code sent to the phone ending ${sent.replace(/[^0-9]/g, '')}. It expires in 15 minutes.` : 'We text a code to the phone number on your account.'}</p>
+      {!sent ? (
+        <form onSubmit={ask} className="mt-6 space-y-4">
+          <Field label="Email or phone number"><Input value={identifier} onChange={(e) => setIdentifier(e.target.value)} autoFocus /></Field>
+          {error && <div className="rounded-xl bg-bad-50 px-3.5 py-2.5 text-[13.5px] text-bad-700">{error}</div>}
+          <Button type="submit" block loading={busy}>Send me a code</Button>
+        </form>
+      ) : (
+        <form onSubmit={reset} className="mt-6 space-y-4">
+          <Field label="Code from the SMS"><Input inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} autoFocus /></Field>
+          <Field label="New password"><Input type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
+          {error && <div className="rounded-xl bg-bad-50 px-3.5 py-2.5 text-[13.5px] text-bad-700">{error}</div>}
+          <Button type="submit" block loading={busy} icon={<KeyRound className="h-4 w-4" />}>Change password</Button>
+        </form>
+      )}
+      <button type="button" onClick={() => onDone(identifier.includes('@') ? identifier.trim() : email)} className="mt-4 text-[13.5px] font-semibold text-ink-600 hover:text-ink-900">Back to sign in</button>
+    </>
   )
 }
 

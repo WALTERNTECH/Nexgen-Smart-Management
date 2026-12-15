@@ -22,7 +22,8 @@ export interface BoardUnit {
   unit_id: string; unit_number: string; account: string; floor: string | null; rent_type: string; rent: number
   rent_due: number; brought_forward: number; amount_paid: number; balance: number; credit: number
   breakdown: Record<string, number> | null; last_paid_at: string | null; status: BoardStatus
-  tenant: { id: string; name: string; phone: string; move_in: string } | null
+  months_ahead: number; paid_through: string | null
+  tenant: { id: string; name: string; phone: string; move_in: string; moving_out: string | null } | null
 }
 export interface Board {
   property: { id: string; name: string; pay_code: string | null }
@@ -36,6 +37,7 @@ export interface Tenant {
   emergency_contact: string | null; lease_start: string; lease_end: string | null
   deposit_amount: number; deposit_paid: boolean; opening_balance: number; is_active: boolean
   move_out_date: string | null; deposit_refunded: number | null; move_out_note: string | null
+  notice_date: string | null; planned_move_out: string | null
   created_at: string; balance: number | null
   unit?: { id: string; unit_number: string; property_id: string; property?: { id: string; name: string; pay_code: string | null } }
 }
@@ -66,6 +68,7 @@ export interface Overview {
   arrears: number; tenants_owing: number; tenants_paid: number; tenants_partial: number
   unmatched_payments: number; expenses: number
   leases_expiring: Array<{ id: string; full_name: string; lease_end: string; unit: string; property: string }>
+  moving_out: Array<{ id: string; full_name: string; planned_move_out: string; unit: string; property: string }>
 }
 
 export interface StatementLine {
@@ -86,7 +89,7 @@ export interface AgentProfile {
     id: string; business_name: string; office_location: string | null; id_number: string | null; kra_pin: string | null
     payout_bank: string | null; payout_paybill: string | null; payout_account: string | null; payout_account_name: string | null
     reminder_schedule: { day1: number; day2: number; day3: number; channels: string[] }
-    reminder_template_sms: string | null; agent_fee_percent: number; platform_fee_percent: number; report_auto_send_day: number
+    reminder_template_sms: string | null; reminder_template_partial: string | null; agent_fee_percent: number; platform_fee_percent: number; report_auto_send_day: number
   }
 }
 
@@ -116,4 +119,41 @@ export interface ReadingSheet {
   property: { id: string; name: string }; utility: 'water' | 'electricity'; billing: Utility; rate: number
   period: { year: number; month: number }
   units: Array<{ unit_id: string; unit_number: string; tenant: { id: string; name: string } | null; previous_reading: number | null; current_reading: number | null; amount: number | null; saved: boolean }>
+}
+
+export type MonthStatus = 'paid' | 'partial' | 'unpaid' | 'ahead' | 'upcoming'
+export interface TenantMonths {
+  tenant: { id: string; full_name: string; lease_start: string; is_active: boolean }
+  property: { id: string; name: string }
+  monthly: number; balance: number; months_paid: number; months_ahead: number; paid_through: string | null; toward_next: number
+  months: Array<{ period: string; due: number; covered: number; paid_in_month: number; status: MonthStatus }>
+}
+
+export type LeaseStatus = 'sent' | 'viewed' | 'signed' | 'cancelled'
+export interface LeaseTerms {
+  start_date: string; end_date: string | null; rent: number; deposit: number; term: string; notice: string
+  due_day: number; late_fee: number; service_charge: number; water: string; electricity: string; paybill: string; account: string
+}
+export interface Lease {
+  id: string; tenant_id: string; unit_id: string; property_id: string; title: string; kind: 'text' | 'pdf'; status: LeaseStatus
+  start_date: string; end_date: string | null; terms: LeaseTerms
+  sent_at: string | null; viewed_at: string | null; signed_at: string | null; signer_name: string | null
+  link_expires_at: string | null; created_at: string
+  tenant?: { id: string; full_name: string; phone: string; lease_start: string; unit: string; property: string } | null
+}
+export interface LeaseTemplate {
+  id: string; name: string; kind: 'text' | 'pdf'; body: string | null; file_name: string | null; file_size: number | null
+  created_at: string; updated_at: string
+}
+export interface LeasePreview { kind: 'text' | 'pdf'; title: string; terms: LeaseTerms; body: string | null; tenant: { id: string; full_name: string; phone: string; lease_start: string } }
+export interface LeaseSent { lease: Lease; link: string; sms_sent: boolean; sms_error: string | null }
+export interface TenantFile { id: string; title: string; kind: 'lease' | 'id' | 'other'; mime: string; file_name: string; size: number; created_at: string }
+export interface TenantDocs { leases: Lease[]; files: TenantFile[] }
+
+export type ReminderGroup = 'unpaid' | 'partial' | 'owing'
+export interface ReminderPreview {
+  group: ReminderGroup
+  counts: { total: number; unpaid: number; partial: number; reminded_today: number }
+  tenants: Array<{ tenant_id: string; name: string; phone: string; unit: string; property: string; status: 'unpaid' | 'partial'
+    balance: number; paid: number; arrears: number; reminded_today: boolean; message: string }>
 }

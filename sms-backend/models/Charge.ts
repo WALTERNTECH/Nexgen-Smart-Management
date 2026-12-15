@@ -21,6 +21,8 @@ export enum ChargeType {
   SERVICE = 'service',
   PENALTY = 'penalty',
   OPENING = 'opening',
+  /** Security deposit not yet paid at move-in, so the tenant can pay it by M-Pesa */
+  DEPOSIT = 'deposit',
   OTHER = 'other',
 }
 

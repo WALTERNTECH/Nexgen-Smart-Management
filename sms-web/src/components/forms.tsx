@@ -12,7 +12,7 @@ import { Button, Check, Field, Input, Modal, MoneyInput, PhoneInput, Select, Tex
 export function useRefreshMoney() {
   const qc = useQueryClient()
   return () => {
-    for (const k of ['overview', 'payments', 'board', 'tenants', 'statement', 'unmatched', 'reports', 'payment-summary']) {
+    for (const k of ['overview', 'payments', 'board', 'tenants', 'tenant', 'tenant-months', 'statement', 'unmatched', 'reports', 'payment-summary']) {
       qc.invalidateQueries({ queryKey: [k] })
     }
   }
@@ -290,6 +290,7 @@ export function TenantModal({ open, onClose, tenant, preset }: {
           <Field label="Emergency contact" optional><Input value={f.emergency_contact} onChange={(e) => set('emergency_contact', e.target.value)} /></Field>
         </div>
         <Check checked={f.deposit_paid} onChange={(v) => set('deposit_paid', v)} label="Deposit has been paid" />
+        {!editing && !f.deposit_paid && Number(f.deposit_amount) > 0 && <p className="-mt-2 text-[12.5px] text-ink-500">Not paid yet: the deposit is added to the tenant’s account and shows in their balance until it is paid.</p>}
         {!editing && (
           <Field label="Arrears brought forward" optional hint="Anything the tenant already owed before you started using NEXGEN.">
             <MoneyInput value={f.opening_balance} onChange={(v) => set('opening_balance', v)} />

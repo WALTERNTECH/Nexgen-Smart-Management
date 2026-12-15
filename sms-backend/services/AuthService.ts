@@ -7,7 +7,9 @@ import { logger } from '@config/logger'
 import { AppError } from '@middleware/errorHandler'
 import { redisSet, redisGet, redisDel } from '@config/redis'
 import { LoginResult, RegisterDto, JwtPayload } from '@shared-types/auth.types'
-import { requireKePhone } from './phone'
+import { requireKePhone, toKePhone } from './phone'
+import crypto from 'crypto'
+import { NotificationService } from './NotificationService'
 import { bankByCode } from './banks'
 import { sequelize } from '@config/db'
 
@@ -146,6 +148,65 @@ export class AuthService {
     await user.update({ password_hash })
     await redisDel(refreshKey(userId))
     logger.info(`Password changed — userId: ${userId}`)
+  }
+
+  // ── Forgotten password: a 6-digit code by SMS ──────────────────────────
+
+  private async findForReset(identifier: unknown): Promise<User | null> {
+    const raw = String(identifier ?? '').trim()
+    if (!raw) throw new AppError('Enter your email or phone number', 400)
+    if (raw.includes('@')) return User.findOne({ where: { email: raw.toLowerCase() } })
+    const phone = toKePhone(raw)
+    if (!phone) throw new AppError('Enter your email, or a Kenyan phone number', 400)
+    return User.findOne({ where: { phone }, order: [['created_at', 'ASC']] })
+  }
+
+  /** Texts a reset code to the phone on the account. Valid 15 minutes, 5 tries. */
+  async forgotPassword(identifier: unknown): Promise<{ phoneHint: string; devCode?: string }> {
+    const user = await this.findForReset(identifier)
+    if (!user) throw new AppError('No account found with that email or phone number', 404)
+    if (!user.is_active) throw new AppError('This account is deactivated — contact NEXGEN support', 403)
+    if (!user.phone) throw new AppError('This account has no phone number. Ask the NEXGEN administrator to reset your password.', 400)
+    if (await redisGet(`pwreset-wait:${user.id}`)) throw new AppError('A code was just sent. Wait a minute before asking for another.', 429)
+    const code = crypto.randomInt(0, 1_000_000).toString().padStart(6, '0')
+    await redisSet(`pwreset:${user.id}`, JSON.stringify({ hash: this.codeHash(user.id, code), tries: 0 }), 15 * 60)
+    await redisSet(`pwreset-wait:${user.id}`, '1', 60)
+    await new NotificationService().sendSms(user.phone, `Your NEXGEN password reset code is ${code}. It expires in 15 minutes. If you did not ask for this, ignore this message.`)
+    logger.info(`Password reset code sent — userId: ${user.id}`)
+    return {
+      phoneHint: `•••• ${user.phone.slice(-3)}`,
+      // Only for automated tests against a *_test copy of the database
+      ...(process.env.EXPOSE_RESET_CODE === '1' && /_test$/.test(process.env.DB_SCHEMA ?? '') ? { devCode: code } : {}),
+    }
+  }
+
+  private codeHash(userId: string, code: string): string {
+    return crypto.createHmac('sha256', env.jwt.secret).update(`${userId}:${code}`).digest('hex')
+  }
+
+  async resetPassword(identifier: unknown, code: unknown, newPassword: unknown): Promise<void> {
+    const pw = String(newPassword ?? '')
+    if (pw.length < 8) throw new AppError('The new password must be at least 8 characters', 400)
+    if (pw.length > 128) throw new AppError('The new password is too long', 400)
+    const user = await this.findForReset(identifier)
+    const key = user ? `pwreset:${user.id}` : ''
+    const saved = user ? await redisGet(key) : null
+    if (!user || !saved) throw new AppError('The code has expired. Ask for a new one.', 400)
+    const state = JSON.parse(saved) as { hash: string; tries: number }
+    if (state.tries >= 5) {
+      await redisDel(key)
+      throw new AppError('Too many wrong codes. Ask for a new one.', 400)
+    }
+    const given = this.codeHash(user.id, String(code ?? '').replace(/\D/g, ''))
+    const ok = given.length === state.hash.length && crypto.timingSafeEqual(Buffer.from(given), Buffer.from(state.hash))
+    if (!ok) {
+      await redisSet(key, JSON.stringify({ ...state, tries: state.tries + 1 }), 15 * 60)
+      throw new AppError(`That code is not right. ${4 - state.tries > 0 ? `${4 - state.tries} tries left.` : 'Ask for a new one.'}`, 400)
+    }
+    await redisDel(key)
+    await user.update({ password_hash: await bcrypt.hash(pw, SALT_ROUNDS) })
+    await redisDel(refreshKey(user.id))
+    logger.info(`Password reset — userId: ${user.id}`)
   }
 
   private async _buildLoginResult(user: User, agentId?: string): Promise<LoginResult> {

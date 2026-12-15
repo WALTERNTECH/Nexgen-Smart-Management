@@ -113,6 +113,8 @@ export async function syncDatabase(): Promise<void> {
       ['tenants', 'move_out_date', 'DATE'],
       ['tenants', 'deposit_refunded', 'INTEGER DEFAULT 0'],
       ['tenants', 'move_out_note', 'VARCHAR(500)'],
+      ['tenants', 'notice_date', 'DATE'],
+      ['tenants', 'planned_move_out', 'DATE'],
       ['owners', 'password_hash', 'VARCHAR(255)'],
       ['owners', 'must_change_password', 'BOOLEAN DEFAULT true'],
       ['owners', 'last_login_at', 'TIMESTAMPTZ'],
@@ -130,6 +132,7 @@ export async function syncDatabase(): Promise<void> {
       ['payments', 'payout_attempts', 'INTEGER DEFAULT 0'],
       ['payments', 'payout_last_attempt_at', 'TIMESTAMPTZ'],
       ['agents', 'office_location', 'VARCHAR(120)'],
+      ['agents', 'reminder_template_partial', 'TEXT'],
       ['agents', 'id_number', 'VARCHAR(20)'],
       ['agents', 'kra_pin', 'VARCHAR(20)'],
       ['agents', 'payout_bank', 'VARCHAR(40)'],
@@ -191,12 +194,20 @@ export async function syncDatabase(): Promise<void> {
     await q(`CREATE UNIQUE INDEX IF NOT EXISTS charges_one_per_month ON "${S}"."charges" (tenant_id, type, year, month)
               WHERE type IN ('rent','water','electricity','service','penalty')`)
     await q(`CREATE UNIQUE INDEX IF NOT EXISTS charges_one_opening ON "${S}"."charges" (tenant_id) WHERE type = 'opening'`)
+    await q(`CREATE UNIQUE INDEX IF NOT EXISTS charges_one_deposit ON "${S}"."charges" (tenant_id) WHERE type = 'deposit'`)
+    await q(`CREATE INDEX IF NOT EXISTS payments_tenant ON "${S}"."payments" (tenant_id) WHERE is_voided IS NOT TRUE`)
+    await q(`CREATE INDEX IF NOT EXISTS tenants_lease_end ON "${S}"."tenants" (lease_end) WHERE is_active`)
     await q(`CREATE INDEX IF NOT EXISTS owners_agent ON "${S}"."owners" (agent_id)`)
     await q(`CREATE INDEX IF NOT EXISTS unit_type_groups_property ON "${S}"."unit_type_groups" (property_id)`)
     await q(`CREATE INDEX IF NOT EXISTS maintenance_property ON "${S}"."maintenance_items" (property_id)`)
     await q(`CREATE INDEX IF NOT EXISTS reminder_logs_tenant_created ON "${S}"."reminder_logs" (tenant_id, created_at)`)
     await q(`CREATE INDEX IF NOT EXISTS owner_reports_property ON "${S}"."owner_reports" (property_id, year, month)`)
     await q(`CREATE INDEX IF NOT EXISTS stk_requests_checkout ON "${S}"."stk_requests" (checkout_request_id)`)
+
+    // The platform fee applies to paybill money only: clear it from payments
+    // the agent recorded by hand (cash, bank) before this rule existed
+    await q(`UPDATE "${S}"."payments" SET platform_fee = 0, agent_amount = gross_amount
+              WHERE payout_status = 'none' AND platform_fee <> 0`)
 
     // Every property needs a pay code (tenants type it as the M-Pesa account)
     const { assignMissingPayCodes } = await import('../services/payCode')

@@ -80,7 +80,7 @@ export function ReportsPage() {
         )}
       </div>
 
-      {properties.isLoading || reports.isLoading ? <Loading label="Preparing statements…" /> : reports.isError ? <ErrorBox message="Could not load statements." onRetry={() => reports.refetch()} /> : rows.length === 0 ? (
+      {properties.isLoading || reports.isLoading ? <Loading label="Preparing statements…" /> : (reports.isError && !reports.data) ? <ErrorBox message="Could not load statements." onRetry={() => reports.refetch()} /> : rows.length === 0 ? (
         <div className="card"><Empty icon={<FileText className="h-5 w-5" />} title="No statements" text="Add a property to start producing owner statements." /></div>
       ) : (
         <div className="grid gap-3 lg:grid-cols-2">

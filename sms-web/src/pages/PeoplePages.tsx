@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
-import { Bell, ChevronLeft, ChevronRight, Download, FileText, LogOut, Mail, Pencil, Phone, Plus, UserRound, Users } from 'lucide-react'
+import { Bell, ChevronLeft, ChevronRight, Download, FileSignature, FileText, Upload, LogOut, Mail, Pencil, Phone, Plus, UserRound, Users } from 'lucide-react'
 import { errorMessage, getPaged, post } from '../lib/api'
 import type { Owner, Tenant } from '../lib/types'
 import { useOwners, useProperties } from '../lib/queries'
 import { cls, date, downloadCsv, kes, prettyPhone } from '../lib/format'
 import { Badge, Button, Empty, ErrorBox, Loading, PageHeader, SearchInput, Select, Tabs } from '../components/ui'
 import { MoveOutModal, OwnerModal, StatementModal, TenantModal } from '../components/forms'
+import { ImportTenantsModal } from '../components/importTenants'
 
 function useDebounced<T>(value: T, ms = 300) {
   const [v, setV] = useState(value)
@@ -38,6 +39,7 @@ export function TenantsPage() {
   const [moveOut, setMoveOut] = useState<Tenant | null>(null)
   const [statement, setStatement] = useState<string | null>(null)
   const adding = params.get('add') === '1'
+  const [importing, setImporting] = useState(false)
 
   const remind = useMutation({
     mutationFn: (t: Tenant) => post('/api/reminders/send', { tenantId: t.id, channel: 'sms' }),
@@ -58,6 +60,7 @@ export function TenantsPage() {
     <div>
       <PageHeader title="Tenants" subtitle={list.data ? `${total} ${status === 'former' ? 'former' : status === 'all' ? '' : 'current'} tenant${total === 1 ? '' : 's'}` : ' '}
         actions={<>
+          <Button variant="secondary" icon={<Upload className="h-4 w-4" />} onClick={() => setImporting(true)}>Import</Button>
           <Button variant="secondary" icon={<Download className="h-4 w-4" />} onClick={exportCsv} disabled={!rows.length}>Export</Button>
           <Button icon={<Plus className="h-4 w-4" />} onClick={() => setParams({ add: '1' })}>Add tenant</Button>
         </>} />
@@ -78,7 +81,7 @@ export function TenantsPage() {
         </div>
       </div>
 
-      {list.isLoading ? <Loading /> : list.isError ? <ErrorBox message="Could not load tenants." onRetry={() => list.refetch()} /> : rows.length === 0 ? (
+      {list.isLoading ? <Loading /> : (list.isError && !list.data) ? <ErrorBox message="Could not load tenants." onRetry={() => list.refetch()} /> : rows.length === 0 ? (
         <div className="card"><Empty icon={<Users className="h-5 w-5" />} title={search || propertyId ? 'No tenants match' : status === 'former' ? 'No former tenants' : 'No tenants yet'}
           text={!search && status === 'active' ? 'Add a tenant to a vacant unit. Rent is billed automatically each month.' : undefined}
           action={!search && status === 'active' && <Button icon={<Plus className="h-4 w-4" />} onClick={() => setParams({ add: '1' })}>Add tenant</Button>} /></div>
@@ -92,13 +95,14 @@ export function TenantsPage() {
               <tbody className="divide-y divide-ink-100">
                 {rows.map((t) => (
                   <tr key={t.id} className="hover:bg-ink-50/50">
-                    <td className="td"><div className="font-semibold">{t.full_name}</div><div className="text-[12.5px] text-ink-500">{prettyPhone(t.phone)}</div></td>
+                    <td className="td"><Link to={`/tenants/${t.id}`} className="font-semibold text-ink-900 hover:underline">{t.full_name}</Link><div className="text-[12.5px] text-ink-500">{prettyPhone(t.phone)}</div></td>
                     <td className="td"><div className="font-medium">{t.unit?.unit_number}</div><div className="text-[12.5px] text-ink-500">{t.unit?.property?.name}</div></td>
                     <td className="td whitespace-nowrap"><div className="font-medium">{date(t.lease_start)}</div>{!t.is_active && t.move_out_date && <div className="text-[12.5px] text-ink-500">Left {date(t.move_out_date)}</div>}</td>
                     <td className={cls('td num text-right font-semibold', (t.balance ?? 0) > 0 ? 'text-bad-700' : 'text-ink-700')}>{t.balance === null ? '—' : kes(t.balance)}</td>
                     <td className="td"><Badge status={t.is_active ? 'active' : 'former'} /></td>
                     <td className="td">
                       <div className="flex justify-end gap-1">
+                        <Link to={`/tenants/${t.id}`} title="Tenant details, lease and documents" className="rounded-lg p-2 text-ink-500 transition hover:bg-ink-100 hover:text-ink-900"><FileSignature className="h-4 w-4" /></Link>
                         <IconBtn title="Statement" onClick={() => setStatement(t.id)}><FileText className="h-4 w-4" /></IconBtn>
                         {t.is_active && <>
                           <IconBtn title="Send reminder" onClick={() => remind.mutate(t)}><Bell className="h-4 w-4" /></IconBtn>
@@ -117,7 +121,7 @@ export function TenantsPage() {
               <li key={t.id} className="card p-4">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <div className="truncate text-[15px] font-bold">{t.full_name}</div>
+                    <Link to={`/tenants/${t.id}`} className="block truncate text-[15px] font-bold text-ink-900">{t.full_name}</Link>
                     <div className="text-[13px] text-ink-600">{t.unit?.property?.name} · {t.unit?.unit_number}</div>
                     <div className="mt-0.5 text-[12.5px] text-ink-500">Moved in {date(t.lease_start)}{!t.is_active && t.move_out_date ? ` · left ${date(t.move_out_date)}` : ''}</div>
                   </div>
@@ -127,7 +131,7 @@ export function TenantsPage() {
                   </div>
                 </div>
                 <div className="mt-3 grid grid-cols-4 gap-1.5 border-t border-ink-100 pt-3">
-                  <MobileAction onClick={() => setStatement(t.id)} icon={<FileText className="h-4 w-4" />} label="Statement" />
+                  <Link to={`/tenants/${t.id}`} className="flex flex-col items-center gap-1 rounded-lg py-1.5 text-[11.5px] font-semibold text-ink-700 hover:bg-ink-50"><FileSignature className="h-4 w-4" />Details</Link>
                   <a href={`tel:${t.phone}`} className="flex flex-col items-center gap-1 rounded-lg py-1.5 text-[11.5px] font-semibold text-ink-700 hover:bg-ink-50"><Phone className="h-4 w-4" />Call</a>
                   {t.is_active && <MobileAction onClick={() => setEdit(t)} icon={<Pencil className="h-4 w-4" />} label="Edit" />}
                   {t.is_active && <MobileAction onClick={() => setMoveOut(t)} icon={<LogOut className="h-4 w-4" />} label="Move out" />}
@@ -150,6 +154,7 @@ export function TenantsPage() {
       <TenantModal open={adding || !!edit} onClose={() => { setEdit(null); if (adding) setParams({}) }} tenant={edit} />
       <MoveOutModal open={!!moveOut} onClose={() => setMoveOut(null)} tenant={moveOut} />
       <StatementModal open={!!statement} onClose={() => setStatement(null)} tenantId={statement} />
+      <ImportTenantsModal open={importing} onClose={() => setImporting(false)} />
     </div>
   )
 }

@@ -17,6 +17,7 @@ const handle = (fn: H, status = 200) => async (req: Request, res: Response, next
 router.get('/overview', handle(req => billing.overview(req.user!.agentId!)))
 router.get('/board/:propertyId', handle(req => billing.board(req.user!.agentId!, req.params.propertyId, req.query.month)))
 router.get('/statement/:tenantId', handle(req => billing.statement(req.user!.agentId!, req.params.tenantId)))
+router.get('/months/:tenantId', handle(req => billing.months(req.user!.agentId!, req.params.tenantId)))
 router.post('/charges', handle(req => billing.addCharge(req.user!.agentId!, req.user!.id, req.body ?? {}), 201))
 router.post('/charges/:id/waive', handle(req => billing.waiveCharge(req.user!.agentId!, req.params.id)))
 router.get('/readings/:propertyId', handle(req =>

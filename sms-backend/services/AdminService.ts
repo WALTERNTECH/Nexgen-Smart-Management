@@ -444,7 +444,7 @@ export class AdminService {
   async deleteAgent(agentId: string): Promise<void> {
     const {
       Agent, User, Property, Unit, UnitTypeGroup, Tenant, Maintenance,
-      Payment, Owner, StkRequest, OwnerReport, ReminderLog, Charge, MeterReading, SuspensePayment,
+      Payment, Owner, StkRequest, OwnerReport, ReminderLog, Charge, MeterReading, SuspensePayment, LeaseAgreement, LeaseTemplate, TenantDocument,
     } = require('@models/index')
     const { sequelize } = require('@config/db')
 
@@ -472,6 +472,9 @@ export class AdminService {
       await StkRequest.destroy({ where: { agent_id: agentId }, ...t })
       if (propertyIds.length) await MeterReading.destroy({ where: { property_id: propertyIds }, ...t })
       await Charge.destroy({ where: { agent_id: agentId }, ...t })
+      await LeaseAgreement.destroy({ where: { agent_id: agentId }, ...t })
+      await LeaseTemplate.destroy({ where: { agent_id: agentId }, ...t })
+      await TenantDocument.destroy({ where: { agent_id: agentId }, ...t })
       // Unmatched-payment records are kept for the paybill's books, detached from the agent
       await SuspensePayment.update({ agent_id: null, payment_id: null }, { where: { agent_id: agentId }, ...t })
       await Payment.destroy({ where: { agent_id: agentId }, ...t })

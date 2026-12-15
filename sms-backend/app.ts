@@ -31,6 +31,8 @@ import tenantAuthRoutes from '@routes/tenantAuth.routes'
 import ownerAuthRoutes from '@routes/ownerAuth.routes'
 import healthRoutes from '@routes/health'
 import cronRoutes from '@routes/cron.routes'
+import leaseRoutes from '@routes/lease.routes'
+import leasePublicRoutes from '@routes/leasePublic'
 import { ownerStatementPage } from '@routes/ownerStatement'
 import { getOwnerPortal } from '@controllers/ReportController'
 import { mpesa } from '@services/MpesaService'
@@ -47,7 +49,7 @@ const allowedOrigins = [env.cors.frontendUrl, env.cors.adminUrl, process.env.COR
   .filter(Boolean)
   .concat(['http://localhost:5173', 'http://localhost:5174'])
 
-app.use(cors({
+const corsCheck = cors({
   origin: (origin, callback) => {
     if (!origin || allowedOrigins.includes(origin)) {
       callback(null, true)
@@ -56,9 +58,15 @@ app.use(cors({
     }
   },
   credentials: true,
-}))
+})
+// The lease signing page is served by this API and posts back to itself, so
+// its requests carry this API's own origin: no cross-site check applies there.
+app.use((req, res, next) => (req.path.startsWith('/lease/') ? next() : corsCheck(req, res, next)))
 
 // ── Body parsing ─────────────────────────────────────────────────────────────
+// Uploads (lease PDFs, tenant documents) are sent as base64 JSON: up to 3 MB files
+app.use(['/api/leases/templates', '/api/tenants/:id/documents'], express.json({ limit: '4.4mb' }))
+app.use('/api/tenants/import', express.json({ limit: '4mb' }))
 app.use(express.json({ limit: '2mb' }))
 app.use(express.urlencoded({ extended: true }))
 app.use(cookieParser())
@@ -82,6 +90,12 @@ app.use(['/api/auth/login', '/api/admin-auth/login'], rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { success: false, message: 'Too many failed sign-ins — wait 15 minutes and try again' },
+}))
+app.use(['/api/auth/forgot-password', '/api/auth/reset-password'], rateLimit({
+  windowMs: 15 * 60 * 1000, max: 10,
+  keyGenerator: (req) => `${req.ip}|${String(req.body?.identifier ?? '').toLowerCase()}`,
+  standardHeaders: true, legacyHeaders: false,
+  message: { success: false, message: 'Too many attempts — wait 15 minutes and try again' },
 }))
 app.use('/api/auth/register', rateLimit({
   windowMs: 60 * 60 * 1000, max: 20, standardHeaders: true, legacyHeaders: false,
@@ -124,6 +138,9 @@ app.use('/api/owners', authenticate, requireAgentAccount, ownerRoutes)
 app.use('/api/payments', authenticate, requireAgentAccount, paymentRoutes)
 app.use('/api/maintenance', authenticate, requireAgentAccount, maintenanceRoutes)
 app.use('/api/reminders', authenticate, requireAgentAccount, reminderRoutes)
+app.use('/api/leases', authenticate, requireAgentAccount, leaseRoutes)
+// The page tenants open from the lease SMS (public, secret link)
+app.use('/lease', leasePublicRoutes)
 app.get('/api/reports/owner/:token', getOwnerPortal) // public, signed link
 app.use('/api/reports', authenticate, requireAgentAccount, reportRoutes)
 

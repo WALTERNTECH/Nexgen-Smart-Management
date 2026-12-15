@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { AlertTriangle, ArrowRight, Banknote, Building2, CalendarClock, CircleDollarSign, Landmark, Plus, Smartphone, Users, Wallet } from 'lucide-react'
+import { AlertTriangle, ArrowRight, Banknote, Building2, CalendarClock, CircleDollarSign, Landmark, LogOut, Plus, Smartphone, Users, Wallet } from 'lucide-react'
 import { get, getPaged } from '../lib/api'
 import type { Overview, Payment } from '../lib/types'
 import { usePayInfo, useProfile, useProperties } from '../lib/queries'
@@ -25,7 +25,7 @@ export default function DashboardPage() {
   const example = sample ? `${sample.pay_code}${sample.units![0].unit_number.toUpperCase().replace(/[^A-Z0-9]/g, '')}` : 'AB12A1'
 
   if (overview.isLoading) return <Loading />
-  if (overview.isError || !overview.data) return <ErrorBox message="Could not load your dashboard." onRetry={() => overview.refetch()} />
+  if (!overview.data) return <ErrorBox message="Could not load your dashboard." onRetry={() => overview.refetch()} />
   const o = overview.data
   const rate = o.expected > 0 ? Math.min(100, Math.round((o.collected / o.expected) * 100)) : 0
   const needsPayout = profile.data && !profile.data.agent.payout_account
@@ -149,6 +149,19 @@ export default function DashboardPage() {
               </ul>
             )}
           </Card>
+
+          {o.moving_out?.length > 0 && (
+            <Card title="Moving out">
+              <ul className="space-y-2.5">
+                {o.moving_out.map((t) => (
+                  <li key={t.id} className="flex items-center justify-between gap-3 text-[14px]">
+                    <Link to={`/tenants/${t.id}`} className="flex min-w-0 items-center gap-2 hover:underline"><LogOut className="h-4 w-4 shrink-0 text-ink-400" /><span className="truncate">{t.full_name} · {t.unit}</span></Link>
+                    <span className="shrink-0 text-[13px] font-semibold text-warn-700">{date(t.planned_move_out)}</span>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
 
           <div className="lg:hidden"><InstallButton variant="button" className="w-full" /></div>
         </div>

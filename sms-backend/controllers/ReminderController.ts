@@ -32,7 +32,22 @@ export async function sendReminder(req: Request, res: Response, next: NextFuncti
  */
 export async function sendBulkReminders(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const data = await svc.sendBulkOverdue(req.user!.agentId!, req.query.month as string | undefined)
+    const b = req.body ?? {}
+    const data = await svc.sendGroup(req.user!.agentId!, {
+      group: b.group ?? req.query.group, propertyId: b.propertyId ?? req.query.propertyId,
+      tenantIds: Array.isArray(b.tenantIds) ? b.tenantIds : undefined, limit: b.limit,
+    })
+    res.json({ success: true, data })
+  } catch (err) { next(err) }
+}
+
+/**
+ * GET /api/reminders/preview?group=unpaid|partial|owing&propertyId=
+ * Every tenant the group send would reach, with the exact message each gets.
+ */
+export async function previewReminders(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const data = await svc.preview(req.user!.agentId!, { group: req.query.group as string, propertyId: req.query.propertyId as string })
     res.json({ success: true, data })
   } catch (err) { next(err) }
 }

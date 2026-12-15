@@ -2,7 +2,7 @@
  * Pages load from the network first (so a new version shows at once) and
  * fall back to the cached shell offline. Built assets are content-hashed,
  * so they are cached on first use. API calls are never cached. */
-const CACHE = 'nexgen-shell-v1'
+const CACHE = 'nexgen-shell-v2'
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/', '/manifest.webmanifest', '/favicon.svg'])))
@@ -25,10 +25,9 @@ self.addEventListener('fetch', (event) => {
   if (req.mode === 'navigate') {
     event.respondWith(
       fetch(req).then((res) => {
-        const copy = res.clone()
-        caches.open(CACHE).then((c) => c.put('/', copy))
+        if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put('/', copy)) }
         return res
-      }).catch(() => caches.match('/')),
+      }).catch(() => caches.match('/').then((hit) => hit || Response.error())),
     )
     return
   }

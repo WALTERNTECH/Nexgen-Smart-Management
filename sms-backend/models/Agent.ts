@@ -76,8 +76,13 @@ export class Agent extends Model {
   @Column(DataType.TEXT)
   declare reminder_template_wa: string
 
+  /** Reminder to tenants who have paid nothing towards what they owe */
   @Column(DataType.TEXT)
   declare reminder_template_sms: string
+
+  /** Reminder to tenants who have paid part of what they owe */
+  @Column(DataType.TEXT)
+  declare reminder_template_partial: string | null
 
   /** Management fee the agent charges the owner (deducted on owner statements) */
   @Default(10.00)

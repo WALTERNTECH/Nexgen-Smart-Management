@@ -99,7 +99,7 @@ function PaymentList() {
         </Select>
       </div>
 
-      {list.isLoading ? <Loading /> : list.isError ? <ErrorBox message="Could not load payments." onRetry={() => list.refetch()} /> : rows.length === 0 ? (
+      {list.isLoading ? <Loading /> : (list.isError && !list.data) ? <ErrorBox message="Could not load payments." onRetry={() => list.refetch()} /> : rows.length === 0 ? (
         <div className="card"><Empty icon={<Wallet className="h-5 w-5" />} title="No payments" text={`Nothing recorded for ${monthLabel(month)} with these filters.`} /></div>
       ) : (
         <>
@@ -253,7 +253,7 @@ export function UtilitiesPage() {
           </div>
           {mode === 'flat' && <div className="rounded-xl bg-ink-100 px-4 py-3 text-[13.5px] text-ink-700">This property bills {utility} at a fixed amount each month. Saving readings here switches it to billing by meter.</div>}
           {mode === 'none' && <div className="rounded-xl bg-ink-100 px-4 py-3 text-[13.5px] text-ink-700">{utility === 'water' ? 'Water' : 'Electricity'} is currently included in rent here. Saving readings switches this property to billing by meter.</div>}
-          {sheet.isLoading ? <Loading /> : sheet.isError || !sheet.data ? <ErrorBox message="Could not load readings." onRetry={() => sheet.refetch()} /> : (
+          {sheet.isLoading ? <Loading /> : !sheet.data ? <ErrorBox message="Could not load readings." onRetry={() => sheet.refetch()} /> : (
             <Card pad={false} title={`${monthLabel(month)} readings`} action={
               <div className="flex items-center gap-2"><span className="hidden text-[13px] text-ink-500 sm:inline">Price per {unitLabel}</span><div className="w-36"><MoneyInput value={rate} onChange={setRate} /></div></div>}>
               <div className="divide-y divide-ink-100">

@@ -5,7 +5,7 @@ import { StkStatus } from '@models/StkRequest'
 import { AppError } from '@middleware/errorHandler'
 import { logger } from '@config/logger'
 import { mpesa } from './MpesaService'
-import { billing } from './BillingService'
+import { billing, monthLabel } from './BillingService'
 import { NotificationService } from './NotificationService'
 import { normalizeRef } from './payCode'
 import { nairobiDate } from '../jobs/time'
@@ -120,7 +120,9 @@ export class PaymentEngine {
   }): Promise<Payment> {
     const agent = await Agent.findByPk(a.property.agent_id)
     if (!agent) throw new AppError('Agent not found for this property', 500)
-    const fee = calculatePlatformFee(a.amount, agent.platform_fee_percent)
+    // The platform fee is taken only from money that comes through the
+    // platform paybill; cash and bank payments the agent records carry none.
+    const fee = a.viaPlatform ? calculatePlatformFee(a.amount, agent.platform_fee_percent) : 0
     const payment = await Payment.create({
       unit_id: a.unit.id,
       tenant_id: a.tenantId,
@@ -153,8 +155,14 @@ export class PaymentEngine {
     }
     if (tenant?.phone) {
       try {
-        const balance = await billing.balanceOf(tenant.id)
-        const tail = balance > 0 ? `Balance due: ${kes(balance)}.` : balance < 0 ? `Credit: ${kes(-balance)}.` : 'Your account is fully paid.'
+        const now = nairobiDate()
+        await billing.ensureCharges({ tenantId: tenant.id }, now.year, now.month)
+        const t = (await billing.tenantTotals({ tenantId: tenant.id }, now.year, now.month)).get(tenant.id)
+        const balance = t?.balance ?? 0
+        const tail = balance > 0 ? `Balance due: ${kes(balance)}.`
+          : t && t.monthsAhead > 0 && t.paidThrough
+            ? `You are paid up to ${monthLabel(t.paidThrough)}${t.towardNext > 0 ? ` and have ${kes(t.towardNext)} towards the next month` : ''}.`
+            : balance < 0 ? `Credit: ${kes(-balance)}.` : 'Your account is fully paid.'
         await this.notify.sendSms(tenant.phone,
           `${property.name} ${unit.unit_number}: payment of ${kes(payment.gross_amount)} received` +
           `${payment.mpesa_receipt ? ` (${payment.mpesa_receipt})` : ''}. ${tail} Thank you.`)

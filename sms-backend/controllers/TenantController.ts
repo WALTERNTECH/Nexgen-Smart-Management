@@ -39,6 +39,14 @@ export async function createTenant(req: Request, res: Response, next: NextFuncti
 }
 
 /** GET /api/tenants/:id — get tenant with unit and recent payments */
+/** POST /api/tenants/import — many tenants into one property (dryRun to check first) */
+export async function importTenants(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const data = await svc.importMany(req.user!.agentId!, req.body ?? {})
+    res.json({ success: true, data })
+  } catch (err) { next(err) }
+}
+
 export async function getTenant(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const data = await svc.get(req.user!.agentId!, req.params.id)

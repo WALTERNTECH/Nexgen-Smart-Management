@@ -17,7 +17,10 @@ api.interceptors.response.use(
     if (err.response?.status === 401 && !url.includes('/api/auth/')) {
       localStorage.removeItem('sms_token')
       localStorage.removeItem('sms_user')
-      if (!location.pathname.startsWith('/login')) location.href = '/login?expired=1'
+      // Saved records belong to the session that ended
+      void import('./offline').then((m) => m.clearLocalData()).finally(() => {
+        if (!location.pathname.startsWith('/login')) location.href = '/login?expired=1'
+      })
     }
     return Promise.reject(err)
   },

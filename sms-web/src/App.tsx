@@ -1,12 +1,18 @@
 import { lazy, Suspense } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { Toaster } from 'react-hot-toast'
+import { QueryCache, QueryClient } from '@tanstack/react-query'
+import { PersistQueryClientProvider } from '@tanstack/react-query-persist-client'
+import { CACHE_BUSTER, CACHE_MAX_AGE, keepStorage, persister } from './lib/offline'
+import toast, { Toaster } from 'react-hot-toast'
 import { AppLayout } from './components/AppLayout'
 import { Loading } from './components/ui'
-import { LoginPage, RegisterPage } from './pages/AuthPages'
+import { ForgotPasswordPage, LoginPage, RegisterPage } from './pages/AuthPages'
 import DashboardPage from './pages/DashboardPage'
 
+const SCREENS = [
+  () => import('./pages/PropertiesPage'), () => import('./pages/PeoplePages'), () => import('./pages/MoneyPages'), () => import('./pages/ReportPages'),
+  () => import('./pages/TenantDetailPage'), () => import('./pages/LeasesPage'), () => import('./pages/SettingsPages'),
+]
 const Properties = lazy(() => import('./pages/PropertiesPage').then((m) => ({ default: m.PropertiesPage })))
 const PropertyDetail = lazy(() => import('./pages/PropertiesPage').then((m) => ({ default: m.PropertyDetailPage })))
 const Rent = lazy(() => import('./pages/PropertiesPage').then((m) => ({ default: m.RentPage })))
@@ -17,24 +23,54 @@ const Utilities = lazy(() => import('./pages/MoneyPages').then((m) => ({ default
 const Expenses = lazy(() => import('./pages/MoneyPages').then((m) => ({ default: m.ExpensesPage })))
 const Reports = lazy(() => import('./pages/ReportPages').then((m) => ({ default: m.ReportsPage })))
 const Records = lazy(() => import('./pages/ReportPages').then((m) => ({ default: m.RecordsPage })))
+const TenantDetail = lazy(() => import('./pages/TenantDetailPage').then((m) => ({ default: m.TenantDetailPage })))
+const Leases = lazy(() => import('./pages/LeasesPage').then((m) => ({ default: m.LeasesPage })))
 const Reminders = lazy(() => import('./pages/SettingsPages').then((m) => ({ default: m.RemindersPage })))
 const Settings = lazy(() => import('./pages/SettingsPages').then((m) => ({ default: m.SettingsPage })))
 
 const queryClient = new QueryClient({
+  // A refresh that fails keeps the saved records on screen; say so once
+  queryCache: new QueryCache({
+    onError: (_err, query) => {
+      if (query.state.data !== undefined) toast('Could not reach the server — showing the records saved on this device.', { id: 'saved-data', icon: '⚠️' })
+    },
+  }),
   defaultOptions: {
-    queries: { retry: 1, staleTime: 20_000, refetchOnWindowFocus: true },
-    mutations: { retry: 0 },
+    // Saved data shows at once and is refreshed in the background
+    queries: { retry: 1, staleTime: 20_000, refetchOnWindowFocus: true, gcTime: CACHE_MAX_AGE },
+    // Saving needs the server: fail at once with a clear message when offline
+    mutations: { retry: 0, networkMode: 'always' },
   },
 })
 
+const NOT_SAVED = new Set(['lease-preview', 'tenant-pick', 'reminder-preview', 'lease-default'])
+
+keepStorage()
+
+/** Once the app is idle, load every screen's code so the service worker keeps
+ *  it on this computer: later visits are instant and work without internet. */
+const warm = () => { for (const load of SCREENS) void load().catch(() => undefined) }
+if (typeof window !== 'undefined') {
+  window.addEventListener('load', () => {
+    const idle = (window as Window & { requestIdleCallback?: (cb: () => void) => void }).requestIdleCallback
+    if (idle) idle(warm); else setTimeout(warm, 3000)
+  }, { once: true })
+}
+
 export default function App() {
   return (
-    <QueryClientProvider client={queryClient}>
+    <PersistQueryClientProvider client={queryClient} persistOptions={{
+      persister, maxAge: CACHE_MAX_AGE, buster: CACHE_BUSTER,
+      // Keep anything that has data, even if its last refresh failed (offline);
+      // previews and pickers are throwaway and not worth the space
+      dehydrateOptions: { shouldDehydrateQuery: (q) => q.state.data !== undefined && !NOT_SAVED.has(String(q.queryKey[0])) },
+    }}>
       <BrowserRouter>
         <Suspense fallback={<Loading />}>
           <Routes>
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
+            <Route path="/forgot-password" element={<ForgotPasswordPage />} />
             <Route element={<AppLayout />}>
               <Route path="/" element={<DashboardPage />} />
               <Route path="/rent" element={<Rent />} />
@@ -45,6 +81,8 @@ export default function App() {
               <Route path="/properties" element={<Properties />} />
               <Route path="/properties/:id" element={<PropertyDetail />} />
               <Route path="/tenants" element={<Tenants />} />
+              <Route path="/tenants/:id" element={<TenantDetail />} />
+              <Route path="/leases" element={<Leases />} />
               <Route path="/owners" element={<Owners />} />
               <Route path="/reminders" element={<Reminders />} />
               <Route path="/reports" element={<Reports />} />
@@ -64,6 +102,6 @@ export default function App() {
           error: { iconTheme: { primary: '#F87171', secondary: '#111418' } },
         }}
       />
-    </QueryClientProvider>
+    </PersistQueryClientProvider>
   )
 }

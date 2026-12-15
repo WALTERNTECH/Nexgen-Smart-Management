@@ -3,13 +3,20 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import { Bell, CheckCircle2, Landmark, RotateCcw, Send, Trash2, XCircle } from 'lucide-react'
 import { api, errorMessage, get, post } from '../lib/api'
-import type { ReminderLog } from '../lib/types'
-import { useBanks, useProfile } from '../lib/queries'
-import { dateTime, localDigits } from '../lib/format'
-import { Button, Card, Confirm, Empty, Field, Input, Loading, PageHeader, PhoneInput, Select, Tabs, Textarea, phoneError } from '../components/ui'
+import type { ReminderGroup, ReminderLog, ReminderPreview } from '../lib/types'
+import { useBanks, useProfile, useProperties } from '../lib/queries'
+import { cls, dateTime, kes, localDigits } from '../lib/format'
+import { Button, Card, Empty, Field, Input, Loading, Modal, PageHeader, PhoneInput, Select, Tabs, Textarea, phoneError } from '../components/ui'
 import { InstallButton } from '../components/InstallButton'
 
-const DEFAULT_TEMPLATE = 'Dear [Tenant Name], your rent balance for [Unit Number], [Property Name] is KES [Amount Due]. Pay via M-Pesa Paybill [Paybill], Account [Account]. Thank you.'
+const DEFAULT_TEMPLATE = 'Dear [First Name], we have not received your rent for [Month] for [Unit Number], [Property Name]. Amount due: [Amount Due][Arrears Note]. Pay via M-Pesa Paybill [Paybill], Account [Account]. Thank you.'
+const DEFAULT_PARTIAL = 'Dear [First Name], thank you for your payment of [Amount Paid] for [Unit Number], [Property Name]. Your remaining balance is [Amount Due]. Pay via M-Pesa Paybill [Paybill], Account [Account]. Thank you.'
+const SAMPLE: Record<string, string> = {
+  '[Tenant Name]': 'Jane Wanjiru', '[First Name]': 'Jane', '[Unit Number]': 'A4', '[Property Name]': 'Sunrise Court', '[Amount Due]': 'KES 12,500', '[Balance]': 'KES 12,500',
+  '[Amount Paid]': 'KES 5,000', '[Arrears Note]': ' (including KES 2,000 from earlier months)', '[Arrears]': 'KES 2,000', '[Month Charge]': 'KES 10,500', '[Rent]': 'KES 10,500',
+  '[Month]': 'December 2026', '[Paybill]': '000000', '[Account]': 'SU42A4',
+}
+const fillSample = (t: string) => t.replace(/\[[A-Za-z ]+\]/g, (m) => SAMPLE[m] ?? m).replace(/KES KES/g, 'KES')
 
 // ── Reminders ─────────────────────────────────────────────────────────────
 
@@ -17,13 +24,8 @@ export function RemindersPage() {
   const qc = useQueryClient()
   const profile = useProfile()
   const [status, setStatus] = useState<'' | 'delivered' | 'failed'>('')
-  const [confirm, setConfirm] = useState(false)
+  const [compose, setCompose] = useState(false)
   const logs = useQuery({ queryKey: ['reminder-logs', status], queryFn: () => get<ReminderLog[]>('/api/reminders/logs', { status: status || undefined }) })
-  const bulk = useMutation({
-    mutationFn: () => post<{ sent: number; failed: number; skipped: number }>('/api/reminders/bulk'),
-    onSuccess: (r) => { setConfirm(false); toast.success(`${r.sent} sent${r.failed ? `, ${r.failed} failed` : ''}${r.skipped ? `, ${r.skipped} skipped (reminded today)` : ''}`); qc.invalidateQueries({ queryKey: ['reminder-logs'] }) },
-    onError: (e) => { setConfirm(false); toast.error(errorMessage(e)) },
-  })
   const retry = useMutation({
     mutationFn: (id: string) => post(`/api/reminders/retry/${id}`),
     onSuccess: () => { toast.success('Sent again'); qc.invalidateQueries({ queryKey: ['reminder-logs'] }) },
@@ -36,8 +38,8 @@ export function RemindersPage() {
   const sched = profile.data?.agent.reminder_schedule
   return (
     <div>
-      <PageHeader title="Reminders" subtitle={sched ? `Tenants who owe get an SMS automatically on the ${sched.day1}, ${sched.day2} and ${sched.day3} of each month.` : 'SMS reminders to tenants who owe.'}
-        actions={<Button icon={<Send className="h-4 w-4" />} onClick={() => setConfirm(true)}>Remind everyone who owes</Button>} />
+      <PageHeader title="Reminders" subtitle={sched ? `Tenants who owe get an SMS automatically on the ${sched.day1}, ${sched.day2} and ${sched.day3} of each month, each with their own figures.` : 'SMS reminders to tenants who owe.'}
+        actions={<Button icon={<Send className="h-4 w-4" />} onClick={() => setCompose(true)}>Send reminders</Button>} />
       <div className="mb-4"><Tabs value={status} onChange={setStatus} items={[{ value: '', label: 'All' }, { value: 'delivered', label: 'Sent' }, { value: 'failed', label: 'Failed' }]} /></div>
       {logs.isLoading ? <Loading /> : !logs.data?.length ? (
         <div className="card"><Empty icon={<Bell className="h-5 w-5" />} title="No reminders yet" text="Reminders you send, and the automatic ones, show here." /></div>
@@ -60,9 +62,120 @@ export function RemindersPage() {
           ))}
         </div>
       )}
-      <Confirm open={confirm} onClose={() => setConfirm(false)} onConfirm={() => bulk.mutate()} loading={bulk.isPending} confirmLabel="Send reminders"
-        title="Send reminders now?" text="Every tenant with a balance gets an SMS with the amount they owe and how to pay. Tenants already reminded today are skipped." />
+      <ComposeReminders open={compose} onClose={() => setCompose(false)} />
     </div>
+  )
+}
+
+const GROUPS: Array<{ value: ReminderGroup; label: string; text: string }> = [
+  { value: 'unpaid', label: 'Not paid at all', text: 'Tenants who have paid nothing towards this month.' },
+  { value: 'partial', label: 'Part paid', text: 'Tenants who paid some of it: thanked for what they paid and told the balance left.' },
+  { value: 'owing', label: 'Everyone who owes', text: 'Both groups, each with the message that fits them.' },
+]
+
+/** Pick a group, see each tenant's own message, untick anyone, send. */
+function ComposeReminders({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const qc = useQueryClient()
+  const properties = useProperties()
+  const [group, setGroup] = useState<ReminderGroup>('unpaid')
+  const [propertyId, setPropertyId] = useState('')
+  const [off, setOff] = useState<Set<string>>(new Set())
+  const [shown, setShown] = useState<string | null>(null)
+  const [progress, setProgress] = useState<{ sent: number; failed: number; left: number } | null>(null)
+  const preview = useQuery({
+    queryKey: ['reminder-preview', group, propertyId],
+    queryFn: () => get<ReminderPreview>('/api/reminders/preview', { group, propertyId: propertyId || undefined }),
+    enabled: open, staleTime: 0,
+  })
+  useEffect(() => { setOff(new Set()); setShown(null) }, [group, propertyId])
+  useEffect(() => { if (open) { setProgress(null); setOff(new Set()) } }, [open])
+
+  const list = preview.data?.tenants ?? []
+  const chosen = list.filter((t) => !off.has(t.tenant_id) && !t.reminded_today)
+  const toggle = (id: string) => setOff((o) => { const n = new Set(o); if (n.has(id)) n.delete(id); else n.add(id); return n })
+
+  const send = useMutation({
+    mutationFn: async () => {
+      const ids = chosen.map((t) => t.tenant_id)
+      let sent = 0, failed = 0
+      setProgress({ sent, failed, left: ids.length })
+      // Big lists go out in batches the server can finish within its time limit
+      for (let i = 0; i < ids.length; i += 150) {
+        const r = await post<{ sent: number; failed: number }>('/api/reminders/bulk', { group, propertyId: propertyId || undefined, tenantIds: ids.slice(i, i + 150), limit: 150 })
+        sent += r.sent; failed += r.failed
+        setProgress({ sent, failed, left: Math.max(0, ids.length - i - 150) })
+      }
+      return { sent, failed }
+    },
+    onSuccess: (r) => {
+      toast.success(`${r.sent} reminder${r.sent === 1 ? '' : 's'} sent${r.failed ? `, ${r.failed} failed` : ''}`)
+      qc.invalidateQueries({ queryKey: ['reminder-logs'] }); qc.invalidateQueries({ queryKey: ['reminder-preview'] })
+      onClose()
+    },
+    onError: (e) => { toast.error(errorMessage(e)); qc.invalidateQueries({ queryKey: ['reminder-logs'] }); qc.invalidateQueries({ queryKey: ['reminder-preview'] }) },
+  })
+  const c = preview.data?.counts
+  return (
+    <Modal open={open} onClose={() => !send.isPending && onClose()} size="xl" title="Send rent reminders"
+      subtitle="Each tenant gets a message with their own balance, what they have paid, and how to pay."
+      footer={<>
+        <Button variant="secondary" onClick={onClose} disabled={send.isPending}>Cancel</Button>
+        <Button icon={<Send className="h-4 w-4" />} loading={send.isPending} disabled={!chosen.length} onClick={() => send.mutate()}>
+          {send.isPending && progress ? `Sending… ${progress.sent + progress.failed} done` : `Send to ${chosen.length} tenant${chosen.length === 1 ? '' : 's'}`}
+        </Button>
+      </>}>
+      <div className="space-y-4">
+        <div className="grid gap-2 sm:grid-cols-3">
+          {GROUPS.map((g) => {
+            const n = c ? (g.value === 'unpaid' ? c.unpaid : g.value === 'partial' ? c.partial : c.unpaid + c.partial) : null
+            return (
+              <button key={g.value} onClick={() => setGroup(g.value)}
+                className={cls('rounded-xl border p-3 text-left transition', group === g.value ? 'border-ink-900 bg-ink-900 text-white shadow-btn' : 'border-ink-200 bg-white hover:border-ink-400')}>
+                <div className="text-[14px] font-bold">{g.label}{group === g.value && n !== null ? ` · ${n}` : ''}</div>
+                <div className={cls('mt-0.5 text-[12.5px] leading-snug', group === g.value ? 'text-ink-300' : 'text-ink-500')}>{g.text}</div>
+              </button>
+            )
+          })}
+        </div>
+        <Select value={propertyId} onChange={(e) => setPropertyId(e.target.value)}>
+          <option value="">All properties</option>
+          {properties.data?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </Select>
+        {preview.isLoading ? <Loading label="Working out each tenant’s balance…" /> : preview.isError ? <div className="rounded-xl bg-bad-50 px-3.5 py-2.5 text-[13.5px] text-bad-700">{errorMessage(preview.error)}</div> : !list.length ? (
+          <Empty icon={<CheckCircle2 className="h-5 w-5" />} title="Nobody in this group" text="No tenant matches — nobody to remind." />
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-ink-600">
+              <span>{chosen.length} of {list.length} selected{c?.reminded_today ? ` · ${c.reminded_today} already reminded today (skipped)` : ''}</span>
+              <span className="flex gap-3">
+                <button className="font-semibold text-ink-900 hover:underline" onClick={() => setOff(new Set())}>Select all</button>
+                <button className="font-semibold text-ink-900 hover:underline" onClick={() => setOff(new Set(list.map((t) => t.tenant_id)))}>Clear</button>
+              </span>
+            </div>
+            <ul className="max-h-[46vh] divide-y divide-ink-100 overflow-y-auto rounded-xl border border-ink-200">
+              {list.map((t) => (
+                <li key={t.tenant_id} className={cls('px-3 py-2.5', t.reminded_today && 'opacity-55')}>
+                  <div className="flex items-center gap-3">
+                    <input type="checkbox" className="h-4 w-4 shrink-0 accent-ink-900" disabled={t.reminded_today} checked={!t.reminded_today && !off.has(t.tenant_id)} onChange={() => toggle(t.tenant_id)} aria-label={`Remind ${t.name}`} />
+                    <button className="min-w-0 flex-1 text-left" onClick={() => setShown(shown === t.tenant_id ? null : t.tenant_id)}>
+                      <div className="flex flex-wrap items-center gap-x-2">
+                        <span className="font-semibold text-ink-900">{t.name}</span>
+                        <span className="text-[12.5px] text-ink-500">{t.property} · {t.unit}</span>
+                        <span className={cls('chip', t.status === 'partial' ? 'bg-warn-50 text-warn-700' : 'bg-bad-50 text-bad-700')}>{t.status === 'partial' ? 'Part paid' : 'Not paid'}</span>
+                        {t.reminded_today && <span className="chip bg-ink-100 text-ink-600">Reminded today</span>}
+                      </div>
+                      <div className="num text-[12.5px] text-ink-600">Owes {kes(t.balance)}{t.paid > 0 ? ` · paid ${kes(t.paid)}` : ''}{t.arrears > 0 ? ` · includes ${kes(t.arrears)} from before` : ''}</div>
+                    </button>
+                  </div>
+                  {shown === t.tenant_id && <p className="ml-7 mt-2 rounded-lg bg-ink-50 p-2.5 text-[13px] text-ink-700">{t.message}</p>}
+                </li>
+              ))}
+            </ul>
+            <p className="text-[12.5px] text-ink-500">Tap a tenant to read their exact message. Change the wording in Settings → Rent reminders.</p>
+          </>
+        )}
+      </div>
+    </Modal>
   )
 }
 
@@ -76,7 +189,7 @@ export function SettingsPage() {
   const [form, setForm] = useState({
     full_name: '', phone: '', business_name: '', office_location: '', id_number: '', kra_pin: '',
     payout_bank: '', payout_paybill: '', payout_account: '', payout_account_name: '',
-    day1: '1', day2: '5', day3: '10', template: '', agent_fee_percent: '10', report_auto_send_day: '5',
+    day1: '1', day2: '5', day3: '10', template: '', partial: '', agent_fee_percent: '10', report_auto_send_day: '5',
   })
   const [pw, setPw] = useState({ current: '', next: '' })
   useEffect(() => {
@@ -87,7 +200,7 @@ export function SettingsPage() {
       id_number: a.id_number ?? '', kra_pin: a.kra_pin ?? '',
       payout_bank: a.payout_bank ?? '', payout_paybill: a.payout_paybill ?? '', payout_account: a.payout_account ?? '', payout_account_name: a.payout_account_name ?? '',
       day1: String(a.reminder_schedule?.day1 ?? 1), day2: String(a.reminder_schedule?.day2 ?? 7), day3: String(a.reminder_schedule?.day3 ?? 15),
-      template: a.reminder_template_sms ?? '', agent_fee_percent: String(a.agent_fee_percent ?? 10), report_auto_send_day: String(a.report_auto_send_day ?? 5),
+      template: a.reminder_template_sms ?? '', partial: a.reminder_template_partial ?? '', agent_fee_percent: String(a.agent_fee_percent ?? 10), report_auto_send_day: String(a.report_auto_send_day ?? 5),
     })
   }, [p])
   useEffect(() => { if (location.hash === '#payout') setTimeout(() => document.getElementById('payout')?.scrollIntoView({ behavior: 'smooth' }), 300) }, [p])
@@ -107,8 +220,6 @@ export function SettingsPage() {
   if (profile.isLoading || !p) return <Loading />
   const bank = banks.data?.find((b) => b.code === form.payout_bank)
   const days = Array.from({ length: 28 }, (_, i) => i + 1)
-  const preview = (form.template || DEFAULT_TEMPLATE).replace('[Tenant Name]', 'Jane Wanjiru').replace('[Unit Number]', 'A4').replace('[Property Name]', 'Sunrise Court')
-    .replace('[Amount Due]', '12,500').replace('[Month]', 'this month').replace('[Paybill]', '000000').replace('[Account]', 'SU42A4')
 
   return (
     <div>
@@ -164,12 +275,17 @@ export function SettingsPage() {
                 </Field>
               ))}
             </div>
-            <Field label="Message" hint="Placeholders: [Tenant Name] [Unit Number] [Property Name] [Amount Due] [Paybill] [Account]">
+            <Field label="To tenants who have not paid at all" hint="Leave empty to use the standard wording shown.">
               <Textarea value={form.template} onChange={(e) => set('template')(e.target.value.slice(0, 480))} placeholder={DEFAULT_TEMPLATE} />
             </Field>
-            <div className="rounded-xl bg-ink-50 p-3 text-[13px] text-ink-700"><div className="mb-1 text-[11.5px] font-semibold uppercase tracking-wide text-ink-500">Preview</div>{preview}</div>
+            <div className="rounded-xl bg-ink-50 p-3 text-[13px] text-ink-700"><div className="mb-1 text-[11.5px] font-semibold uppercase tracking-wide text-ink-500">Example</div>{fillSample(form.template || DEFAULT_TEMPLATE)}</div>
+            <Field label="To tenants who paid part" hint="Leave empty to use the standard wording shown.">
+              <Textarea value={form.partial} onChange={(e) => set('partial')(e.target.value.slice(0, 480))} placeholder={DEFAULT_PARTIAL} />
+            </Field>
+            <div className="rounded-xl bg-ink-50 p-3 text-[13px] text-ink-700"><div className="mb-1 text-[11.5px] font-semibold uppercase tracking-wide text-ink-500">Example</div>{fillSample(form.partial || DEFAULT_PARTIAL)}</div>
+            <p className="text-[12.5px] text-ink-500">Fields filled in for each tenant: [First Name] [Tenant Name] [Unit Number] [Property Name] [Amount Due] [Amount Paid] [Arrears Note] [Month] [Month Charge] [Paybill] [Account]</p>
             <div className="flex justify-end">
-              <Button loading={save.isPending} onClick={() => save.mutate({ reminder_schedule: { day1: Number(form.day1), day2: Number(form.day2), day3: Number(form.day3), channels: ['sms'] }, reminder_template_sms: form.template || null })}>Save reminders</Button>
+              <Button loading={save.isPending} onClick={() => save.mutate({ reminder_schedule: { day1: Number(form.day1), day2: Number(form.day2), day3: Number(form.day3), channels: ['sms'] }, reminder_template_sms: form.template || null, reminder_template_partial: form.partial || null })}>Save reminders</Button>
             </div>
           </div>
         </Card>

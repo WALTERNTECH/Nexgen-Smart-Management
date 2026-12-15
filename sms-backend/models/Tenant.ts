@@ -62,6 +62,13 @@ export class Tenant extends Model {
   @Column(DataType.DATEONLY)
   declare move_out_date: string | null
 
+  /** Notice to vacate: when the tenant gave notice, and the day they plan to leave */
+  @Column(DataType.DATEONLY)
+  declare notice_date: string | null
+
+  @Column(DataType.DATEONLY)
+  declare planned_move_out: string | null
+
   @Default(0)
   @Column(DataType.INTEGER)
   declare deposit_refunded: number
