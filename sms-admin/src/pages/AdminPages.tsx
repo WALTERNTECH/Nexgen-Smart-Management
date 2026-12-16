@@ -22,7 +22,8 @@ interface MpesaStatus {
   environment: 'production' | 'sandbox'; shortcode: string; consumerKey: string; initiatorName: string
   has: { consumerSecret: boolean; passkey: boolean; securityCredential: boolean }
   live: boolean; source: 'console' | 'env'; registeredAt: string | null
-  lastCheck: { ok: boolean; at: string; message: string } | null; payoutsReady: boolean; confirmationUrl: string
+  lastCheck: { ok: boolean; at: string; message: string; warning?: boolean } | null; payoutsReady: boolean; confirmationUrl: string
+  balance: { status: 'asked' | 'ok' | 'failed'; at: string; message?: string; accounts?: Array<{ name: string; available: number }> } | null
 }
 interface AdminPayment {
   id: string; gross_amount: number; platform_fee: number; agent_amount: number; payment_method: string; mpesa_receipt: string | null
@@ -214,6 +215,11 @@ export function MpesaPage() {
   const [f, setF] = useState({ shortcode: '', environment: 'production', consumerKey: '', consumerSecret: '', passkey: '', initiatorName: '', securityCredential: '' })
   const [advanced, setAdvanced] = useState(false)
   const [off, setOff] = useState(false)
+  const balance = useMutation({
+    mutationFn: () => post('/api/admin/platform/mpesa/balance'),
+    onSuccess: () => { toast.success('Asked Safaricom — the answer takes a few seconds'); setTimeout(() => qc.invalidateQueries({ queryKey: ['mpesa'] }), 4000); setTimeout(() => qc.invalidateQueries({ queryKey: ['mpesa'] }), 10000) },
+    onError: (e) => toast.error(errorMessage(e)),
+  })
   useEffect(() => {
     if (q.data) setF((s) => ({ ...s, shortcode: q.data.shortcode || s.shortcode, environment: q.data.environment, consumerKey: q.data.consumerKey || s.consumerKey, initiatorName: q.data.initiatorName || s.initiatorName }))
   }, [q.data])
@@ -283,20 +289,35 @@ export function MpesaPage() {
               <div className="flex items-center gap-3"><span className="flex h-10 w-10 items-center justify-center rounded-full bg-ink-100"><Power className="h-5 w-5 text-ink-500" /></span><div><div className="font-bold">Not live</div><div className="text-[13px] text-ink-500">{m?.source === 'env' ? 'Using the built-in test settings' : 'Enter the paybill details to go live'}</div></div></div>
             )}
             {m?.lastCheck && (
-              <div className={cls('mt-4 rounded-xl px-3.5 py-2.5 text-[13px]', m.lastCheck.ok ? 'bg-ok-50 text-ok-700' : 'bg-bad-50 text-bad-700')}>{m.lastCheck.message}<div className="text-[11.5px] opacity-75">{dateTime(m.lastCheck.at)}</div></div>
+              <div className={cls('mt-4 rounded-xl px-3.5 py-2.5 text-[13px]', m.lastCheck.ok ? (m.lastCheck.warning ? 'bg-warn-50 text-warn-700' : 'bg-ok-50 text-ok-700') : 'bg-bad-50 text-bad-700')}>{m.lastCheck.message}<div className="text-[11.5px] opacity-75">{dateTime(m.lastCheck.at)}</div></div>
             )}
             <ul className="mt-4 space-y-2 text-[13.5px]">
               <li className="flex items-center justify-between"><span className="text-ink-600">Receive payments</span>{m?.live ? <Badge status="paid">On</Badge> : <Badge status="vacant">Off</Badge>}</li>
               <li className="flex items-center justify-between"><span className="text-ink-600">Payment prompts</span>{m?.has.passkey ? <Badge status="paid">On</Badge> : <Badge status="vacant">Needs passkey</Badge>}</li>
-              <li className="flex items-center justify-between"><span className="text-ink-600">Payouts to agents</span>{m?.payoutsReady ? <Badge status="paid">On</Badge> : <Badge status="vacant">Needs initiator</Badge>}</li>
+              <li className="flex items-center justify-between"><span className="text-ink-600">Payouts to agents</span>{m?.balance?.status === 'failed' && /initiator/i.test(m.balance.message ?? '') ? <Badge status="failed">Login refused</Badge> : m?.payoutsReady ? <Badge status="paid">On</Badge> : <Badge status="vacant">Needs initiator</Badge>}</li>
             </ul>
+            {m?.live && m.payoutsReady && (
+              <div className="mt-4 rounded-xl bg-ink-50 p-3.5 text-[13px]">
+                <div className="mb-1.5 flex items-center justify-between gap-2"><span className="font-semibold text-ink-800">Paybill balance</span><Button size="sm" variant="secondary" loading={balance.isPending} onClick={() => balance.mutate()}>Check</Button></div>
+                {!m.balance ? <div className="text-ink-500">Not checked yet.</div>
+                  : m.balance.status === 'asked' ? <div className="text-ink-500">Waiting for Safaricom… ({dateTime(m.balance.at)})</div>
+                  : m.balance.status === 'failed' ? <div className="text-bad-700">{m.balance.message}</div>
+                  : (
+                    <ul className="space-y-1">
+                      {m.balance.accounts?.map((a) => <li key={a.name} className="flex justify-between"><span className="text-ink-600">{a.name}</span><span className="num font-semibold">{kes(a.available)}</span></li>)}
+                      <li className="text-[11.5px] text-ink-500">{dateTime(m.balance.at)} · this answer also confirms the payout login works</li>
+                    </ul>
+                  )}
+              </div>
+            )}
           </Card>
           <Card title="How it works">
             <ol className="list-decimal space-y-2 pl-5 text-[13.5px] text-ink-700">
               <li>Saving checks the keys with Safaricom and registers this system to be told of every payment to the paybill.</li>
               <li>Tenants pay with account = the property's pay code + unit, e.g. <span className="font-mono">KA27A20</span> for unit A20. The tenant is marked paid at once. A pay code with a unit that does not exist is turned away before the tenant pays.</li>
               <li>Payments with any other account belong to another business on the same paybill. They are kept apart on <Link to="/other-payments" className="font-semibold underline">Other businesses</Link> and can be passed on to that system.</li>
-              <li>0.5% is kept and the rest is sent to the agent's bank paybill and account. Failed payouts retry automatically.</li>
+              <li>The rest, after 0.5%, is sent to the agent's bank as soon as the payment arrives. Your 0.5% is sent to your own bank once a day (set it on <Link to="/money" className="font-semibold underline">Money</Link>).</li>
+              <li>If Safaricom's message about a payment is ever lost, upload the paybill statement on <Link to="/statement" className="font-semibold underline">Statement check</Link> and the missing payments are added to the right units.</li>
             </ol>
             {m?.confirmationUrl && (
               <div className="mt-4">
@@ -318,7 +339,20 @@ export function MpesaPage() {
 
 export function PayoutsPage() {
   const qc = useQueryClient()
-  const [status, setStatus] = useState<'attention' | 'sent' | 'failed' | 'held'>('attention')
+  const [status, setStatus] = useState<'attention' | 'sent' | 'failed' | 'held' | 'unconfirmed'>('attention')
+  const [check, setCheck] = useState<AdminPayment | null>(null)
+  const [receipt, setReceipt] = useState('')
+  const done = () => { setCheck(null); qc.invalidateQueries({ queryKey: ['payouts'] }); qc.invalidateQueries({ queryKey: ['admin-summary'] }); qc.invalidateQueries({ queryKey: ['money'] }) }
+  const markSent = useMutation({
+    mutationFn: () => post(`/api/admin/platform/payouts/${check!.id}/mark-sent`, { receipt }),
+    onSuccess: () => { toast.success('Marked as paid out'); done() },
+    onError: (e) => toast.error(errorMessage(e)),
+  })
+  const resend = useMutation({
+    mutationFn: () => post(`/api/admin/platform/payouts/${check!.id}/resend`),
+    onSuccess: () => { toast.success('Sent to Safaricom again'); done() },
+    onError: (e) => toast.error(errorMessage(e)),
+  })
   const q = useQuery({ queryKey: ['payouts', status], queryFn: () => get<AdminPayment[]>('/api/admin/platform/payouts', { status }), refetchInterval: 30_000 })
   const retry = useMutation({
     mutationFn: (id: string) => post(`/api/admin/platform/payouts/${id}/retry`),
@@ -327,8 +361,8 @@ export function PayoutsPage() {
   })
   return (
     <div>
-      <PageHeader title="Payouts to agents" subtitle="Each paybill payment, less the fee, is sent to the agent's bank. Held and failed ones retry automatically every 10 minutes." />
-      <div className="mb-4"><Tabs value={status} onChange={setStatus} items={[{ value: 'attention', label: 'In progress & issues' }, { value: 'held', label: 'On hold' }, { value: 'failed', label: 'Failed' }, { value: 'sent', label: 'Sent' }]} /></div>
+      <PageHeader title="Payouts to agents" subtitle="Each paybill payment, less the 0.5%, is sent to the agent's bank as soon as it arrives. Held ones go out the moment the agent adds a bank account; failed ones retry on their own, waiting longer each time." />
+      <div className="mb-4"><Tabs value={status} onChange={setStatus} items={[{ value: 'attention', label: 'In progress & issues' }, { value: 'held', label: 'On hold' }, { value: 'failed', label: 'Failed' }, { value: 'unconfirmed', label: 'No answer' }, { value: 'sent', label: 'Sent' }]} /></div>
       {q.isLoading ? <Loading /> : !q.data?.length ? <div className="card"><Empty icon={<CheckCircle2 className="h-5 w-5" />} title="Nothing here" text={status === 'attention' ? 'Every payout has gone through.' : undefined} /></div> : (
         <div className="card divide-y divide-ink-100 p-0">
           {q.data.map((p) => (
@@ -341,12 +375,18 @@ export function PayoutsPage() {
               </div>
               <div className="flex shrink-0 items-center gap-3">
                 <div className="text-right"><div className="num font-bold">{kes(p.agent_amount)}</div><div className="num text-[12px] text-ink-500">of {kes(p.gross_amount)}</div></div>
+                {['unconfirmed', 'processing'].includes(p.payout_status) && <Button size="sm" variant="secondary" onClick={() => { setCheck(p); setReceipt('') }}>Check</Button>}
                 {['failed', 'held', 'pending'].includes(p.payout_status) && <Button size="sm" variant="secondary" icon={<RotateCcw className="h-3.5 w-3.5" />} loading={retry.isPending && retry.variables === p.id} onClick={() => retry.mutate(p.id)}>Retry</Button>}
               </div>
             </div>
           ))}
         </div>
       )}
+      <Modal open={!!check} onClose={() => setCheck(null)} title="Did this payout reach the bank?" subtitle={check ? `${kes(check.agent_amount)} to ${check.agent?.business_name ?? 'the agent'}` : ''}
+        footer={<><Button variant="secondary" loading={resend.isPending} onClick={() => resend.mutate()}>It did not — send again</Button><Button loading={markSent.isPending} onClick={() => markSent.mutate()}>It went through</Button></>}>
+        <p className="mb-4 text-[13.5px] text-ink-600">Safaricom took the request but never said how it ended. To be safe FPESA does not send it twice on its own. Find it on the paybill's M-Pesa statement (or run the Statement check), or ask the agent, then choose.</p>
+        <Field label="M-Pesa receipt" optional><Input className="font-mono uppercase" value={receipt} onChange={(e) => setReceipt(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 20))} /></Field>
+      </Modal>
     </div>
   )
 }

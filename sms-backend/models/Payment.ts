@@ -87,7 +87,8 @@ export class Payment extends Model {
   @Column(DataType.STRING(100))
   declare kopokopo_payment_ref: string | null
 
-  @Column(DataType.STRING(20))
+  /** As Safaricom sent it: a number, a masked number or a 64-character hash */
+  @Column(DataType.STRING(80))
   declare payer_phone: string | null
 
   @Default(false)
@@ -151,6 +152,10 @@ export class Payment extends Model {
 
   @Column(DataType.DATE)
   declare payout_last_attempt_at: Date | null
+
+  /** The transfer that sent this payment's platform fee to the owner's bank */
+  @Column(DataType.UUID)
+  declare fee_sweep_id: string | null
 
 
   @CreatedAt

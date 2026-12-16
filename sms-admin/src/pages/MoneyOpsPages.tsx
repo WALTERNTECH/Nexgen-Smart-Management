@@ -1,0 +1,270 @@
+import { useEffect, useRef, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import toast from 'react-hot-toast'
+import { AlertTriangle, CheckCircle2, FileUp, Landmark, Send } from 'lucide-react'
+import { api, errorMessage, get, post } from '../lib/api'
+import { useAuth } from '../lib/auth'
+import { cls, dateTime, kes, plural } from '../lib/format'
+import { Button, Card, Check, Empty, Field, Input, Loading, Modal, PageHeader, Select, Stat } from '../components/ui'
+
+// ── Your 0.5%: sent to your bank ──────────────────────────────────────────
+
+interface Bank { code: string; name: string; paybill: string }
+interface Sweep {
+  id: string; amount: number; payments_count: number; paybill: string; account: string
+  status: 'processing' | 'sent' | 'failed' | 'unconfirmed'; receipt: string | null; error: string | null; started_by: string | null; created_at: string
+}
+interface FeeStatus {
+  settings: { bank: string; paybill: string; account: string; accountName: string; auto: boolean; minAmount: number }
+  waiting: { amount: number; payments: number }
+  sweeps: Sweep[]
+}
+
+const SWEEP: Record<Sweep['status'], [string, string]> = {
+  processing: ['bg-warn-50 text-warn-700', 'On the way'],
+  sent: ['bg-ok-50 text-ok-700', 'In your bank'],
+  failed: ['bg-bad-50 text-bad-700', 'Did not go — back in waiting'],
+  unconfirmed: ['bg-warn-50 text-warn-700', 'No answer — check'],
+}
+
+export function FeesCard() {
+  const qc = useQueryClient()
+  const canEdit = useAuth((s) => s.user?.role) === 'super_admin'
+  const q = useQuery({ queryKey: ['fees'], queryFn: () => get<FeeStatus>('/api/admin/platform/fees'), refetchInterval: 60_000 })
+  const banks = useQuery({ queryKey: ['banks'], queryFn: () => get<Bank[]>('/api/meta/banks'), staleTime: Infinity })
+  const [edit, setEdit] = useState(false)
+  const [f, setF] = useState({ bank: '', paybill: '', account: '', accountName: '', auto: true, minAmount: '100' })
+  const [check, setCheck] = useState<Sweep | null>(null)
+  const [receipt, setReceipt] = useState('')
+  useEffect(() => {
+    if (q.data) {
+      const s = q.data.settings
+      setF({ bank: s.bank, paybill: s.paybill, account: s.account, accountName: s.accountName, auto: s.auto, minAmount: String(s.minAmount) })
+    }
+  }, [q.data])
+  const refresh = () => { qc.invalidateQueries({ queryKey: ['fees'] }); qc.invalidateQueries({ queryKey: ['money'] }) }
+  const save = useMutation({
+    mutationFn: () => api.put('/api/admin/platform/fees', { ...f, minAmount: Number(f.minAmount) }),
+    onSuccess: () => { toast.success('Saved — your fees will go to this account'); setEdit(false); refresh() },
+    onError: (e) => toast.error(errorMessage(e)),
+  })
+  const send = useMutation({
+    mutationFn: () => post<Sweep>('/api/admin/platform/fees/send'),
+    onSuccess: (s) => { toast.success(s.status === 'failed' ? `Not sent: ${s.error}` : `${kes(s.amount)} sent to Safaricom`); refresh() },
+    onError: (e) => toast.error(errorMessage(e)),
+  })
+  const resolve = useMutation({
+    mutationFn: (outcome: 'sent' | 'failed') => post(`/api/admin/platform/fees/${check!.id}/resolve`, { outcome, receipt }),
+    onSuccess: () => { toast.success('Updated'); setCheck(null); refresh() },
+    onError: (e) => toast.error(errorMessage(e)),
+  })
+  if (q.isLoading) return <Card title="Your 0.5%"><Loading /></Card>
+  if (!q.data) return null
+  const { settings: s, waiting, sweeps } = q.data
+  const set = !!s.account
+  const bankName = banks.data?.find((b) => b.code === s.bank)?.name ?? `Paybill ${s.paybill}`
+  const otherBank = f.bank === 'other'
+  const okAccount = /^[0-9A-Za-z-]{5,13}$/.test(f.account.replace(/\s/g, ''))
+  return (
+    <Card title="Your 0.5% — sent to your bank" action={canEdit && set && !edit ? <Button size="sm" variant="secondary" onClick={() => setEdit(true)}>Change account</Button> : undefined}>
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
+        <div className="space-y-3">
+          <Stat label="Fees waiting to be sent" value={kes(waiting.amount)} tone="gold" hint={plural(waiting.payments, 'payment', 'payments')} />
+          {set && !edit ? (
+            <div className="rounded-xl bg-ink-50 p-3.5 text-[13.5px] text-ink-700">
+              <div className="flex items-center gap-2 font-semibold"><Landmark className="h-4 w-4" />{bankName} · {s.account}</div>
+              <div className="text-ink-500">{s.accountName}</div>
+              <div className="mt-2 text-[12.5px]">{s.auto ? `Sent automatically every evening after 8 pm when at least ${kes(s.minAmount)} is waiting.` : 'Automatic sending is off — use Send now.'}</div>
+            </div>
+          ) : !canEdit ? (
+            <div className="rounded-xl bg-warn-50 p-3.5 text-[13px] text-warn-700">No bank account is set for the fees yet. A super admin adds it here.</div>
+          ) : null}
+          {canEdit && set && !edit && (
+            <Button icon={<Send className="h-4 w-4" />} disabled={waiting.amount < 1} loading={send.isPending} onClick={() => send.mutate()}>Send now</Button>
+          )}
+        </div>
+
+        {canEdit && (!set || edit) ? (
+          <div className="space-y-4">
+            <p className="text-[13px] text-ink-600">Each payment's 0.5% stays in the paybill when the agent is paid. Once a day they are sent together to this account, so you pay Safaricom's transfer charge once, not on every payment.</p>
+            <Field label="Bank">
+              <Select value={f.bank} onChange={(e) => setF({ ...f, bank: e.target.value })}>
+                <option value="">Choose…</option>
+                {banks.data?.map((b) => <option key={b.code} value={b.code}>{b.name}</option>)}
+                <option value="other">Other (enter its paybill)</option>
+              </Select>
+            </Field>
+            {otherBank && <Field label="Bank paybill number"><Input inputMode="numeric" value={f.paybill} onChange={(e) => setF({ ...f, paybill: e.target.value.replace(/\D/g, '').slice(0, 7) })} /></Field>}
+            <Field label="Account number" hint="Up to 13 characters — the most M-Pesa can carry" error={f.account && !okAccount ? 'Use 5 to 13 letters or digits' : undefined}>
+              <Input className="font-mono" value={f.account} onChange={(e) => setF({ ...f, account: e.target.value.replace(/\s/g, '').slice(0, 20) })} invalid={!!f.account && !okAccount} />
+            </Field>
+            <Field label="Account name"><Input value={f.accountName} onChange={(e) => setF({ ...f, accountName: e.target.value })} /></Field>
+            <Field label="Don't send less than (KES)" hint="Each transfer has a Safaricom charge"><Input inputMode="numeric" value={f.minAmount} onChange={(e) => setF({ ...f, minAmount: e.target.value.replace(/\D/g, '').slice(0, 7) })} /></Field>
+            <Check checked={f.auto} onChange={(v) => setF({ ...f, auto: v })} label="Send automatically every evening" />
+            <div className="flex justify-end gap-2">
+              {edit && <Button variant="secondary" onClick={() => setEdit(false)}>Cancel</Button>}
+              <Button loading={save.isPending} disabled={!f.bank || !okAccount || f.accountName.trim().length < 2 || (otherBank && !/^\d{5,7}$/.test(f.paybill))} onClick={() => save.mutate()}>Save</Button>
+            </div>
+          </div>
+        ) : (
+          <div>
+            <div className="mb-2 text-[12.5px] font-semibold uppercase tracking-wide text-ink-500">Transfers</div>
+            {!sweeps.length ? <Empty title="None yet" text="The first transfer goes out the evening after fees come in." /> : (
+              <ul className="divide-y divide-ink-100 text-[13.5px]">
+                {sweeps.slice(0, 8).map((w) => {
+                  const [style, text] = SWEEP[w.status]
+                  return (
+                    <li key={w.id} className="flex items-center justify-between gap-3 py-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2"><span className="num font-semibold">{kes(w.amount)}</span><span className={cls('chip', style)}>{text}</span></div>
+                        <div className="text-[12px] text-ink-500">{dateTime(w.created_at)} · {plural(w.payments_count, 'payment', 'payments')}{w.receipt ? ` · ${w.receipt}` : ''}</div>
+                        {w.error && w.status !== 'sent' && <div className="text-[12px] text-warn-700">{w.error}</div>}
+                      </div>
+                      {canEdit && w.status === 'unconfirmed' && <Button size="sm" variant="secondary" onClick={() => { setCheck(w); setReceipt('') }}>Check</Button>}
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </div>
+        )}
+      </div>
+      <Modal open={!!check} onClose={() => setCheck(null)} title="Did this transfer go through?" subtitle={check ? `${kes(check.amount)} on ${dateTime(check.created_at)}` : ''}
+        footer={<><Button variant="secondary" loading={resolve.isPending && resolve.variables === 'failed'} onClick={() => resolve.mutate('failed')}>It did not — send again later</Button><Button loading={resolve.isPending && resolve.variables === 'sent'} onClick={() => resolve.mutate('sent')}>It went through</Button></>}>
+        <p className="mb-4 text-[13.5px] text-ink-600">Safaricom did not answer. Look for this amount leaving the paybill on the M-Pesa statement (or in your bank) before you choose — marking it "did not" puts these fees back in the next transfer.</p>
+        <Field label="M-Pesa receipt" optional><Input className="font-mono uppercase" value={receipt} onChange={(e) => setReceipt(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 20))} /></Field>
+      </Modal>
+    </Card>
+  )
+}
+
+// ── Statement check ───────────────────────────────────────────────────────
+
+interface Line { receipt: string; amount: number; account: string | null; when: string | null; result: string; note?: string }
+interface Result {
+  applied: boolean; rows: number; from: string | null; to: string | null
+  totals: { moneyIn: number; moneyInCount: number; recorded: number; added: number; missing: number; held: number; otherBusiness: number; issues: number }
+  lines: Line[]
+  payoutHints: Array<{ paymentId: string; rentReceipt: string | null; amount: number; statementMatches: Array<{ receipt: string; when: string | null; details: string }> }>
+}
+
+const RESULT: Record<string, [string, string]> = {
+  would_add: ['bg-warn-50 text-warn-700', 'Missing in FPESA'],
+  added: ['bg-ok-50 text-ok-700', 'Added now'],
+  held: ['bg-warn-50 text-warn-700', 'In Unmatched'],
+  other_business: ['bg-ink-100 text-ink-600', 'Other business'],
+  amount_differs: ['bg-bad-50 text-bad-700', 'Amount differs'],
+  reversed: ['bg-bad-50 text-bad-700', 'Reversed'],
+  not_completed: ['bg-ink-100 text-ink-600', 'Not completed'],
+}
+
+export function StatementPage() {
+  const qc = useQueryClient()
+  const canEdit = useAuth((s) => s.user?.role) === 'super_admin'
+  const file = useRef<HTMLInputElement>(null)
+  const [csv, setCsv] = useState('')
+  const [name, setName] = useState('')
+  const [res, setRes] = useState<Result | null>(null)
+  const [markFor, setMarkFor] = useState<{ id: string; receipt: string } | null>(null)
+  const run = useMutation({
+    mutationFn: (apply: boolean) => post<Result>('/api/admin/platform/reconcile', { csv, apply }),
+    onSuccess: (r) => {
+      setRes(r)
+      if (r.applied) {
+        toast.success(r.totals.added ? `${plural(r.totals.added, 'payment', 'payments')} added` : 'Nothing was missing')
+        ;['money', 'admin-unmatched', 'foreign', 'payouts', 'admin-summary', 'fees'].forEach((k) => qc.invalidateQueries({ queryKey: [k] }))
+      }
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  })
+  const mark = useMutation({
+    mutationFn: () => post(`/api/admin/platform/payouts/${markFor!.id}/mark-sent`, { receipt: markFor!.receipt }),
+    onSuccess: () => { toast.success('Marked as paid out'); setMarkFor(null); run.mutate(false) },
+    onError: (e) => toast.error(errorMessage(e)),
+  })
+  const pick = async (f: File | undefined) => {
+    if (!f) return
+    if (f.size > 3_500_000) { toast.error('This file is too big — export one month at a time'); return }
+    setName(f.name); setRes(null); setCsv(await f.text())
+  }
+  useEffect(() => { if (csv) run.mutate(false) }, [csv]) // eslint-disable-line react-hooks/exhaustive-deps
+  const t = res?.totals
+  const missing = res?.lines.filter((l) => l.result === 'would_add') ?? []
+  return (
+    <div className="space-y-5">
+      <PageHeader title="Statement check" subtitle="Upload the paybill's M-Pesa statement to find any payment Safaricom took but FPESA never heard about — and add it to the right unit." />
+      <Card>
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <ol className="list-decimal space-y-1 pl-5 text-[13.5px] text-ink-700">
+            <li>Sign in to the M-Pesa business portal (org.ke.m-pesa.com) for the paybill.</li>
+            <li>Open the account statement, choose the dates, and export it as CSV.</li>
+            <li>Upload it here. Nothing changes until you press <b>Add missing payments</b>.</li>
+          </ol>
+          <div className="shrink-0">
+            <input ref={file} type="file" accept=".csv,text/csv" className="hidden" onChange={(e) => { pick(e.target.files?.[0]); e.target.value = '' }} />
+            <Button icon={<FileUp className="h-4 w-4" />} loading={run.isPending && !run.variables} disabled={!canEdit} onClick={() => file.current?.click()}>{name ? 'Choose another' : 'Choose statement'}</Button>
+            {!canEdit && <div className="mt-1 text-[12px] text-ink-500">Super admins only</div>}
+          </div>
+        </div>
+      </Card>
+
+      {res && t && (
+        <>
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <Stat label="Money in on the statement" value={kes(t.moneyIn)} hint={`${plural(t.moneyInCount, 'payment', 'payments')} · ${name}`} />
+            <Stat label="Already in FPESA" value={String(t.recorded)} tone="ok" hint={`${t.held} in Unmatched · ${t.otherBusiness} other business`} />
+            <Stat label={res.applied ? 'Added now' : 'Missing in FPESA'} value={String(res.applied ? t.added : t.missing)} tone={(res.applied ? t.added : t.missing) ? 'warn' : 'ink'} hint={res.applied ? 'Recorded as if Safaricom had sent them' : t.missing ? 'Review, then add them' : 'Nothing missing'} />
+            <Stat label="Needs a look" value={String(t.issues)} tone={t.issues ? 'warn' : 'ink'} hint="Reversals and amounts that differ" />
+          </div>
+
+          {!res.applied && missing.length > 0 && canEdit && (
+            <div className="card flex flex-col gap-3 border-gold-300 bg-gold-50/50 p-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="text-[13.5px] text-ink-700">{plural(missing.length, 'payment', 'payments')} ({kes(missing.reduce((n, l) => n + l.amount, 0))}) reached the paybill but not FPESA. Adding them records each on its unit and pays the agent out, the same as a normal payment. Running it again never adds one twice.</div>
+              <Button className="shrink-0" loading={run.isPending && run.variables === true} onClick={() => run.mutate(true)}>Add missing payments</Button>
+            </div>
+          )}
+
+          <Card title="What was found" pad={false}>
+            {!res.lines.length ? <Empty icon={<CheckCircle2 className="h-5 w-5" />} title="Everything matches" text={`Every payment on the statement is in FPESA (${res.rows} rows checked).`} /> : (
+              <ul className="divide-y divide-ink-100">
+                {res.lines.map((l) => {
+                  const [style, text] = RESULT[l.result] ?? ['bg-ink-100 text-ink-600', l.result]
+                  return (
+                    <li key={l.receipt + l.result} className="px-4 py-3 sm:px-5">
+                      <div className="flex flex-wrap items-center gap-2"><span className="num font-bold">{kes(l.amount)}</span><span className={cls('chip', style)}>{text}</span><span className="font-mono text-[12.5px] text-ink-500">{l.receipt}</span></div>
+                      <div className="text-[12.5px] text-ink-500">Account <span className="font-mono">{l.account || '—'}</span>{l.when ? ` · ${l.when}` : ''}</div>
+                      {l.note && <div className={cls('text-[12.5px]', ['reversed', 'amount_differs'].includes(l.result) ? 'text-bad-700' : 'text-ink-700')}>{l.note}</div>}
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </Card>
+
+          {res.payoutHints.length > 0 && (
+            <Card title="Payouts with no answer from Safaricom">
+              <p className="mb-3 text-[13px] text-ink-600">These payouts were sent, but Safaricom never confirmed them. If the statement shows the money leaving, mark it paid. If not, send it again from Payouts.</p>
+              <ul className="divide-y divide-ink-100 text-[13.5px]">
+                {res.payoutHints.map((h) => (
+                  <li key={h.paymentId} className="py-2.5">
+                    <div className="flex items-center gap-2"><AlertTriangle className="h-4 w-4 text-warn-600" /><span className="num font-semibold">{kes(h.amount)}</span><span className="text-ink-500">for rent {h.rentReceipt ?? ''}</span></div>
+                    {!h.statementMatches.length ? <div className="pl-6 text-[12.5px] text-ink-500">No payment of this amount leaves the paybill on this statement.</div> : h.statementMatches.map((m) => (
+                      <div key={m.receipt} className="flex flex-wrap items-center justify-between gap-2 pl-6 text-[12.5px] text-ink-600">
+                        <span><span className="font-mono">{m.receipt}</span> · {m.when} · {m.details}</span>
+                        {canEdit && <Button size="sm" variant="secondary" onClick={() => setMarkFor({ id: h.paymentId, receipt: m.receipt })}>This is it</Button>}
+                      </div>
+                    ))}
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
+        </>
+      )}
+      <Modal open={!!markFor} onClose={() => setMarkFor(null)} title="Mark this payout as paid?" subtitle={markFor ? `Statement receipt ${markFor.receipt}` : ''}
+        footer={<><Button variant="secondary" onClick={() => setMarkFor(null)}>Cancel</Button><Button loading={mark.isPending} onClick={() => mark.mutate()}>Mark paid</Button></>}>
+        <p className="text-[13.5px] text-ink-600">Only if this line on the statement is the money going to this agent's bank. It will not be sent again.</p>
+      </Modal>
+    </div>
+  )
+}

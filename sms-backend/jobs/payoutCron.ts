@@ -1,12 +1,18 @@
 import cron from 'node-cron'
 import { logger } from '@config/logger'
 import { paymentEngine } from '@services/PaymentEngine'
+import { fees } from '@services/FeeService'
 
-/** Retries payouts that failed or were held, and passes on other businesses' payments that did not go through. */
-export async function runPayouts(): Promise<{ tried: number; forwarded: number }> {
-  const { tried } = await paymentEngine.retryPayouts()
+/**
+ * Sends agents' payouts that are waiting or failed, passes on other
+ * businesses' payments, and once a day sends the platform fees to the
+ * platform owner's bank.
+ */
+export async function runPayouts(): Promise<{ tried: number; unconfirmed: number; forwarded: number; feesSent: number }> {
+  const { tried, unconfirmed } = await paymentEngine.retryPayouts()
   const { tried: forwarded } = await paymentEngine.retryForwards()
-  return { tried, forwarded }
+  const { swept } = await fees.daily()
+  return { tried, unconfirmed, forwarded, feesSent: swept }
 }
 
 export function startPayoutCron(): void {

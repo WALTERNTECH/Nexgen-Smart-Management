@@ -2,7 +2,8 @@ import { Agent, User, Payment, Property, Unit } from '@models/index'
 import { AppError } from '@middleware/errorHandler'
 import { logger } from '@config/logger'
 import { requireKePhone } from './phone'
-import { bankByCode } from './banks'
+import { bankByCode, checkPayoutAccount } from './banks'
+import { paymentEngine } from './PaymentEngine'
 import { AuthService } from './AuthService'
 import { email } from './EmailService'
 import { NotificationService } from './NotificationService'
@@ -84,10 +85,9 @@ export class AgentService {
       const bankCode = dto.payout_bank ?? agent.payout_bank
       const bank = bankByCode(bankCode)
       const paybill = bank?.paybill ?? String(dto.payout_paybill ?? agent.payout_paybill ?? '').trim()
-      const account = String(dto.payout_account ?? agent.payout_account ?? '').trim()
+      const account = checkPayoutAccount(dto.payout_account ?? agent.payout_account)
       const accountName = String(dto.payout_account_name ?? agent.payout_account_name ?? '').trim()
       if (!/^[0-9]{5,7}$/.test(paybill)) throw new AppError('Choose your bank, or enter its paybill number', 400)
-      if (!/^[0-9A-Za-z-]{5,30}$/.test(account)) throw new AppError('Enter the bank account number', 400)
       if (accountName.length < 2) throw new AppError('Enter the account name', 400)
       const payout = { payout_bank: bank?.code ?? 'other', payout_paybill: paybill, payout_account: account, payout_account_name: accountName.slice(0, 120) }
       payoutChanged = payout.payout_paybill !== agent.payout_paybill || payout.payout_account !== agent.payout_account
@@ -128,6 +128,10 @@ export class AgentService {
         to: user.email, subject: `${env.brand.name}: your payout bank account was changed`,
         lines: [`Rent paid through the FPESA paybill will now be sent to ${where} (${changes.payout_account_name}).`, 'If you did not make this change, sign in, change your password, and contact the FPESA MarketSync administrator straight away.'],
       })
+    }
+    if (changes.payout_account) {
+      // Rent that was waiting for a bank account (or for this new one) goes out now
+      await paymentEngine.releaseHeld(agentId).catch(err => logger.error('Releasing held payouts failed', err))
     }
     if (phoneChanged && user.phone) {
       await new NotificationService().sendSms(user.phone, `FPESA MarketSync: the phone number on your account was changed to ${phone}. If you did not do this, contact the administrator.`).catch(() => undefined)

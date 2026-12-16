@@ -229,7 +229,8 @@ function validateStep2(f: RegisterForm) {
   if (f.kraPin.trim() && !/^[AP]\d{9}[A-Z]$/i.test(f.kraPin.trim())) e.kraPin = 'KRA PIN looks like A123456789B'
   if (!f.payoutBank) e.payoutBank = 'Choose your bank'
   if (f.payoutBank === 'other' && !/^\d{5,7}$/.test(f.payoutPaybill.trim())) e.payoutPaybill = "Enter your bank's paybill number"
-  if (!/^[0-9A-Za-z-]{5,30}$/.test(f.payoutAccount.trim())) e.payoutAccount = 'Enter your account number'
+  if (!/^[0-9A-Za-z-]{5,}$/.test(f.payoutAccount.trim())) e.payoutAccount = 'Enter your account number'
+  else if (f.payoutAccount.trim().length > 13) e.payoutAccount = 'M-Pesa can pay account numbers of up to 13 characters — use another account of yours'
   if (f.payoutAccountName.trim().length < 2) e.payoutAccountName = 'Enter the name on the account'
   return e
 }

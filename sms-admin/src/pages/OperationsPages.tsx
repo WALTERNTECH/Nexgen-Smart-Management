@@ -5,8 +5,9 @@ import toast from 'react-hot-toast'
 import { AlertTriangle, ArrowRight, CheckCircle2, Download, KeyRound, Mail, MessageSquare, Power, Send, ShieldCheck, Smartphone } from 'lucide-react'
 import { api, errorMessage, get, post } from '../lib/api'
 import { useAuth, type SessionUser } from '../lib/auth'
+import { FeesCard } from './MoneyOpsPages'
 import { cls, dateTime, downloadCsv, kes, monthLabel, num, plural, thisMonth } from '../lib/format'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Input, Loading, MonthPicker, PageHeader, PhoneInput, Select, Stat, Tabs, phoneError } from '../components/ui'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Input, Loading, Modal, MonthPicker, PageHeader, PhoneInput, Select, Stat, Tabs, phoneError } from '../components/ui'
 
 // ── Money ─────────────────────────────────────────────────────────────────
 
@@ -44,6 +45,8 @@ export function MoneyPage() {
         <Stat label="Sent to agents' banks" value={kes(m.paid_out)} tone="ok" hint={m.on_the_way ? `${kes(m.on_the_way)} on the way` : 'Nothing waiting'} />
         <Stat label="Payouts needing attention" value={kes(m.needs_attention)} tone={m.needs_attention ? 'warn' : 'ink'} hint={m.needs_attention ? <Link to="/payouts" className="font-semibold underline">Open payouts</Link> : 'All clear'} />
       </div>
+
+      <FeesCard />
 
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <Card title="Last 12 months">
@@ -121,6 +124,7 @@ function Row({ label, value, tone, sub }: { label: string; value: string; tone?:
 interface Foreign {
   id: string; trans_id: string; amount: number; bill_ref: string | null; payer_name: string | null; trans_time: string | null
   created_at: string; forward_status: string | null; forward_attempts: number; forwarded_at: string | null; forward_error: string | null
+  possible?: Array<{ unit_id: string; unit: string; property: string; account: string | null; tenant: string | null; by: string }>
 }
 interface Forwarding { forwardConfirmUrl?: string; forwardValidateUrl?: string; confirmationUrl: string; validationUrl?: string; live: boolean; shortcode: string }
 
@@ -128,6 +132,7 @@ const FORWARD: Record<string, [string, string]> = {
   sent: ['bg-ok-50 text-ok-700', 'Passed on'],
   failed: ['bg-warn-50 text-warn-700', 'Retrying'],
   off: ['bg-ink-100 text-ink-600', 'Not passed on'],
+  skipped: ['bg-ink-100 text-ink-600', 'From the statement'],
 }
 
 export function OtherPaymentsPage() {
@@ -147,6 +152,12 @@ export function OtherPaymentsPage() {
     onSuccess: () => { toast.success('Passed on'); qc.invalidateQueries({ queryKey: ['foreign'] }) },
     onError: (e) => toast.error(errorMessage(e)),
   })
+  const [give, setGive] = useState<{ row: Foreign; to: NonNullable<Foreign['possible']>[number] } | null>(null)
+  const assign = useMutation({
+    mutationFn: () => post(`/api/admin/platform/foreign/${give!.row.id}/assign`, { unitId: give!.to.unit_id }),
+    onSuccess: () => { toast.success('Recorded as rent — the agent will be paid out'); setGive(null); ['foreign', 'money', 'payouts', 'admin-summary'].forEach((k) => qc.invalidateQueries({ queryKey: [k] })) },
+    onError: (e) => toast.error(errorMessage(e)),
+  })
   const canEdit = role === 'super_admin'
   const url = /^https:\/\/\S+$/
   return (
@@ -164,6 +175,19 @@ export function OtherPaymentsPage() {
                       <div className="flex flex-wrap items-center gap-2"><span className="num font-bold">{kes(r.amount)}</span><span className={cls('chip', style)}>{text}</span></div>
                       <div className="text-[12.5px] text-ink-500">Account <span className="font-mono">{r.bill_ref || '—'}</span> · {r.payer_name || 'Payer'} · {dateTime(r.created_at)} · <span className="font-mono">{r.trans_id}</span></div>
                       {r.forward_error && r.forward_status !== 'sent' && <div className="text-[12px] text-warn-700">{r.forward_error}</div>}
+                      {!!r.possible?.length && (
+                        <div className="mt-1.5 rounded-lg bg-gold-50/70 px-2.5 py-2 text-[12.5px] text-ink-700">
+                          <div className="font-semibold">Could be rent for:</div>
+                          <ul className="mt-1 space-y-1">
+                            {r.possible.map((p) => (
+                              <li key={p.unit_id} className="flex flex-wrap items-center justify-between gap-2">
+                                <span>{p.property} · <b>{p.unit}</b>{p.tenant ? ` · ${p.tenant}` : ''} <span className="text-ink-500">(matched by {p.by})</span></span>
+                                {canEdit && <Button size="sm" variant="secondary" onClick={() => setGive({ row: r, to: p })}>Assign</Button>}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
                     </div>
                     {canEdit && r.forward_status !== 'sent' && f.confirmUrl && <Button size="sm" variant="secondary" icon={<Send className="h-3.5 w-3.5" />} loading={resend.isPending && resend.variables === r.id} onClick={() => resend.mutate(r.id)}>Pass on now</Button>}
                   </li>
@@ -179,8 +203,9 @@ export function OtherPaymentsPage() {
               <li>Every property has a 4-character <b>pay code</b> (2 letters + 2 digits, e.g. <span className="font-mono">KA27</span>).</li>
               <li>The tenant pays the paybill with account = <b>pay code + unit</b>, e.g. <span className="font-mono">KA27A20</span> for unit A20. Spaces, dashes and small letters are fine.</li>
               <li>A known pay code + a known unit is rent: recorded on that unit, fee kept, rest sent to the agent.</li>
-              <li>A known pay code with a wrong unit is turned away by Safaricom before the tenant pays, so the money never gets stuck.</li>
-              <li>Anything else belongs to the other business and is listed here, untouched.</li>
+              <li>Ten buildings can each have an A20: the pay code says which building, so <span className="font-mono">KA27A20</span> and <span className="font-mono">KB31A20</span> never mix.</li>
+              <li>A known pay code with a wrong unit is turned away by Safaricom before the tenant pays (when validation is on). If it still comes in, the payer's phone is checked against that building's tenants; one match records it, otherwise it waits in Unmatched.</li>
+              <li>Anything else belongs to the other business and is listed here, untouched. If it looks like rent typed wrongly, the possible units are shown so you can assign it.</li>
             </ol>
           </Card>
           <Card title="Pass them on to the other system">
@@ -197,6 +222,10 @@ export function OtherPaymentsPage() {
           </Card>
         </div>
       </div>
+      <Modal open={!!give} onClose={() => setGive(null)} title="Record this as rent?" subtitle={give ? `${kes(give.row.amount)} · account typed "${give.row.bill_ref ?? ''}"` : ''}
+        footer={<><Button variant="secondary" onClick={() => setGive(null)}>Cancel</Button><Button loading={assign.isPending} onClick={() => assign.mutate()}>Record on {give?.to.unit}</Button></>}>
+        <p className="text-[13.5px] text-ink-600">It will be recorded on <b>{give?.to.property} {give?.to.unit}</b>{give?.to.tenant ? ` (${give.to.tenant})` : ''}, the 0.5% kept, and the rest sent to that agent's bank. Only do this when you are sure it is not the other business's money.</p>
+      </Modal>
     </div>
   )
 }

@@ -157,6 +157,7 @@ export async function syncDatabase(): Promise<void> {
       ['users', 'failed_logins', 'INTEGER DEFAULT 0'],
       ['users', 'locked_until', 'TIMESTAMPTZ'],
       ['users', 'must_change_password', 'BOOLEAN DEFAULT false'],
+      ['payments', 'fee_sweep_id', 'UUID'],
     ]
     for (const [table, column, type] of columns) {
       await q(`ALTER TABLE IF EXISTS "${S}"."${table}" ADD COLUMN IF NOT EXISTS "${column}" ${type}`)
@@ -206,6 +207,11 @@ export async function syncDatabase(): Promise<void> {
     await q(`CREATE UNIQUE INDEX IF NOT EXISTS charges_one_opening ON "${S}"."charges" (tenant_id) WHERE type = 'opening'`)
     await q(`CREATE UNIQUE INDEX IF NOT EXISTS charges_one_deposit ON "${S}"."charges" (tenant_id) WHERE type = 'deposit'`)
     await q(`CREATE UNIQUE INDEX IF NOT EXISTS payments_client_ref ON "${S}"."payments" (agent_id, client_ref) WHERE client_ref IS NOT NULL`)
+    // Safaricom sends the payer as a 64-character hash now: the column must hold it
+    await q(`ALTER TABLE "${S}"."payments" ALTER COLUMN payer_phone TYPE VARCHAR(80)`)
+    // One pay code = one building: the account KA27A20 can never point to two properties
+    await q(`CREATE UNIQUE INDEX IF NOT EXISTS properties_pay_code_unique ON "${S}"."properties" (pay_code) WHERE pay_code IS NOT NULL`)
+    await q(`CREATE INDEX IF NOT EXISTS payments_fee_sweep ON "${S}"."payments" (fee_sweep_id) WHERE platform_fee > 0`)
     await q(`CREATE INDEX IF NOT EXISTS payments_tenant ON "${S}"."payments" (tenant_id) WHERE is_voided IS NOT TRUE`)
     await q(`CREATE INDEX IF NOT EXISTS tenants_lease_end ON "${S}"."tenants" (lease_end) WHERE is_active`)
     await q(`CREATE INDEX IF NOT EXISTS owners_agent ON "${S}"."owners" (agent_id)`)

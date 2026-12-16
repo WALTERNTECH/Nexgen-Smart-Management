@@ -67,7 +67,7 @@ app.use((req, res, next) => (req.path.startsWith('/lease/') ? next() : corsCheck
 // ── Body parsing ─────────────────────────────────────────────────────────────
 // Uploads (lease PDFs, tenant documents) are sent as base64 JSON: up to 3 MB files
 app.use(['/api/leases/templates', '/api/tenants/:id/documents'], express.json({ limit: '4.4mb' }))
-app.use('/api/tenants/import', express.json({ limit: '4mb' }))
+app.use(['/api/tenants/import', '/api/admin/platform/reconcile'], express.json({ limit: '4mb' }))
 app.use(express.json({ limit: '2mb' }))
 app.use(express.urlencoded({ extended: true }))
 app.use(cookieParser())

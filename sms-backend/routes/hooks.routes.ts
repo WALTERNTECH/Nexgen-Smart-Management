@@ -47,7 +47,9 @@ router.post('/c2b/confirm', async (req, res) => {
     })
   } catch (err) {
     // Still acknowledge: the payment is real; Safaricom retrying will not help.
+    // It is never dropped: it waits in Unmatched with the callback as sent.
     logger.error(`C2B confirmation ${b.TransID} could not be recorded`, err)
+    await paymentEngine.park(b).catch(e => logger.error(`C2B ${b.TransID} could not even be parked — find it with the statement check`, e))
   }
   res.json({ ResultCode: 0, ResultDesc: 'Success' })
 })
@@ -71,8 +73,22 @@ router.post('/payout/result', async (req, res) => {
   res.json({ ResultCode: 0, ResultDesc: 'Success' })
 })
 
-router.post('/payout/timeout', (req, res) => {
+router.post('/balance/result', async (req, res) => {
+  try { await mpesa.handleBalanceResult(req.body) } catch (err) { logger.error('Balance result could not be processed', err) }
+  res.json({ ResultCode: 0, ResultDesc: 'Success' })
+})
+router.post('/balance/timeout', async (req, res) => {
+  try { await mpesa.handleBalanceResult(req.body, true) } catch (err) { logger.error('Balance timeout could not be processed', err) }
+  res.json({ ResultCode: 0, ResultDesc: 'Success' })
+})
+
+router.post('/payout/timeout', async (req, res) => {
   logger.warn('Payout timed out in the Safaricom queue', req.body?.Result?.ConversationID)
+  try {
+    await paymentEngine.handlePayoutTimeout(req.body)
+  } catch (err) {
+    logger.error('Payout timeout could not be processed', err)
+  }
   res.json({ ResultCode: 0, ResultDesc: 'Success' })
 })
 

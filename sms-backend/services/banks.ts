@@ -1,3 +1,4 @@
+import { AppError } from '@middleware/errorHandler'
 /**
  * Banks an agent can be paid out to. The payout is an M-Pesa business
  * payment to the bank's paybill with the agent's account number as the
@@ -20,4 +21,18 @@ export const BANKS: Array<{ code: string; name: string; paybill: string }> = [
 
 export function bankByCode(code: string | null | undefined) {
   return BANKS.find(b => b.code === code) ?? null
+}
+
+/**
+ * Payouts reach the bank as an M-Pesa business payment, whose account field
+ * holds 13 characters at most. A longer number would be cut short and the
+ * money would not reach the right account, so it is refused when saved.
+ */
+export function checkPayoutAccount(input: unknown): string {
+  const account = String(input ?? '').replace(/\s/g, '')
+  if (!/^[0-9A-Za-z-]{5,}$/.test(account)) throw new AppError('Enter the bank account number', 400)
+  if (account.length > 13) {
+    throw new AppError(`M-Pesa can pay bank account numbers of up to 13 characters, and this one has ${account.length}. Use another account of yours for payouts, or ask your bank for the number to use with its M-Pesa paybill.`, 400)
+  }
+  return account
 }

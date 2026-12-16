@@ -193,6 +193,7 @@ const BADGES: Record<string, [string, string]> = {
   sent: ['bg-ok-50 text-ok-700', 'Paid out'],
   pending: ['bg-ink-100 text-ink-700', 'Payout queued'],
   processing: ['bg-warn-50 text-warn-700', 'Paying out'],
+  unconfirmed: ['bg-warn-50 text-warn-700', 'No answer — check'],
   failed: ['bg-bad-50 text-bad-700', 'Payout failed'],
   held: ['bg-warn-50 text-warn-700', 'Payout on hold'],
   none: ['bg-ink-100 text-ink-600', 'Recorded'],

@@ -10,7 +10,7 @@ import { LoginResult, RegisterDto, JwtPayload } from '@shared-types/auth.types'
 import { requireKePhone, toKePhone } from './phone'
 import crypto from 'crypto'
 import { NotificationService } from './NotificationService'
-import { bankByCode } from './banks'
+import { bankByCode, checkPayoutAccount } from './banks'
 import { sequelize } from '@config/db'
 import { email as mailer } from './EmailService'
 import { forgetActiveStatus } from '@middleware/authenticate'
@@ -54,6 +54,7 @@ export class AuthService {
     const bank = bankByCode(dto.payoutBank)
     const paybill = bank?.paybill ?? (dto.payoutPaybill ?? '').trim()
     if (!/^\d{5,7}$/.test(paybill)) throw new AppError('Choose your bank, or enter its paybill number', 400)
+    const payoutAccount = checkPayoutAccount(dto.payoutAccount)
 
     const existing = await User.findOne({ where: { email } })
     if (existing) throw new AppError('An account with this email already exists — sign in instead', 409)
@@ -76,7 +77,7 @@ export class AuthService {
         kra_pin: dto.kraPin?.trim().toUpperCase() || null,
         payout_bank: bank?.code ?? 'other',
         payout_paybill: paybill,
-        payout_account: dto.payoutAccount.trim(),
+        payout_account: payoutAccount,
         payout_account_name: dto.payoutAccountName.trim(),
       }, { transaction })
       return { user, agent }

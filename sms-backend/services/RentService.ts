@@ -1,4 +1,5 @@
 import { UnitTypeGroup, Unit, Property, Owner, Payment, Tenant } from '@models/index'
+import { unitKey } from './PaymentEngine'
 import { UnitStatus } from '@models/Unit'
 import { AppError } from '@middleware/errorHandler'
 import { logger } from '@config/logger'
@@ -65,7 +66,7 @@ export class RentService {
     if (!Number.isInteger(count) || count < 1 || count > 200) throw new AppError('Add between 1 and 200 units at a time', 400)
     if (!Number.isInteger(start) || start < 0 || start > 99999) throw new AppError('Starting number must be 0 or more', 400)
     const names = Array.from({ length: count }, (_, i) => `${prefix}${start + i}`)
-    const norm = (v: string) => v.toUpperCase().replace(/[^A-Z0-9]/g, '')
+    const norm = unitKey
     const existing = await Unit.findAll({ where: { property_id: propertyId }, attributes: ['unit_number'] })
     const taken = new Set(existing.map(u => norm(u.unit_number)))
     const clash = names.find(n => taken.has(norm(n)))

@@ -1,4 +1,5 @@
 import { Unit, Property, Tenant, Payment, StkRequest, UnitTypeGroup, Charge, MeterReading } from '@models/index'
+import { unitKey } from './PaymentEngine'
 import { pick } from './pick'
 import { sequelize } from '@config/db'
 import { UnitStatus } from '@models/Unit'
@@ -45,6 +46,9 @@ export class UnitService {
 
     for (let i = 0; i < count; i++) {
       const unit_number = `${prefix} ${startNumber + i}`
+      const existing = await Unit.findAll({ where: { property_id: propertyId }, attributes: ['unit_number'] })
+      const clash = existing.find(u => unitKey(u.unit_number) === unitKey(unit_number) && u.unit_number !== unit_number)
+      if (clash) throw new AppError(`${clash.unit_number} already exists in this property — use another prefix or starting number`, 400)
       const [unit] = await Unit.findOrCreate({
         where: { property_id: propertyId, unit_number },
         defaults: {
@@ -92,6 +96,15 @@ export class UnitService {
     if (property.agent_id !== agentId) throw new AppError('Access denied', 403)
 
     const changes = pick(data, ['unit_number', 'floor', 'status', 'unit_type_group_id'] as const)
+    if (changes.unit_number !== undefined) {
+      // The unit number is half of the M-Pesa account: two units in one building can't share it
+      const name = String(changes.unit_number).trim().slice(0, 20)
+      if (!/[A-Za-z0-9]/.test(name)) throw new AppError('Enter the unit number', 400)
+      const others = await Unit.findAll({ where: { property_id: unit.property_id }, attributes: ['id', 'unit_number'] })
+      const clash = others.find(o => o.id !== unit.id && unitKey(o.unit_number) === unitKey(name))
+      if (clash) throw new AppError(`${clash.unit_number} already exists in this property — tenants could not be told apart when they pay`, 400)
+      changes.unit_number = name
+    }
     if (changes.unit_type_group_id) {
       const group = await UnitTypeGroup.findOne({ where: { id: changes.unit_type_group_id as string, property_id: unit.property_id } })
       if (!group) throw new AppError('Rent tier not found on this property', 400)

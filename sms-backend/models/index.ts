@@ -20,13 +20,14 @@ import { PlatformSetting } from './PlatformSetting'
 import { LeaseTemplate } from './LeaseTemplate'
 import { LeaseAgreement } from './LeaseAgreement'
 import { TenantDocument } from './TenantDocument'
+import { FeeSweep } from './FeeSweep'
 
 // Add models to the sequelize instance (sequelize-typescript handles init)
 sequelize.addModels([
   User, Agent, Owner, Property, Unit, Tenant,
   Payment, Maintenance, OwnerReport, ReminderLog, StkRequest, UnitTypeGroup,
   Charge, MeterReading, SuspensePayment, PlatformSetting,
-  LeaseTemplate, LeaseAgreement, TenantDocument,
+  LeaseTemplate, LeaseAgreement, TenantDocument, FeeSweep,
 ])
 
 // ── Associations ──────────────────────────────────────────────────────────────
@@ -144,7 +145,7 @@ export {
   User, Agent, Owner, Property, Unit, Tenant,
   Payment, Maintenance, OwnerReport, ReminderLog, StkRequest, UnitTypeGroup,
   Charge, MeterReading, SuspensePayment, PlatformSetting,
-  LeaseTemplate, LeaseAgreement, TenantDocument,
+  LeaseTemplate, LeaseAgreement, TenantDocument, FeeSweep,
 }
 
 // ── Re-export enums ───────────────────────────────────────────────────────────

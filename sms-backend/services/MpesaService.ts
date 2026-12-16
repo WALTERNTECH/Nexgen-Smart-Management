@@ -51,6 +51,16 @@ interface StoredConfig {
   lastCheck?: { ok: boolean; at: string; message: string; warning?: boolean } | null
   forwardConfirmUrl?: string
   forwardValidateUrl?: string
+  /** Last paybill balance from Safaricom (also proves the payout initiator works) */
+  balance?: BalanceCheck | null
+}
+
+export interface BalanceCheck {
+  status: 'asked' | 'ok' | 'failed'
+  at: string
+  ref?: string
+  message?: string
+  accounts?: Array<{ name: string; available: number }>
 }
 
 const SETTINGS_KEY = 'mpesa'
@@ -164,6 +174,7 @@ export class MpesaService {
       registeredAt: c.registeredAt,
       lastCheck: c.lastCheck,
       payoutsReady: !!(c.initiatorName && c.securityCredential),
+      balance: c.source === 'console' ? (await loadStored()).balance ?? null : null,
       confirmationUrl: hooks.confirm,
       validationUrl: hooks.validate,
       forwardConfirmUrl: c.forwardConfirmUrl,
@@ -179,6 +190,8 @@ export class MpesaService {
       stk: `${base}/stk`,
       payoutResult: `${base}/payout/result`,
       payoutTimeout: `${base}/payout/timeout`,
+      balanceResult: `${base}/balance/result`,
+      balanceTimeout: `${base}/balance/timeout`,
     }
   }
 
@@ -204,6 +217,10 @@ export class MpesaService {
     const shortcode = String(input.shortcode ?? '').trim()
     if (!/^\d{5,7}$/.test(shortcode)) throw new AppError('Enter the paybill number: 5 to 7 digits', 400)
     const s = await loadStored()
+    const credential = input.securityCredential?.replace(/\s/g, '') ?? ''
+    if (credential && !(credential.length >= 300 && /^[A-Za-z0-9+/]+={0,2}$/.test(credential))) {
+      throw new AppError('The security credential is the long encrypted text (about 344 characters) that the Daraja portal makes from the initiator password — not the password itself. On the Daraja portal, open your app, find "Security Credentials", enter the initiator password and copy the result here.', 400)
+    }
     const next: StoredConfig = {
       ...s,
       environment: input.environment === 'sandbox' ? 'sandbox' : 'production',
@@ -212,7 +229,7 @@ export class MpesaService {
       consumerSecret: input.consumerSecret?.trim() ? seal(input.consumerSecret.trim()) : s.consumerSecret,
       passkey: input.passkey?.trim() ? seal(input.passkey.trim()) : s.passkey,
       initiatorName: input.initiatorName?.trim() || s.initiatorName,
-      securityCredential: input.securityCredential?.trim() ? seal(input.securityCredential.trim()) : s.securityCredential,
+      securityCredential: credential ? seal(credential) : s.securityCredential,
       live: false,
     }
     if (!next.consumerKey || !next.consumerSecret) {
@@ -247,6 +264,10 @@ export class MpesaService {
         : { ok: true, at: new Date().toISOString(), message: 'Connected — payments are live' },
     }
     await saveStored(done, userId)
+    // 3. Payout login works? Asking for the balance needs the initiator, so it proves it
+    if (next.initiatorName && next.securityCredential) {
+      await this.checkBalance().catch(err => logger.warn(`Balance check after setup failed: ${(err as Error).message}`))
+    }
     logger.info(`M-Pesa configured — paybill ${shortcode} (${done.environment}) by ${userId}`)
     return this.publicStatus()
   }
@@ -316,6 +337,59 @@ export class MpesaService {
       throw new Error(String(msg))
     }
     return 'registered'
+  }
+
+  /**
+   * Asks Safaricom for the paybill's balance. The answer comes back to the
+   * balance hook a few seconds later; a refusal there means the initiator
+   * name or security credential is wrong, so payouts would fail too.
+   */
+  async checkBalance(): Promise<BalanceCheck> {
+    const c = await this.config()
+    if (!c.initiatorName || !c.securityCredential) throw new AppError('Add the initiator name and security credential first', 400)
+    const token = await this.token()
+    const hooks = this.hookUrls(c.callbackToken)
+    let check: BalanceCheck
+    try {
+      const { data } = await axios.post(`${baseUrl(c.environment)}/mpesa/accountbalance/v1/query`, {
+        Initiator: c.initiatorName, SecurityCredential: c.securityCredential, CommandID: 'AccountBalance',
+        PartyA: c.shortcode, IdentifierType: '4', Remarks: 'FPESA balance check',
+        QueueTimeOutURL: hooks.balanceTimeout, ResultURL: hooks.balanceResult,
+      }, { headers: { Authorization: `Bearer ${token}` }, timeout: 15_000 })
+      check = String(data.ResponseCode) === '0'
+        ? { status: 'asked', at: new Date().toISOString(), ref: String(data.ConversationID ?? data.OriginatorConversationID ?? '') }
+        : { status: 'failed', at: new Date().toISOString(), message: String(data.ResponseDescription ?? 'Refused') }
+    } catch (err) {
+      const d = axios.isAxiosError(err) ? err.response?.data as { errorMessage?: string } | undefined : undefined
+      check = { status: 'failed', at: new Date().toISOString(), message: String(d?.errorMessage ?? (err as Error).message).slice(0, 250) }
+    }
+    const s = await loadStored()
+    await saveStored({ ...s, balance: check })
+    return check
+  }
+
+  async handleBalanceResult(body: { Result?: { ResultCode?: number | string; ResultDesc?: string; ConversationID?: string; ResultParameters?: { ResultParameter?: Array<{ Key?: string; Value?: unknown }> | { Key?: string; Value?: unknown } } } }, timedOut = false): Promise<void> {
+    const r = body?.Result
+    if (!r) return
+    const s = await loadStored()
+    if (s.balance?.ref && r.ConversationID && s.balance.ref !== r.ConversationID) return
+    const at = new Date().toISOString()
+    if (timedOut) { await saveStored({ ...s, balance: { status: 'failed', at, message: 'Safaricom’s queue timed out — try again' } }); return }
+    if (Number(r.ResultCode) !== 0) {
+      const code = String(r.ResultCode)
+      const message = code === '2001'
+        ? 'Safaricom refused the initiator name or security credential. Payouts will fail until they are corrected.'
+        : `Safaricom: ${r.ResultDesc ?? 'refused'}`
+      await saveStored({ ...s, balance: { status: 'failed', at, message } })
+      return
+    }
+    const params = r.ResultParameters?.ResultParameter
+    const list = Array.isArray(params) ? params : params ? [params] : []
+    const raw = String(list.find(p => p.Key === 'AccountBalance')?.Value ?? '')
+    // "Working Account|KES|1000.00|1000.00|0.00|0.00&Utility Account|KES|…"
+    const accounts = raw.split('&').map(part => part.split('|')).filter(p => p.length >= 3)
+      .map(p => ({ name: p[0].trim(), available: Number(p[2]) || 0 }))
+    await saveStored({ ...s, balance: { status: 'ok', at, accounts } })
   }
 
   /** Sends the M-Pesa PIN prompt to a tenant's phone. */

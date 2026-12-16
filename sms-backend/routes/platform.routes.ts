@@ -3,10 +3,15 @@ import { Op } from 'sequelize'
 import { authenticate } from '@middleware/authenticate'
 import { requireAdmin, requireSuperAdmin } from '@middleware/role'
 import { mpesa } from '@services/MpesaService'
-import { paymentEngine } from '@services/PaymentEngine'
+import { paymentEngine, unitKey } from '@services/PaymentEngine'
 import { QueryTypes } from 'sequelize'
 import { sequelize, DB_SCHEMA } from '@config/db'
-import { Payment, Agent, Property, Unit, SuspensePayment } from '@models/index'
+import { Payment, Agent, Property, Unit, SuspensePayment, Tenant } from '@models/index'
+import { createHash } from 'crypto'
+import { fees } from '@services/FeeService'
+import { reconcile } from '@services/ReconcileService'
+import { normalizeRef } from '@services/payCode'
+import { toMsisdn } from '@services/phone'
 import { AppError } from '@middleware/errorHandler'
 import { email } from '@services/EmailService'
 import { NotificationService, smsPublicStatus, configureSms } from '@services/NotificationService'
@@ -23,6 +28,7 @@ const handle = (fn: (req: Request) => Promise<unknown>) => async (req: Request, 
 router.get('/mpesa', handle(() => mpesa.publicStatus()))
 router.put('/mpesa', requireSuperAdmin, handle(req => mpesa.configure(req.body ?? {}, req.user!.id)))
 router.post('/mpesa/disable', requireSuperAdmin, handle(req => mpesa.disable(req.user!.id)))
+router.post('/mpesa/balance', handle(() => mpesa.checkBalance()))
 router.put('/mpesa/forwarding', requireSuperAdmin, handle(req => mpesa.setForwarding(req.body ?? {}, req.user!.id)))
 
 // ── Email and SMS: set once here, used everywhere ──────────────────────────
@@ -57,7 +63,7 @@ router.get('/money', handle(async req => {
     COALESCE(sum(${alias}.agent_amount) FILTER (WHERE ${viaPaybill}), 0)::bigint AS agents_share,
     COALESCE(sum(${alias}.agent_amount) FILTER (WHERE ${alias}.payout_status = 'sent'), 0)::bigint AS paid_out,
     COALESCE(sum(${alias}.agent_amount) FILTER (WHERE ${alias}.payout_status IN ('pending', 'processing')), 0)::bigint AS on_the_way,
-    COALESCE(sum(${alias}.agent_amount) FILTER (WHERE ${alias}.payout_status IN ('held', 'failed')), 0)::bigint AS needs_attention,
+    COALESCE(sum(${alias}.agent_amount) FILTER (WHERE ${alias}.payout_status IN ('held', 'failed', 'unconfirmed')), 0)::bigint AS needs_attention,
     COALESCE(sum(${alias}.gross_amount) FILTER (WHERE NOT (${viaPaybill})), 0)::bigint AS recorded,
     count(*) FILTER (WHERE NOT (${viaPaybill}))::int AS recorded_count`
   const q = <T extends object>(sql: string, replacements: Record<string, unknown> = {}) =>
@@ -89,10 +95,59 @@ router.get('/money', handle(async req => {
 }))
 
 // ── Shared paybill: payments that are not FPESA's ──────────────────────────
-router.get('/foreign', handle(() => SuspensePayment.findAll({
-  where: { status: 'foreign' }, order: [['created_at', 'DESC']], limit: 200,
-  attributes: { exclude: ['raw'] },
-})))
+/**
+ * Payments that are not FPESA accounts. Some are a tenant's rent typed
+ * wrongly ("A20" with no pay code): each row says which units it could be,
+ * by the unit number in the account and by the payer's phone, so the admin
+ * can assign it.
+ */
+router.get('/foreign', handle(async () => {
+  const rows = await SuspensePayment.findAll({
+    where: { status: 'foreign' }, order: [['created_at', 'DESC']], limit: 200,
+    attributes: { exclude: ['raw'] },
+  })
+  if (!rows.length) return []
+  const units = await Unit.findAll({ attributes: ['id', 'unit_number', 'property_id'], include: [{ model: Property, as: 'property', attributes: ['id', 'name', 'pay_code'] }], limit: 50000 })
+  const byNumber = new Map<string, Unit[]>()
+  for (const u of units) {
+    const k = unitKey(u.unit_number).replace(/^0+/, '')
+    if (k) byNumber.set(k, [...(byNumber.get(k) ?? []), u])
+  }
+  const tenants = await Tenant.findAll({ where: { is_active: true }, attributes: ['id', 'full_name', 'phone', 'unit_id'], limit: 50000 })
+  const byPhone = new Map<string, Tenant>()
+  for (const t of tenants) {
+    const m = toMsisdn(t.phone)
+    if (!/^254\d{9}$/.test(m)) continue
+    byPhone.set(m, t)
+    byPhone.set(createHash('sha256').update(m).digest('hex'), t)
+  }
+  const unitById = new Map(units.map(u => [u.id, u]))
+  const describe = (u: Unit, by: string, tenant?: Tenant) => {
+    const p = (u as Unit & { property?: Property }).property
+    return { unit_id: u.id, unit: u.unit_number, property: p?.name ?? '', account: p?.pay_code ? `${p.pay_code}${normalizeRef(u.unit_number)}` : null, tenant: tenant?.full_name ?? null, by }
+  }
+  return rows.map(r => {
+    const ref = unitKey(r.bill_ref ?? '')
+    const out = new Map<string, ReturnType<typeof describe>>()
+    const payer = String(r.msisdn ?? '').trim()
+    const t = byPhone.get(payer.toLowerCase()) ?? byPhone.get(toMsisdn(payer))
+    const tu = t?.unit_id ? unitById.get(t.unit_id) : undefined
+    if (t && tu) out.set(tu.id, describe(tu, 'payer phone', t))
+    // the account ends with a unit number: "A20", "KILIMANI A20"
+    for (let i = 0; i < ref.length && out.size < 6; i++) {
+      const tail = ref.slice(i).replace(/^0+/, '')
+      if (tail.length < 1 || ref.length - i > 8) continue
+      for (const u of byNumber.get(tail) ?? []) if (!out.has(u.id)) out.set(u.id, describe(u, 'unit number'))
+      if (byNumber.has(tail)) break
+    }
+    return { ...r.toJSON(), possible: [...out.values()].slice(0, 6) }
+  })
+}))
+router.post('/foreign/:id/assign', requireSuperAdmin, handle(async req => {
+  const unitId = String(req.body?.unitId ?? '')
+  if (!unitId) throw new AppError('Choose the unit this payment is for', 400)
+  return paymentEngine.assignSuspense(req.params.id, unitId, { isAdmin: true })
+}))
 router.post('/foreign/:id/forward', requireSuperAdmin, handle(async req => {
   const row = await SuspensePayment.findByPk(req.params.id)
   if (!row || row.status !== 'foreign') throw new AppError('Payment not found', 404)
@@ -107,7 +162,7 @@ router.post('/foreign/:id/forward', requireSuperAdmin, handle(async req => {
 router.get('/payouts', handle(async req => {
   const status = String(req.query.status ?? 'attention')
   const where = status === 'attention'
-    ? { payout_status: { [Op.in]: ['failed', 'held', 'processing', 'pending'] }, is_voided: false }
+    ? { payout_status: { [Op.in]: ['failed', 'held', 'processing', 'pending', 'unconfirmed'] }, is_voided: false }
     : { payout_status: status, is_voided: false }
   const rows = await Payment.findAll({
     where,
@@ -122,6 +177,22 @@ router.get('/payouts', handle(async req => {
   return rows
 }))
 
+router.post('/payouts/:id/mark-sent', requireSuperAdmin, handle(req => paymentEngine.markPayoutSent(req.params.id, req.body?.receipt ? String(req.body.receipt) : null)))
+router.post('/payouts/:id/resend', requireSuperAdmin, handle(req => paymentEngine.resendPayout(req.params.id)))
+
+// ── The 0.5%: sent to the platform owner's bank ─────────────────────────────
+router.get('/fees', handle(() => fees.status()))
+router.put('/fees', requireSuperAdmin, handle(req => fees.saveSettings(req.body ?? {}, req.user!.id)))
+router.post('/fees/send', requireSuperAdmin, handle(req => fees.sweep(req.user!.id)))
+router.post('/fees/:id/resolve', requireSuperAdmin, handle(req => {
+  const outcome = req.body?.outcome === 'sent' ? 'sent' : req.body?.outcome === 'failed' ? 'failed' : null
+  if (!outcome) throw new AppError('Say whether it went through', 400)
+  return fees.resolve(req.params.id, outcome, req.body?.receipt ? String(req.body.receipt) : undefined)
+}))
+
+// ── Statement check: what Safaricom has against what FPESA recorded ─────────
+router.post('/reconcile', requireSuperAdmin, handle(req => reconcile.run(req.body ?? {}, req.user!.id)))
+
 router.post('/payouts/:id/retry', handle(async req => {
   const p = await Payment.findByPk(req.params.id)
   if (!p) throw new AppError('Payment not found', 404)
@@ -133,6 +204,7 @@ router.post('/payouts/:id/retry', handle(async req => {
 router.get('/unmatched', handle(() => paymentEngine.listSuspense(null)))
 
 router.post('/unmatched/:id/assign', handle(async req => {
+  if (req.body?.unitId) return paymentEngine.assignSuspense(req.params.id, String(req.body.unitId), { isAdmin: true })
   const { unit } = await paymentEngine.resolveAccount(String(req.body?.account ?? ''))
   if (!unit) throw new AppError('That account does not match any unit (property code + unit number)', 400)
   return paymentEngine.assignSuspense(req.params.id, unit.id, { isAdmin: true })

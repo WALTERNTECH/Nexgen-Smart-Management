@@ -144,16 +144,22 @@ check(p1 && ['held', 'processing', 'pending', 'sent'].includes(p1.payout_status)
 check(pays?.meta?.total >= 1, 'payments list has meta')
 await call('PATCH', `/api/payments/${p1?.id}/void`, { token: t, body: { reason: 'smoke' }, expect: 400 }) // paybill money can't be voided by the agent
 
+// Wrong unit typed from a tenant's own phone → recorded on that tenant's unit
+const transId3 = `SMK${run}C`
+await call('POST', `${hook}/c2b/confirm`, { body: { TransID: transId3, TransAmount: '700', BillRefNumber: `${payCode}Z98`, MSISDN: '254700000004', TransTime: transTime } })
+const byPhone = ((await call('GET', `/api/payments?month=${monthStr}`, { token: t }))?.data ?? []).find(p => p.mpesa_receipt === transId3)
+check(byPhone?.unit_id === u2.id, 'wrong unit from a tenant\'s phone → recorded on that tenant\'s unit')
+
 // Wrong unit typed → unmatched; agent assigns it
 const transId2 = `SMK${run}B`
-await call('POST', `${hook}/c2b/confirm`, { body: { TransID: transId2, TransAmount: '5000', BillRefNumber: `${payCode}Z99`, MSISDN: '254700000004', TransTime: transTime } })
+await call('POST', `${hook}/c2b/confirm`, { body: { TransID: transId2, TransAmount: '5000', BillRefNumber: `${payCode}Z99`, MSISDN: '254700000098', TransTime: transTime } })
 const un = await call('GET', '/api/payments/unmatched', { token: t })
 const s = (un?.data ?? []).find(x => x.trans_id === transId2)
 check(!!s, 'unmatched payment shows for the agent whose code was typed')
 if (s) await call('POST', `/api/payments/unmatched/${s.id}/assign`, { token: t, body: { unitId: u2.id } })
 board = (await call('GET', `/api/billing/board/${propId}?month=${monthStr}`, { token: t }))?.data
 row = board?.units?.find(r => r.unit_id === u2.id)
-check(row?.status === 'partial' && row?.amount_paid === 5000, `assigned payment credits the unit (${row?.status}, ${row?.amount_paid})`)
+check(row?.status === 'partial' && row?.amount_paid === 5700, `assigned payment credits the unit (5000 + the 700 matched by phone) (${row?.status}, ${row?.amount_paid})`)
 
 // Manual cash payment
 const cash = await call('POST', '/api/payments/manual', { token: t, body: { unit_id: u2.id, gross_amount: 2000, month, year, payment_method: 'cash' } })

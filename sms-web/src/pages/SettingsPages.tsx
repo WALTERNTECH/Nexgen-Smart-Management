@@ -281,7 +281,7 @@ export function SettingsPage() {
                 </Select>
               </Field>
               {form.payout_bank === 'other' && <Field label="Bank paybill number"><Input inputMode="numeric" value={form.payout_paybill} onChange={(e) => set('payout_paybill')(e.target.value.replace(/\D/g, '').slice(0, 7))} /></Field>}
-              <Field label="Account number" hint={bank ? `Sent via ${bank.name} paybill ${bank.paybill}` : undefined}><Input value={form.payout_account} onChange={(e) => set('payout_account')(e.target.value.replace(/\s/g, '').slice(0, 30))} /></Field>
+              <Field label="Account number" hint={bank ? `Sent via ${bank.name} paybill ${bank.paybill}` : 'Up to 13 characters'} error={form.payout_account.length > 13 ? 'M-Pesa can pay account numbers of up to 13 characters — use another account of yours' : undefined}><Input value={form.payout_account} invalid={form.payout_account.length > 13} onChange={(e) => set('payout_account')(e.target.value.replace(/\s/g, '').slice(0, 30))} /></Field>
               <Field label="Account name"><Input value={form.payout_account_name} onChange={(e) => set('payout_account_name')(e.target.value)} /></Field>
               <div className="flex justify-end">
                 <Button loading={save.isPending && !confirmFor} onClick={() => {
