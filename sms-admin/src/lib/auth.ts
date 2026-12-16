@@ -2,6 +2,8 @@ import { create } from 'zustand'
 
 export interface SessionUser {
   id: string; email: string; firstName: string; lastName: string; role: string; agentId: string
+  /** Signed in with a temporary password: only My account opens until it is changed */
+  mustChangePassword?: boolean
 }
 
 interface AuthState {

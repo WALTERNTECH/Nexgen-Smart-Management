@@ -240,7 +240,9 @@ export class AdminService {
     const user = agent.user as User
     const bcrypt = require('bcrypt')
     const password_hash = await bcrypt.hash(newPassword, 12)
-    await user.update({ password_hash })
+    // The agent must replace a password someone else chose, and old sign-ins end
+    await user.update({ password_hash, must_change_password: true, token_version: (user.token_version ?? 0) + 1, failed_logins: 0, locked_until: null })
+    forgetActiveStatus(user.id)
 
     logger.info(`Password reset by admin — agentId: ${agentId}, email: ${user.email}`)
   }

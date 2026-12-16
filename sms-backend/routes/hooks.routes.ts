@@ -5,7 +5,7 @@ import { logger } from '@config/logger'
 
 /**
  * Safaricom callbacks for the platform paybill:
- *   /hooks/pay/:token/c2b/validate   paybill validation (accept everything)
+ *   /hooks/pay/:token/c2b/validate   paybill validation (see paymentEngine.validate)
  *   /hooks/pay/:token/c2b/confirm    paybill payment confirmed
  *   /hooks/pay/:token/stk            STK prompt result
  *   /hooks/pay/:token/payout/result  bank payout result
@@ -28,8 +28,8 @@ async function requireToken(req: Request, res: Response, next: NextFunction): Pr
 
 router.use(requireToken)
 
-router.post('/c2b/validate', (_req, res) => {
-  res.json({ ResultCode: '0', ResultDesc: 'Accepted' })
+router.post('/c2b/validate', async (req, res) => {
+  res.json(await paymentEngine.validate(req.body ?? {}))
 })
 
 router.post('/c2b/confirm', async (req, res) => {
@@ -43,6 +43,7 @@ router.post('/c2b/confirm', async (req, res) => {
       msisdn: b.MSISDN,
       payerName: [b.FirstName, b.MiddleName, b.LastName].filter(Boolean).join(' ') || null,
       transTime: b.TransTime,
+      raw: b,
     })
   } catch (err) {
     // Still acknowledge: the payment is real; Safaricom retrying will not help.

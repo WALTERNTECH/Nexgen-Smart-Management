@@ -54,6 +54,24 @@ export class User extends Model {
   @Column(DataType.DATE)
   declare last_login_at: Date | null
 
+  /** Raised when the password or email changes: every earlier sign-in stops working */
+  @Default(0)
+  @Column(DataType.INTEGER)
+  declare token_version: number
+
+  /** Wrong passwords in a row; the account locks for a while after too many */
+  @Default(0)
+  @Column(DataType.INTEGER)
+  declare failed_logins: number
+
+  @Column(DataType.DATE)
+  declare locked_until: Date | null
+
+  /** Set on accounts made with a temporary password: it must be changed first */
+  @Default(false)
+  @Column(DataType.BOOLEAN)
+  declare must_change_password: boolean
+
 
   @CreatedAt
   declare created_at: Date

@@ -12,14 +12,28 @@ import crypto from 'crypto'
 import { NotificationService } from './NotificationService'
 import { bankByCode } from './banks'
 import { sequelize } from '@config/db'
+import { email as mailer } from './EmailService'
+import { forgetActiveStatus } from '@middleware/authenticate'
 
 const SALT_ROUNDS = 12
 const REFRESH_TTL = 30 * 24 * 60 * 60 // 30 days in seconds
 
+const ADMIN_ROLES = ['admin', 'super_admin']
+/** Wrong passwords in a row before the account locks, and for how long */
+const MAX_FAILED = 6
+const LOCK_MINUTES = 15
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
+
 function signAccess(payload: Omit<JwtPayload, 'iat' | 'exp'>): string {
+  // Admin sessions are shorter: an admin can move platform money settings
+  const expiresIn = ADMIN_ROLES.includes(String(payload.role)) ? '12h' : env.jwt.expiresIn
   return jwt.sign(payload as object, env.jwt.secret, {
-    expiresIn: env.jwt.expiresIn as jwt.SignOptions['expiresIn'],
+    expiresIn: expiresIn as jwt.SignOptions['expiresIn'],
   })
+}
+
+function appUrl(role: string): string {
+  return (ADMIN_ROLES.includes(role) ? env.cors.adminUrl : env.cors.frontendUrl).split(',')[0].trim().replace(/\/+$/, '')
 }
 
 function signRefresh(userId: string): string {
@@ -68,6 +82,18 @@ export class AuthService {
       return { user, agent }
     })
     logger.info(`New agent registered — userId: ${user.id}, agentId: ${agent.id}`)
+    await mailer.send({
+      to: user.email,
+      subject: `Welcome to ${env.brand.name}, ${dto.firstName.trim()}`,
+      lines: [
+        `Hello ${dto.firstName.trim()},`,
+        `Your ${env.brand.name} account for ${agent.business_name} is ready. You sign in with this email address.`,
+        'Next: add your properties and units. Each property gets a pay code, and every tenant pays the FPESA paybill with their pay code and unit number as the account, for example KA27A20. Payments are matched to the unit and recorded on their own.',
+        `Rent paid through the paybill is sent to your ${bank?.name ?? 'bank'} account after the 0.5% fee. Cash and bank payments you record are free.`,
+        'If you did not create this account, reply to this email.',
+      ],
+      button: { label: 'Open FPESA MarketSync', url: appUrl('agent') },
+    })
     return this._buildLoginResult(user, agent.id)
   }
 
@@ -79,16 +105,33 @@ export class AuthService {
       include: [{ model: Agent, as: 'agent' }],
     })
 
+    if (user?.locked_until && user.locked_until.getTime() > Date.now()) {
+      const mins = Math.max(1, Math.ceil((user.locked_until.getTime() - Date.now()) / 60_000))
+      throw new AppError(`Too many wrong passwords. For your security this account is locked — try again in ${mins} minute${mins === 1 ? '' : 's'}, or reset your password.`, 429)
+    }
+
     // Timing-safe: always run bcrypt even if user not found
     const hash = user?.password_hash ?? '$2b$12$invalidhashfortimingsafety000000000000000000000'
     const valid = await bcrypt.compare(password, hash)
 
+    if (user && !valid) {
+      const failed = (user.failed_logins ?? 0) + 1
+      const lock = failed >= MAX_FAILED
+      await user.update({ failed_logins: lock ? 0 : failed, locked_until: lock ? new Date(Date.now() + LOCK_MINUTES * 60_000) : user.locked_until })
+      if (lock) {
+        logger.warn(`Account locked after ${MAX_FAILED} wrong passwords — userId: ${user.id}`)
+        void mailer.send({
+          to: user.email, subject: `${env.brand.name}: your account was locked`,
+          lines: [`Someone entered the wrong password ${MAX_FAILED} times for this account, so it is locked for ${LOCK_MINUTES} minutes.`, 'If this was not you, reset your password as soon as the lock ends.'],
+        })
+      }
+    }
     if (!user || !valid) throw new AppError('Invalid email or password', 401)
     if (!user.is_active) throw new AppError('Account deactivated — contact support', 403)
 
     const agent = user.agent as Agent | undefined
     // Track last login time
-    await user.update({ last_login_at: new Date() } as any)
+    await user.update({ last_login_at: new Date(), failed_logins: 0, locked_until: null })
     logger.info(`Login — userId: ${user.id}`)
     return this._buildLoginResult(user, agent?.id)
   }
@@ -117,6 +160,7 @@ export class AuthService {
       agentId: agent?.id,
       role: user.role as unknown as import('@shared-types/auth.types').UserRole,
       email: user.email,
+      tv: user.token_version ?? 0,
     })
 
     return { accessToken }
@@ -135,19 +179,66 @@ export class AuthService {
     return user.toJSON()
   }
 
-  async changePassword(userId: string, currentPassword: string, newPassword: string): Promise<void> {
-    const user = await User.findByPk(userId)
+  /**
+   * Changes the password. Every other sign-in (other phones, other browsers)
+   * stops working; this one gets fresh tokens so it carries on.
+   */
+  async changePassword(userId: string, currentPassword: string, newPassword: string): Promise<LoginResult> {
+    const user = await User.findByPk(userId, { include: [{ model: Agent, as: 'agent' }] })
     if (!user) throw new AppError('User not found', 404)
 
     const valid = await bcrypt.compare(currentPassword, user.password_hash)
     if (!valid) throw new AppError('Current password is incorrect', 400)
 
     if (newPassword.length < 8) throw new AppError('New password must be at least 8 characters', 400)
+    if (await bcrypt.compare(newPassword, user.password_hash)) throw new AppError('Choose a password different from the current one', 400)
 
     const password_hash = await bcrypt.hash(newPassword, SALT_ROUNDS)
-    await user.update({ password_hash })
+    await user.update({ password_hash, must_change_password: false, token_version: (user.token_version ?? 0) + 1 })
+    forgetActiveStatus(user.id)
     await redisDel(refreshKey(userId))
     logger.info(`Password changed — userId: ${userId}`)
+    await mailer.send({
+      to: user.email, subject: `${env.brand.name}: your password was changed`,
+      lines: ['The password for your account was just changed, and every other device was signed out.', 'If you did not do this, reset your password now and contact the FPESA MarketSync administrator.'],
+    })
+    return this._buildLoginResult(user, (user.agent as Agent | undefined)?.id)
+  }
+
+  /** Changes the sign-in email after checking the password. Both addresses are told. */
+  async changeEmail(userId: string, password: string, rawEmail: string): Promise<LoginResult> {
+    const next = String(rawEmail ?? '').trim().toLowerCase()
+    if (!EMAIL_RE.test(next) || next.length > 160) throw new AppError('Enter a valid email address', 400)
+    const user = await User.findByPk(userId, { include: [{ model: Agent, as: 'agent' }] })
+    if (!user) throw new AppError('User not found', 404)
+    if (!(await bcrypt.compare(String(password ?? ''), user.password_hash))) throw new AppError('Your password is not right', 400)
+    if (next === user.email) throw new AppError('That is already your email', 400)
+    if (await User.findOne({ where: { email: next } })) throw new AppError('Another account already uses that email', 409)
+    const old = user.email
+    await user.update({ email: next, token_version: (user.token_version ?? 0) + 1 })
+    forgetActiveStatus(user.id)
+    await redisDel(refreshKey(userId))
+    logger.info(`Email changed — userId: ${userId}`)
+    await mailer.send({
+      to: old, subject: `${env.brand.name}: your sign-in email was changed`,
+      lines: [`The sign-in email for your account was changed to ${next}. From now on you sign in with that address.`, 'If you did not do this, contact the FPESA MarketSync administrator straight away.'],
+    })
+    await mailer.send({
+      to: next, subject: `${env.brand.name}: this is now your sign-in email`,
+      lines: ['You will now sign in to FPESA MarketSync with this email address.'],
+      button: { label: 'Open FPESA MarketSync', url: appUrl(String(user.role)) },
+    })
+    return this._buildLoginResult(user, (user.agent as Agent | undefined)?.id)
+  }
+
+  /** Checks a password for a sensitive change (e.g. the payout bank account). */
+  async confirmPassword(userId: string, password: unknown): Promise<User> {
+    const user = await User.findByPk(userId)
+    if (!user) throw new AppError('User not found', 404)
+    if (!(await bcrypt.compare(String(password ?? ''), user.password_hash))) {
+      throw new AppError('Enter your current password to confirm this change', 400)
+    }
+    return user
   }
 
   // ── Forgotten password: a 6-digit code by SMS ──────────────────────────
@@ -161,20 +252,35 @@ export class AuthService {
     return User.findOne({ where: { phone }, order: [['created_at', 'ASC']] })
   }
 
-  /** Texts a reset code to the phone on the account. Valid 15 minutes, 5 tries. */
-  async forgotPassword(identifier: unknown): Promise<{ phoneHint: string; devCode?: string }> {
+  /** Sends a reset code by SMS and email. Valid 15 minutes, 5 tries. */
+  async forgotPassword(identifier: unknown): Promise<{ phoneHint: string; emailHint?: string; devCode?: string }> {
     const user = await this.findForReset(identifier)
     if (!user) throw new AppError('No account found with that email or phone number', 404)
     if (!user.is_active) throw new AppError('This account is deactivated — contact FPESA MarketSync support', 403)
-    if (!user.phone) throw new AppError('This account has no phone number. Ask the FPESA MarketSync administrator to reset your password.', 400)
+    const emailOn = !!(await mailer.stored()).enabled
+    if (!user.phone && !emailOn) throw new AppError('This account has no phone number. Ask the FPESA MarketSync administrator to reset your password.', 400)
     if (await redisGet(`pwreset-wait:${user.id}`)) throw new AppError('A code was just sent. Wait a minute before asking for another.', 429)
     const code = crypto.randomInt(0, 1_000_000).toString().padStart(6, '0')
     await redisSet(`pwreset:${user.id}`, JSON.stringify({ hash: this.codeHash(user.id, code), tries: 0 }), 15 * 60)
     await redisSet(`pwreset-wait:${user.id}`, '1', 60)
-    await new NotificationService().sendSms(user.phone, `Your FPESA MarketSync password reset code is ${code}. It expires in 15 minutes. If you did not ask for this, ignore this message.`)
+    let texted = false
+    if (user.phone) {
+      try {
+        await new NotificationService().sendSms(user.phone, `Your FPESA MarketSync password reset code is ${code}. It expires in 15 minutes. If you did not ask for this, ignore this message.`)
+        texted = true
+      } catch (err) {
+        if (!emailOn) throw err
+      }
+    }
+    const mailed = await mailer.send({
+      to: user.email, subject: `${env.brand.name}: your password reset code is ${code}`,
+      lines: [`Your password reset code is ${code}.`, 'It expires in 15 minutes. If you did not ask for this, ignore this email — your password stays the same.'],
+    })
     logger.info(`Password reset code sent — userId: ${user.id}`)
+    const [name, domain] = user.email.split('@')
     return {
-      phoneHint: `•••• ${user.phone.slice(-3)}`,
+      phoneHint: texted && user.phone ? `•••• ${user.phone.slice(-3)}` : '',
+      ...(mailed ? { emailHint: `${name.slice(0, 2)}•••@${domain}` } : {}),
       // Only for automated tests against a *_test copy of the database
       ...(process.env.EXPOSE_RESET_CODE === '1' && /_test$/.test(process.env.DB_SCHEMA ?? '') ? { devCode: code } : {}),
     }
@@ -204,15 +310,23 @@ export class AuthService {
       throw new AppError(`That code is not right. ${4 - state.tries > 0 ? `${4 - state.tries} tries left.` : 'Ask for a new one.'}`, 400)
     }
     await redisDel(key)
-    await user.update({ password_hash: await bcrypt.hash(pw, SALT_ROUNDS) })
+    await user.update({
+      password_hash: await bcrypt.hash(pw, SALT_ROUNDS), token_version: (user.token_version ?? 0) + 1,
+      failed_logins: 0, locked_until: null, must_change_password: false,
+    })
+    forgetActiveStatus(user.id)
     await redisDel(refreshKey(user.id))
     logger.info(`Password reset — userId: ${user.id}`)
+    await mailer.send({
+      to: user.email, subject: `${env.brand.name}: your password was reset`,
+      lines: ['Your password was reset with a code, and every device was signed out.', 'If you did not do this, contact the FPESA MarketSync administrator straight away.'],
+    })
   }
 
   private async _buildLoginResult(user: User, agentId?: string): Promise<LoginResult> {
     const role = user.role as unknown as import('@shared-types/auth.types').UserRole
 
-    const accessToken = signAccess({ id: user.id, agentId, role, email: user.email })
+    const accessToken = signAccess({ id: user.id, agentId, role, email: user.email, tv: user.token_version ?? 0 })
     const refreshToken = signRefresh(user.id)
     await redisSet(refreshKey(user.id), refreshToken, REFRESH_TTL)
 
@@ -227,6 +341,7 @@ export class AuthService {
         lastName: nameParts.slice(1).join(' ') ?? '',
         role,
         agentId,
+        mustChangePassword: !!user.must_change_password,
       },
     }
   }
@@ -234,19 +349,23 @@ export class AuthService {
    * Register a new admin account — only callable by existing admins.
    * Creates a User with ADMIN role, no Agent record.
    */
-  async registerAdmin(dto: { full_name: string; email: string; password: string; phone?: string }): Promise<{ id: string; full_name: string; email: string; role: string }> {
-    const bcrypt = require('bcrypt')
-    const existing = await User.findOne({ where: { email: dto.email.toLowerCase().trim() } })
+  async registerAdmin(dto: { full_name: string; email: string; password: string; phone?: string; super_admin?: boolean; temporary?: boolean }): Promise<{ id: string; full_name: string; email: string; role: string }> {
+    const address = String(dto.email ?? '').toLowerCase().trim()
+    if (!EMAIL_RE.test(address)) throw new AppError('Enter a valid email address', 400)
+    if (!String(dto.full_name ?? '').trim()) throw new AppError('Enter the admin\'s name', 400)
+    const existing = await User.findOne({ where: { email: address } })
     if (existing) throw new AppError('Email already registered', 409)
-    if (dto.password.length < 8) throw new AppError('Password must be at least 8 characters', 400)
-    const password_hash = await bcrypt.hash(dto.password, 12)
+    if (String(dto.password ?? '').length < 10) throw new AppError('Admin passwords must be at least 10 characters', 400)
+    const password_hash = await bcrypt.hash(dto.password, SALT_ROUNDS)
     const user = await User.create({
-      full_name: dto.full_name,
-      email: dto.email.toLowerCase().trim(),
-      phone: dto.phone ?? null,
+      full_name: dto.full_name.trim(),
+      email: address,
+      phone: dto.phone ? toKePhone(dto.phone) : null,
       password_hash,
-      role: UserRole.ADMIN,
+      role: dto.super_admin ? UserRole.SUPER_ADMIN : UserRole.ADMIN,
       is_active: true,
+      // A password someone else chose must be replaced at first sign-in
+      must_change_password: dto.temporary !== false,
     })
     logger.info('Admin registered — userId: ' + user.id + ', email: ' + user.email)
     return { id: user.id, full_name: user.full_name, email: user.email, role: user.role }

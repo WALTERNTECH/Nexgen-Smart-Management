@@ -10,6 +10,8 @@ export interface JwtPayload {
   agentId?: string
   role: UserRole
   email: string
+  /** The user's token_version when signed: a password or email change raises it */
+  tv?: number
   iat?: number
   exp?: number
 }
@@ -40,5 +42,7 @@ export interface LoginResult {
     lastName: string
     role: UserRole
     agentId?: string
+    /** A temporary password is in use: it must be changed before anything else */
+    mustChangePassword?: boolean
   }
 }

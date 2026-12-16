@@ -114,14 +114,16 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
       </nav>
       <div className="space-y-3 border-t border-white/[0.08] p-3">
         <InstallButton />
-        <div className="flex items-center gap-3 rounded-xl px-2 py-1.5">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gold-600 text-[13px] font-bold text-white">
-            {(user?.firstName?.[0] ?? '') + (user?.lastName?.[0] ?? '')}
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-[13.5px] font-semibold text-white">{user?.firstName} {user?.lastName}</div>
-            <div className="truncate text-[12px] text-ink-400">{business ?? user?.email}</div>
-          </div>
+        <div className="flex items-center gap-1 rounded-xl px-1 py-1">
+          <Link to="/settings#account" onClick={onNavigate} className="flex min-w-0 flex-1 items-center gap-3 rounded-xl px-1 py-0.5 hover:bg-white/[0.06]" title="Your profile, email and password">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gold-600 text-[13px] font-bold text-white">
+              {(user?.firstName?.[0] ?? '') + (user?.lastName?.[0] ?? '')}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-[13.5px] font-semibold text-white">{user?.firstName} {user?.lastName}</div>
+              <div className="truncate text-[12px] text-ink-400">{business ?? user?.email} · Profile</div>
+            </div>
+          </Link>
           <button onClick={() => (pending ? setAskSignOut(true) : void signOut())} className="rounded-lg p-2 text-ink-400 hover:bg-white/[0.06] hover:text-white" title="Sign out" aria-label="Sign out">
             <LogOut className="h-4 w-4" />
           </button>
@@ -238,10 +240,13 @@ function OfflineNotice() {
 
 export function AppLayout() {
   const token = useAuth((s) => s.token)
+  const mustChange = useAuth((s) => !!s.user?.mustChangePassword)
   const [drawer, setDrawer] = useState(false)
   const { pathname } = useLocation()
   useEffect(() => { setDrawer(false); window.scrollTo(0, 0) }, [pathname])
   if (!token) return <Navigate to="/login" replace />
+  // A password the administrator set must be replaced first
+  if (mustChange && pathname !== '/settings') return <Navigate to="/settings#password" replace />
 
   return (
     <div className="min-h-dvh">

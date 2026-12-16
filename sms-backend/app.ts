@@ -4,6 +4,7 @@ import helmet from 'helmet'
 import morgan from 'morgan'
 import cookieParser from 'cookie-parser'
 import rateLimit from 'express-rate-limit'
+import { PgRateStore } from '@config/rateStore'
 
 import { env } from '@config/env'
 import { logger } from '@config/logger'
@@ -81,25 +82,50 @@ app.use('/api', rateLimit({
   skip: (req) => req.path.startsWith('/cron'),
   message: { success: false, message: 'Too many requests — slow down' },
 }))
+// The limits below guard sign-in and money settings. Their counts are kept in
+// the database so they hold across every server instance; if the database
+// cannot be reached the request goes ahead (the account lockout still applies).
+const shared = (prefix: string) => ({ store: new PgRateStore(prefix), passOnStoreError: true, standardHeaders: true, legacyHeaders: false })
 // Failed sign-ins only, per address and email
 app.use(['/api/auth/login', '/api/admin-auth/login'], rateLimit({
+  ...shared('login'),
   windowMs: 15 * 60 * 1000,
   max: 12,
   skipSuccessfulRequests: true,
   keyGenerator: (req) => `${req.ip}|${String(req.body?.email ?? '').toLowerCase()}`,
-  standardHeaders: true,
-  legacyHeaders: false,
   message: { success: false, message: 'Too many failed sign-ins — wait 15 minutes and try again' },
 }))
+// …and per address across all emails, against someone trying many accounts
+app.use(['/api/auth/login', '/api/admin-auth/login'], rateLimit({
+  ...shared('login-ip'),
+  windowMs: 15 * 60 * 1000, max: 60, skipSuccessfulRequests: true,
+  message: { success: false, message: 'Too many failed sign-ins from this network — wait 15 minutes and try again' },
+}))
 app.use(['/api/auth/forgot-password', '/api/auth/reset-password'], rateLimit({
+  ...shared('reset'),
   windowMs: 15 * 60 * 1000, max: 10,
   keyGenerator: (req) => `${req.ip}|${String(req.body?.identifier ?? '').toLowerCase()}`,
-  standardHeaders: true, legacyHeaders: false,
   message: { success: false, message: 'Too many attempts — wait 15 minutes and try again' },
 }))
 app.use('/api/auth/register', rateLimit({
-  windowMs: 60 * 60 * 1000, max: 20, standardHeaders: true, legacyHeaders: false,
+  ...shared('register'),
+  windowMs: 60 * 60 * 1000, max: 20,
   message: { success: false, message: 'Too many sign-ups from this network — try again later' },
+}))
+// Password, email and payout-account changes: a stolen session cannot guess the password
+app.use(['/api/auth/change-password', '/api/auth/change-email', '/api/agents/profile'], rateLimit({
+  ...shared('sensitive'),
+  windowMs: 15 * 60 * 1000, max: 20,
+  skip: (req) => req.method === 'GET',
+  keyGenerator: (req) => `${req.ip}|${req.headers.authorization?.slice(-24) ?? ''}`,
+  message: { success: false, message: 'Too many changes — wait 15 minutes and try again' },
+}))
+// Admin actions that move money or change platform settings
+app.use('/api/admin', rateLimit({
+  ...shared('admin-write'),
+  windowMs: 5 * 60 * 1000, max: 120,
+  skip: (req) => req.method === 'GET',
+  message: { success: false, message: 'Too many admin actions — wait a few minutes' },
 }))
 
 

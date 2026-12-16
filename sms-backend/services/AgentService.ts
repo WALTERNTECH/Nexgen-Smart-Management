@@ -3,6 +3,10 @@ import { AppError } from '@middleware/errorHandler'
 import { logger } from '@config/logger'
 import { requireKePhone } from './phone'
 import { bankByCode } from './banks'
+import { AuthService } from './AuthService'
+import { email } from './EmailService'
+import { NotificationService } from './NotificationService'
+import { env } from '@config/env'
 
 export interface UpdateAgentDto {
   full_name?: string
@@ -20,6 +24,8 @@ export interface UpdateAgentDto {
   reminder_template_partial?: string
   agent_fee_percent?: number
   report_auto_send_day?: number
+  /** Needed to change the payout bank account or the phone number */
+  current_password?: string
 }
 
 export class AgentService {
@@ -36,8 +42,9 @@ export class AgentService {
   }
 
   async update(agentId: string, dto: UpdateAgentDto): Promise<Agent> {
-    const agent = await Agent.findByPk(agentId)
+    const agent = await Agent.findByPk(agentId, { include: [{ model: User, as: 'user' }] })
     if (!agent) throw new AppError('Agent not found', 404)
+    const user = agent.user as User
 
     // Validate fee percent range
     if (dto.agent_fee_percent !== undefined) {
@@ -54,6 +61,7 @@ export class AgentService {
     }
 
     const phone = dto.phone === undefined ? undefined : requireKePhone(dto.phone)
+    let payoutChanged = false
     const changes: Record<string, unknown> = {}
     const text = (v: unknown, max: number) => (v === null || v === undefined ? null : String(v).trim().slice(0, max) || null)
     if (dto.business_name !== undefined) {
@@ -81,8 +89,13 @@ export class AgentService {
       if (!/^[0-9]{5,7}$/.test(paybill)) throw new AppError('Choose your bank, or enter its paybill number', 400)
       if (!/^[0-9A-Za-z-]{5,30}$/.test(account)) throw new AppError('Enter the bank account number', 400)
       if (accountName.length < 2) throw new AppError('Enter the account name', 400)
-      Object.assign(changes, { payout_bank: bank?.code ?? 'other', payout_paybill: paybill, payout_account: account, payout_account_name: accountName.slice(0, 120) })
+      const payout = { payout_bank: bank?.code ?? 'other', payout_paybill: paybill, payout_account: account, payout_account_name: accountName.slice(0, 120) }
+      payoutChanged = payout.payout_paybill !== agent.payout_paybill || payout.payout_account !== agent.payout_account
+      Object.assign(changes, payout)
     }
+    // Where the rent goes, and the phone that gets reset codes: the password must confirm these
+    const phoneChanged = phone !== undefined && phone !== user.phone
+    if (payoutChanged || phoneChanged) await new AuthService().confirmPassword(user.id, dto.current_password)
     if (dto.reminder_schedule !== undefined) {
       const r = dto.reminder_schedule
       const days = [r?.day1, r?.day2, r?.day3].map(Number)
@@ -103,6 +116,22 @@ export class AgentService {
     }
     if (Object.keys(userChanges).length) await User.update(userChanges, { where: { id: agent.user_id } })
     logger.info(`Agent updated — id: ${agentId}`)
+    if (payoutChanged) {
+      logger.warn(`Payout account changed — agent ${agentId}`)
+      const bank = bankByCode(String(changes.payout_bank)) ?? null
+      const where = `${bank?.name ?? `paybill ${changes.payout_paybill}`} account ending ${String(changes.payout_account).slice(-4)}`
+      // Told on the number and address that were on the account before the change
+      if (user.phone) {
+        await new NotificationService().sendSms(user.phone, `FPESA MarketSync: your rent payout account was changed to ${where}. If you did not do this, call the FPESA MarketSync administrator now.`).catch(() => undefined)
+      }
+      await email.send({
+        to: user.email, subject: `${env.brand.name}: your payout bank account was changed`,
+        lines: [`Rent paid through the FPESA paybill will now be sent to ${where} (${changes.payout_account_name}).`, 'If you did not make this change, sign in, change your password, and contact the FPESA MarketSync administrator straight away.'],
+      })
+    }
+    if (phoneChanged && user.phone) {
+      await new NotificationService().sendSms(user.phone, `FPESA MarketSync: the phone number on your account was changed to ${phone}. If you did not do this, contact the administrator.`).catch(() => undefined)
+    }
     return agent.reload()
   }
 

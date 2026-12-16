@@ -75,7 +75,7 @@ export function LoginPage() {
       qc.clear()
       await clearLocalData()
       setAuth(user, accessToken)
-      nav('/', { replace: true })
+      nav(user.mustChangePassword ? '/settings#password' : '/', { replace: true })
     } catch (err) {
       setError(errorMessage(err, 'Could not sign in'))
     } finally {
@@ -136,11 +136,12 @@ export function ForgotPasswordPage() {
     if (!identifier.trim()) { setError('Enter the email or phone number on your account'); return }
     setBusy(true)
     try {
-      const res = await api.post<{ data: { phoneHint: string } }>('/api/auth/forgot-password', { identifier: identifier.trim() })
-      setHint(res.data.data.phoneHint)
+      const res = await api.post<{ data: { phoneHint: string; emailHint?: string } }>('/api/auth/forgot-password', { identifier: identifier.trim() })
+      const { phoneHint, emailHint } = res.data.data
+      setHint([phoneHint && `your phone ending ${phoneHint.replace(/[^0-9]/g, '')}`, emailHint].filter(Boolean).join(' and ') || 'your phone')
       setStep('reset')
       setWait(60)
-      toast.success('Code sent by SMS')
+      toast.success('Code sent')
     } catch (err) {
       setError(errorMessage(err, 'Could not send the code'))
     } finally { setBusy(false) }
@@ -149,7 +150,7 @@ export function ForgotPasswordPage() {
   const reset = async (e: FormEvent) => {
     e.preventDefault()
     setError(null)
-    if (!/^\d{6}$/.test(code)) { setError('Enter the 6-digit code from the SMS'); return }
+    if (!/^\d{6}$/.test(code)) { setError('Enter the 6-digit code we sent'); return }
     if (password.length < 8) { setError('The new password must be at least 8 characters'); return }
     if (password !== confirm) { setError('The two passwords do not match'); return }
     setBusy(true)
@@ -168,7 +169,7 @@ export function ForgotPasswordPage() {
       <h1 className="text-[22px] font-bold tracking-tight text-ink-900">Reset your password</h1>
       {step === 'ask' ? (
         <>
-          <p className="mt-1 text-[14px] text-ink-500">We will text a 6-digit code to the phone number on your account.</p>
+          <p className="mt-1 text-[14px] text-ink-500">We will send a 6-digit code to the phone (and email) on your account.</p>
           <form onSubmit={sendCode} className="mt-6 space-y-4" noValidate>
             <Field label="Email or phone number">
               <Input value={identifier} onChange={(e) => setIdentifier(e.target.value)} autoComplete="username" autoFocus placeholder="you@agency.co.ke or 0712 345 678" />
@@ -179,9 +180,9 @@ export function ForgotPasswordPage() {
         </>
       ) : (
         <>
-          <p className="mt-1 text-[14px] text-ink-500">We texted a code to your phone ending <span className="font-semibold text-ink-800">{hint.replace(/[^0-9]/g, '')}</span>. It expires in 15 minutes.</p>
+          <p className="mt-1 text-[14px] text-ink-500">We sent a code to <span className="font-semibold text-ink-800">{hint}</span>. It expires in 15 minutes.</p>
           <form onSubmit={reset} className="mt-6 space-y-4" noValidate>
-            <Field label="Code from the SMS">
+            <Field label="6-digit code">
               <Input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} autoFocus
                 className="text-center text-[20px] font-bold tracking-[0.5em]" placeholder="••••••" />
             </Field>

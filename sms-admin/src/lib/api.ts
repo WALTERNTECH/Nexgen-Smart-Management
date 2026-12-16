@@ -14,6 +14,10 @@ api.interceptors.response.use(
   (res) => res,
   (err: AxiosError) => {
     const url = err.config?.url ?? ''
+    const body = err.response?.data as { code?: string } | undefined
+    if (err.response?.status === 403 && body?.code === 'PASSWORD_CHANGE_REQUIRED' && !location.pathname.startsWith('/account')) {
+      location.href = '/account'
+    }
     if (err.response?.status === 401 && !url.includes('/api/auth/')) {
       localStorage.removeItem('admin_token')
       localStorage.removeItem('admin_user')

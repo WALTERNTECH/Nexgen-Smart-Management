@@ -2,6 +2,47 @@ import axios from 'axios'
 import { logger } from '@config/logger'
 import { env } from '@config/env'
 import { AppError } from '@middleware/errorHandler'
+import { readSetting, writeSetting } from './settingsStore'
+import { seal, open } from './secretBox'
+
+/**
+ * The Africa's Talking account used for SMS. Set in the admin console; until
+ * then the AT_* environment settings are used.
+ */
+interface SmsStored { username?: string; apiKey?: string /* sealed */; senderId?: string; updatedAt?: string }
+export interface SmsConfig { username: string; apiKey: string; senderId: string; source: 'console' | 'environment' }
+
+export async function smsConfig(): Promise<SmsConfig> {
+  const s = await readSetting<SmsStored>('sms')
+  if (s.username && s.apiKey) return { username: s.username, apiKey: open(s.apiKey), senderId: s.senderId ?? '', source: 'console' }
+  return { username: env.africastalking.username, apiKey: env.africastalking.apiKey, senderId: env.africastalking.senderId, source: 'environment' }
+}
+
+export async function smsPublicStatus() {
+  const c = await smsConfig()
+  return { source: c.source, username: c.username, senderId: c.senderId, configured: !!c.apiKey, sandbox: c.username === 'sandbox' }
+}
+
+export async function configureSms(input: Record<string, unknown>, userId: string) {
+  const str = (k: string) => (typeof input[k] === 'string' ? (input[k] as string).trim() : '')
+  const s = await readSetting<SmsStored>('sms')
+  const username = str('username')
+  if (!/^[A-Za-z0-9_.-]{2,60}$/.test(username)) throw new AppError("Enter the Africa's Talking app username", 400)
+  const apiKey = str('apiKey') ? seal(str('apiKey')) : s.apiKey
+  if (!apiKey) throw new AppError("Enter the Africa's Talking API key", 400)
+  const senderId = str('senderId').slice(0, 11)
+  if (senderId && !/^[A-Za-z0-9 ]{3,11}$/.test(senderId)) throw new AppError('The sender ID is 3 to 11 letters or digits', 400)
+  // Check the key before saving it as the live one
+  const base = username === 'sandbox' ? 'https://api.sandbox.africastalking.com' : 'https://api.africastalking.com'
+  try {
+    await axios.get(`${base}/version1/user`, { params: { username }, headers: { apiKey: open(apiKey), Accept: 'application/json' }, timeout: 10_000 })
+  } catch (err) {
+    const status = axios.isAxiosError(err) ? err.response?.status : undefined
+    throw new AppError(status === 401 ? "Africa's Talking refused this username and API key" : `Could not check the account: ${(err as Error).message}`, 400)
+  }
+  await writeSetting('sms', { username, apiKey, senderId, updatedAt: new Date().toISOString() }, userId)
+  return smsPublicStatus()
+}
 
 export interface SmsResult {
   messageId: string
@@ -35,9 +76,9 @@ function suppressed(phone: string): boolean {
 
 export class NotificationService {
 
-  private get baseUrl(): string {
+  private baseUrl(username: string): string {
     // Sandbox uses a different host than production
-    return env.africastalking.username === 'sandbox'
+    return username === 'sandbox'
       ? 'https://api.sandbox.africastalking.com'
       : 'https://api.africastalking.com'
   }
@@ -47,29 +88,30 @@ export class NotificationService {
       logger.info('SMS skipped: test number')
       return { messageId: 'suppressed', status: 'Suppressed' }
     }
-    if (!env.africastalking.apiKey) {
+    const at = await smsConfig()
+    if (!at.apiKey) {
       throw new AppError(
-        "Africa's Talking not configured — set AT_API_KEY in .env",
+        "SMS is not set up — add the Africa's Talking account in the admin console",
         501
       )
     }
 
     try {
       const { data } = await axios.post(
-        `${this.baseUrl}/version1/messaging`,
+        `${this.baseUrl(at.username)}/version1/messaging`,
         new URLSearchParams({
-          username: env.africastalking.username,
+          username: at.username,
           to: phone,
           message,
           // Sender ID only works in production — sandbox ignores/rejects it
-          ...(env.africastalking.senderId && env.africastalking.username !== 'sandbox'
-            ? { from: env.africastalking.senderId }
+          ...(at.senderId && at.username !== 'sandbox'
+            ? { from: at.senderId }
             : {}),
         }),
         {
           timeout: 10_000,
           headers: {
-            apiKey: env.africastalking.apiKey,
+            apiKey: at.apiKey,
             'Content-Type': 'application/x-www-form-urlencoded',
             Accept: 'application/json',
           },
@@ -123,7 +165,7 @@ export class NotificationService {
 
     try {
       const { data } = await axios.post(
-        `${this.baseUrl}/whatsapp/message/send`,
+        `${this.baseUrl(env.africastalking.username)}/whatsapp/message/send`,
         {
           username: env.africastalking.username,
           productId: env.africastalking.whatsappSender,

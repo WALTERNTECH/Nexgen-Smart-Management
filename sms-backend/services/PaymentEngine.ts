@@ -1,3 +1,4 @@
+import axios from 'axios'
 import { Op, UniqueConstraintError } from 'sequelize'
 import { sequelize, DB_SCHEMA } from '@config/db'
 import { Payment, Unit, Tenant, Property, Agent, SuspensePayment, StkRequest } from '@models/index'
@@ -38,23 +39,68 @@ export interface MpesaIn {
   transTime?: string | null
   unitId?: string
   tenantId?: string | null
+  /** The callback as Safaricom sent it, kept to pass on payments that are not ours */
+  raw?: Record<string, unknown> | null
 }
+
+/**
+ * What an account number means:
+ *   unit     — an FPESA pay code and one of its units: the payment is recorded
+ *   property — an FPESA pay code, but no such unit: held for that agent to assign
+ *   foreign  — not an FPESA account at all: on a shared paybill it is another
+ *              business's payment, kept apart and passed on to its system
+ */
+export type AccountMatch =
+  | { kind: 'unit'; property: Property; unit: Unit }
+  | { kind: 'property'; property: Property; unit: null }
+  | { kind: 'foreign'; property: null; unit: null }
 
 export class PaymentEngine {
   private notify = new NotificationService()
 
-  /** Finds the unit an M-Pesa account reference points to: "<pay code><unit>". */
-  async resolveAccount(ref: string | null | undefined): Promise<{ property: Property | null; unit: Unit | null }> {
+  /**
+   * Reads an account number: "<pay code><unit>", e.g. KA27A20 for unit A20 of
+   * the property whose pay code is KA27. Spaces, dashes and case don't matter
+   * ("ka27-a20" works), nor do words like HSE or UNIT before the unit.
+   */
+  async resolveAccount(ref: string | null | undefined): Promise<AccountMatch> {
     const clean = normalizeRef(ref ?? '')
-    if (clean.length < 5) return { property: null, unit: null }
+    if (!/^[A-Z]{2}\d{2}[A-Z0-9]+$/.test(clean)) return { kind: 'foreign', property: null, unit: null }
     const property = await Property.findOne({ where: { pay_code: clean.slice(0, 4) } })
-    if (!property) return { property: null, unit: null }
+    if (!property) return { kind: 'foreign', property: null, unit: null }
     const wanted = clean.slice(4).replace(/^(UNIT|HSE|HOUSE|RM|ROOM)/, '')
     const units = await Unit.findAll({ where: { property_id: property.id }, attributes: ['id', 'unit_number', 'property_id', 'status'] })
     const unit = units.find(u => normalizeRef(u.unit_number) === wanted)
       ?? units.find(u => normalizeRef(u.unit_number).replace(/^0+/, '') === wanted.replace(/^0+/, ''))
       ?? null
-    return { property, unit }
+    return unit ? { kind: 'unit', property, unit } : { kind: 'property', property, unit: null }
+  }
+
+  /**
+   * Safaricom's validation call, made before the tenant's money moves (only
+   * when Safaricom has switched validation on for the paybill). A known
+   * property with a wrong unit is refused, so the tenant is told at once and
+   * can pay again with the right account. Another business's payment on a
+   * shared paybill is passed to its system to decide, or accepted.
+   */
+  async validate(body: Record<string, unknown>): Promise<{ ResultCode: string; ResultDesc: string }> {
+    const accept = { ResultCode: '0', ResultDesc: 'Accepted' }
+    try {
+      const m = await this.resolveAccount(String(body?.BillRefNumber ?? ''))
+      if (m.kind === 'unit') return accept
+      if (m.kind === 'property') return { ResultCode: 'C2B00012', ResultDesc: 'Rejected' }
+      const url = (await mpesa.config()).forwardValidateUrl
+      if (!url) return accept
+      const { data } = await axios.post(url, body, { timeout: 5000 })
+      if (data && typeof data === 'object' && 'ResultCode' in data) {
+        const d = data as { ResultCode: unknown; ResultDesc?: unknown }
+        return { ResultCode: String(d.ResultCode), ResultDesc: String(d.ResultDesc ?? '') }
+      }
+      return accept
+    } catch (err) {
+      logger.warn(`C2B validation fell back to accept: ${(err as Error).message}`)
+      return accept
+    }
   }
 
   /**
@@ -73,11 +119,29 @@ export class PaymentEngine {
 
     let unit: Unit | null = null
     let property: Property | null = null
+    let foreign = false
     if (input.unitId) {
       unit = await Unit.findByPk(input.unitId)
       property = unit ? await Property.findByPk(unit.property_id) : null
     } else {
-      ({ unit, property } = await this.resolveAccount(input.billRef))
+      const m = await this.resolveAccount(input.billRef)
+      unit = m.unit; property = m.property; foreign = m.kind === 'foreign'
+    }
+
+    if (foreign) {
+      // Not an FPESA account: on a shared paybill this is another business's
+      // money. It is never recorded against a unit or paid out to an agent.
+      const [row, made] = await SuspensePayment.findOrCreate({
+        where: { trans_id: transId },
+        defaults: {
+          trans_id: transId, amount, bill_ref: input.billRef ?? null, msisdn: input.msisdn ?? null,
+          payer_name: input.payerName ?? null, trans_time: input.transTime ?? null,
+          agent_id: null, status: 'foreign', raw: input.raw ?? null,
+        },
+      })
+      logger.info(`M-Pesa ${transId} KES ${amount} — account "${input.billRef}" is not an FPESA account; kept apart`)
+      if (made) await this.forward(row.id)
+      return { payment: null, suspense: row }
     }
 
     if (!unit || !property) {
@@ -345,6 +409,38 @@ export class PaymentEngine {
     return { tried: due.length }
   }
 
+  // ── Shared paybill: passing on other businesses' payments ───────────────
+
+  /** Sends one payment that is not ours to the other system's confirmation address. */
+  async forward(id: string): Promise<void> {
+    const row = await SuspensePayment.findByPk(id)
+    if (!row || row.status !== 'foreign' || row.forward_status === 'sent') return
+    const url = (await mpesa.config()).forwardConfirmUrl
+    if (!url) { if (row.forward_status !== 'off') await row.update({ forward_status: 'off' }); return }
+    if (!row.raw) { await row.update({ forward_status: 'failed', forward_error: 'The original callback was not kept' }); return }
+    try {
+      await axios.post(url, row.raw, { timeout: 8000 })
+      await row.update({ forward_status: 'sent', forwarded_at: new Date(), forward_attempts: row.forward_attempts + 1, forward_error: null })
+    } catch (err) {
+      const status = axios.isAxiosError(err) ? err.response?.status : undefined
+      await row.update({
+        forward_status: 'failed', forward_attempts: row.forward_attempts + 1,
+        forward_error: (status ? `HTTP ${status}` : (err as Error).message).slice(0, 250),
+      })
+    }
+  }
+
+  /** With the payouts run: retry passing on, 6 tries each. */
+  async retryForwards(limit = 40): Promise<{ tried: number }> {
+    if (!(await mpesa.config()).forwardConfirmUrl) return { tried: 0 }
+    const due = await SuspensePayment.findAll({
+      where: { status: 'foreign', forward_status: { [Op.in]: ['failed', 'off'] }, forward_attempts: { [Op.lt]: 6 } },
+      order: [['created_at', 'ASC']], limit, attributes: ['id'],
+    })
+    for (const r of due) await this.forward(r.id)
+    return { tried: due.length }
+  }
+
   // ── Unmatched payments ───────────────────────────────────────────────────
 
   async listSuspense(agentId: string | null) {
@@ -358,7 +454,8 @@ export class PaymentEngine {
   /** Assigns an unmatched M-Pesa payment to a unit and records it. */
   async assignSuspense(suspenseId: string, unitId: string, actor: { agentId?: string; isAdmin?: boolean }) {
     const s = await SuspensePayment.findByPk(suspenseId)
-    if (!s || s.status !== 'open') throw new AppError('Payment not found or already assigned', 404)
+    // An admin may also assign a payment that looked foreign (e.g. a mistyped pay code)
+    if (!s || !(s.status === 'open' || (s.status === 'foreign' && actor.isAdmin))) throw new AppError('Payment not found or already assigned', 404)
     if (!actor.isAdmin && s.agent_id !== actor.agentId) throw new AppError('Payment not found', 404)
     const unit = await Unit.findByPk(unitId)
     const property = unit ? await Property.findByPk(unit.property_id) : null

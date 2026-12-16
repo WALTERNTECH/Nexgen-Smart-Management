@@ -148,6 +148,15 @@ export async function syncDatabase(): Promise<void> {
       ['properties', 'electricity_billing', "VARCHAR(10) DEFAULT 'none'"],
       ['properties', 'electricity_rate', 'INTEGER DEFAULT 0'],
       ['properties', 'service_charge', 'INTEGER DEFAULT 0'],
+      ['suspense_payments', 'raw', 'JSONB'],
+      ['suspense_payments', 'forward_status', 'VARCHAR(12)'],
+      ['suspense_payments', 'forward_attempts', 'INTEGER DEFAULT 0'],
+      ['suspense_payments', 'forwarded_at', 'TIMESTAMPTZ'],
+      ['suspense_payments', 'forward_error', 'VARCHAR(255)'],
+      ['users', 'token_version', 'INTEGER DEFAULT 0'],
+      ['users', 'failed_logins', 'INTEGER DEFAULT 0'],
+      ['users', 'locked_until', 'TIMESTAMPTZ'],
+      ['users', 'must_change_password', 'BOOLEAN DEFAULT false'],
     ]
     for (const [table, column, type] of columns) {
       await q(`ALTER TABLE IF EXISTS "${S}"."${table}" ADD COLUMN IF NOT EXISTS "${column}" ${type}`)

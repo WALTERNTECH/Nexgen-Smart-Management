@@ -64,8 +64,15 @@ export class AuthController {
   changePassword = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { currentPassword, newPassword } = req.body
-      await svc.changePassword(req.user!.id, currentPassword, newPassword)
-      res.json({ success: true, message: 'Password updated' })
+      const data = await svc.changePassword(req.user!.id, currentPassword, newPassword)
+      res.json({ success: true, message: 'Password updated — other devices were signed out', data })
+    } catch (err) { next(err) }
+  }
+
+  changeEmail = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const data = await svc.changeEmail(req.user!.id, req.body?.password, req.body?.email)
+      res.json({ success: true, message: 'Email changed', data })
     } catch (err) { next(err) }
   }
 }

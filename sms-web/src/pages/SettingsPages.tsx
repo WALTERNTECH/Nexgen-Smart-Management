@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
-import { Bell, CheckCircle2, Landmark, RotateCcw, Send, Trash2, XCircle } from 'lucide-react'
+import { Bell, CheckCircle2, KeyRound, Landmark, Mail, RotateCcw, Send, ShieldCheck, Trash2, XCircle } from 'lucide-react'
 import { api, errorMessage, get, post } from '../lib/api'
 import type { ReminderGroup, ReminderLog, ReminderPreview } from '../lib/types'
 import { useBanks, useProfile, useProperties } from '../lib/queries'
+import { useAuth, type SessionUser } from '../lib/auth'
 import { cls, dateTime, kes, localDigits } from '../lib/format'
 import { Button, Card, Empty, Field, Input, Loading, Modal, PageHeader, PhoneInput, Select, Tabs, Textarea, phoneError } from '../components/ui'
 import { InstallButton } from '../components/InstallButton'
@@ -191,7 +192,13 @@ export function SettingsPage() {
     payout_bank: '', payout_paybill: '', payout_account: '', payout_account_name: '',
     day1: '1', day2: '5', day3: '10', template: '', partial: '', agent_fee_percent: '10', report_auto_send_day: '5',
   })
-  const [pw, setPw] = useState({ current: '', next: '' })
+  const [pw, setPw] = useState({ current: '', next: '', again: '' })
+  const [mail, setMail] = useState({ email: '', password: '' })
+  // Changes to where the rent goes, or the phone that gets reset codes, need the password
+  const [confirmFor, setConfirmFor] = useState<Record<string, unknown> | null>(null)
+  const [confirmPw, setConfirmPw] = useState('')
+  const { user, setAuth } = useAuth()
+  const forced = !!user?.mustChangePassword
   useEffect(() => {
     if (!p) return
     const a = p.agent
@@ -203,19 +210,29 @@ export function SettingsPage() {
       template: a.reminder_template_sms ?? '', partial: a.reminder_template_partial ?? '', agent_fee_percent: String(a.agent_fee_percent ?? 10), report_auto_send_day: String(a.report_auto_send_day ?? 5),
     })
   }, [p])
-  useEffect(() => { if (location.hash === '#payout') setTimeout(() => document.getElementById('payout')?.scrollIntoView({ behavior: 'smooth' }), 300) }, [p])
+  useEffect(() => {
+    const id = location.hash.slice(1)
+    if (['payout', 'account', 'password'].includes(id)) setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' }), 300)
+  }, [p])
 
   const set = (k: keyof typeof form) => (v: string) => setForm((f) => ({ ...f, [k]: v }))
   const save = useMutation({
     mutationFn: (body: Record<string, unknown>) => api.patch('/api/agents/profile', body),
-    onSuccess: () => { toast.success('Saved'); qc.invalidateQueries({ queryKey: ['profile'] }) },
+    onSuccess: () => { toast.success('Saved'); setConfirmFor(null); setConfirmPw(''); qc.invalidateQueries({ queryKey: ['profile'] }) },
     onError: (e) => toast.error(errorMessage(e)),
   })
+  type Session = { data: { accessToken: string; user: SessionUser } }
   const changePw = useMutation({
-    mutationFn: () => api.patch('/api/auth/change-password', { currentPassword: pw.current, newPassword: pw.next }),
-    onSuccess: () => { toast.success('Password changed'); setPw({ current: '', next: '' }) },
+    mutationFn: () => api.patch<Session>('/api/auth/change-password', { currentPassword: pw.current, newPassword: pw.next }),
+    onSuccess: (r) => { setAuth(r.data.data.user, r.data.data.accessToken); toast.success('Password changed — other devices were signed out'); setPw({ current: '', next: '', again: '' }) },
     onError: (e) => toast.error(errorMessage(e)),
   })
+  const changeMail = useMutation({
+    mutationFn: () => api.patch<Session>('/api/auth/change-email', { email: mail.email.trim(), password: mail.password }),
+    onSuccess: (r) => { setAuth(r.data.data.user, r.data.data.accessToken); toast.success('Email changed — use it to sign in from now on'); setMail({ email: '', password: '' }); qc.invalidateQueries({ queryKey: ['profile'] }) },
+    onError: (e) => toast.error(errorMessage(e)),
+  })
+  const pwProblem = !pw.current ? 'Enter your current password' : pw.next.length < 8 ? 'The new password needs at least 8 characters' : pw.next !== pw.again ? 'The two new passwords do not match' : null
 
   if (profile.isLoading || !p) return <Loading />
   const bank = banks.data?.find((b) => b.code === form.payout_bank)
@@ -224,6 +241,12 @@ export function SettingsPage() {
   return (
     <div>
       <PageHeader title="Settings" subtitle={p.email} />
+      {forced && (
+        <div className="mb-5 flex gap-3 rounded-2xl bg-ink-900 p-4 text-white shadow-pop">
+          <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-gold-400" />
+          <div><div className="font-bold">Choose a new password</div><div className="text-[13.5px] text-ink-300">Your password was reset by the FPESA administrator. Set your own below to carry on.</div></div>
+        </div>
+      )}
       <div className="grid gap-5 lg:grid-cols-2">
         <Card title="Profile & business">
           <div className="space-y-4">
@@ -238,7 +261,9 @@ export function SettingsPage() {
             <div className="flex justify-end">
               <Button loading={save.isPending} onClick={() => {
                 const pe = phoneError(form.phone); if (pe) return toast.error(pe)
-                save.mutate({ full_name: form.full_name, phone: `+254${form.phone}`, business_name: form.business_name, office_location: form.office_location, id_number: form.id_number || null, kra_pin: form.kra_pin || null })
+                const body = { full_name: form.full_name, phone: `+254${form.phone}`, business_name: form.business_name, office_location: form.office_location, id_number: form.id_number || null, kra_pin: form.kra_pin || null }
+                if (body.phone !== p.phone) setConfirmFor(body)
+                else save.mutate(body)
               }}>Save profile</Button>
             </div>
           </div>
@@ -259,7 +284,12 @@ export function SettingsPage() {
               <Field label="Account number" hint={bank ? `Sent via ${bank.name} paybill ${bank.paybill}` : undefined}><Input value={form.payout_account} onChange={(e) => set('payout_account')(e.target.value.replace(/\s/g, '').slice(0, 30))} /></Field>
               <Field label="Account name"><Input value={form.payout_account_name} onChange={(e) => set('payout_account_name')(e.target.value)} /></Field>
               <div className="flex justify-end">
-                <Button loading={save.isPending} onClick={() => save.mutate({ payout_bank: form.payout_bank, payout_paybill: form.payout_bank === 'other' ? form.payout_paybill : undefined, payout_account: form.payout_account, payout_account_name: form.payout_account_name })}>Save bank account</Button>
+                <Button loading={save.isPending && !confirmFor} onClick={() => {
+                  const body = { payout_bank: form.payout_bank, payout_paybill: form.payout_bank === 'other' ? form.payout_paybill : undefined, payout_account: form.payout_account, payout_account_name: form.payout_account_name }
+                  const moved = form.payout_account !== (p.agent.payout_account ?? '') || form.payout_bank !== (p.agent.payout_bank ?? '') || (form.payout_bank === 'other' && form.payout_paybill !== (p.agent.payout_paybill ?? ''))
+                  if (moved) setConfirmFor(body)
+                  else save.mutate(body)
+                }}>Save bank account</Button>
               </div>
             </div>
           </Card>
@@ -304,13 +334,29 @@ export function SettingsPage() {
           </div>
         </Card>
 
-        <Card title="Password">
-          <div className="space-y-4">
-            <Field label="Current password"><Input type="password" autoComplete="current-password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} /></Field>
-            <Field label="New password" hint="At least 8 characters"><Input type="password" autoComplete="new-password" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} /></Field>
-            <div className="flex justify-end"><Button variant="secondary" loading={changePw.isPending} disabled={!pw.current || pw.next.length < 8} onClick={() => changePw.mutate()}>Change password</Button></div>
-          </div>
-        </Card>
+        <div id="account" className="scroll-mt-24">
+          <Card title={<span className="flex items-center gap-2"><Mail className="h-4 w-4 text-gold-600" />Sign-in email</span>}>
+            <div className="space-y-4">
+              <p className="text-[13.5px] text-ink-600">You sign in with <b className="text-ink-900">{p.email}</b>. Account emails go here too.</p>
+              <Field label="New email"><Input type="email" autoComplete="email" value={mail.email} onChange={(e) => setMail({ ...mail, email: e.target.value })} placeholder="you@agency.co.ke" /></Field>
+              <Field label="Your password"><Input type="password" autoComplete="current-password" value={mail.password} onChange={(e) => setMail({ ...mail, password: e.target.value })} /></Field>
+              <div className="flex justify-end"><Button variant="secondary" loading={changeMail.isPending} disabled={!/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(mail.email.trim()) || !mail.password} onClick={() => changeMail.mutate()}>Change email</Button></div>
+            </div>
+          </Card>
+        </div>
+
+        <div id="password" className="scroll-mt-24">
+          <Card title={<span className="flex items-center gap-2"><KeyRound className="h-4 w-4 text-gold-600" />Password</span>}>
+            <div className="space-y-4">
+              <Field label={forced ? 'Temporary password' : 'Current password'}><Input type="password" autoComplete="current-password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} /></Field>
+              <Field label="New password" hint="At least 8 characters"><Input type="password" autoComplete="new-password" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} /></Field>
+              <Field label="New password again"><Input type="password" autoComplete="new-password" value={pw.again} onChange={(e) => setPw({ ...pw, again: e.target.value })} /></Field>
+              {pw.again && pwProblem && <p className="text-[12.5px] text-bad-700">{pwProblem}</p>}
+              <div className="flex justify-end"><Button variant={forced ? 'primary' : 'secondary'} loading={changePw.isPending} disabled={!!pwProblem} onClick={() => changePw.mutate()}>Change password</Button></div>
+              <p className="text-[12.5px] text-ink-500">Changing it signs you out on every other phone and computer.</p>
+            </div>
+          </Card>
+        </div>
 
         <Card title="App">
           <p className="mb-3 text-[13.5px] text-ink-600">Install FPESA MarketSync on your phone or computer for one-tap access, full screen.</p>
@@ -318,6 +364,11 @@ export function SettingsPage() {
           <p className="mt-3 text-[12.5px] text-ink-500">Already installed, or your browser doesn't support installing? Use your browser menu → “Install app” / “Add to Home Screen”.</p>
         </Card>
       </div>
+      <Modal open={!!confirmFor} onClose={() => { setConfirmFor(null); setConfirmPw('') }} title="Confirm with your password"
+        subtitle={confirmFor && 'payout_account' in confirmFor ? 'Rent will be sent to the new bank account. We will text and email you about the change.' : 'This phone gets your reset codes. We will text the old number about the change.'}
+        footer={<><Button variant="secondary" onClick={() => { setConfirmFor(null); setConfirmPw('') }}>Cancel</Button><Button loading={save.isPending} disabled={!confirmPw} onClick={() => save.mutate({ ...confirmFor, current_password: confirmPw })}>Confirm</Button></>}>
+        <Field label="Your password"><Input type="password" autoComplete="current-password" value={confirmPw} onChange={(e) => setConfirmPw(e.target.value)} autoFocus onKeyDown={(e) => { if (e.key === 'Enter' && confirmPw) save.mutate({ ...confirmFor, current_password: confirmPw }) }} /></Field>
+      </Modal>
     </div>
   )
 }

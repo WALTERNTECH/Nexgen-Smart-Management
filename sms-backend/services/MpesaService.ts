@@ -30,8 +30,11 @@ export interface MpesaConfig {
   callbackToken: string
   live: boolean
   registeredAt: string | null
-  lastCheck: { ok: boolean; at: string; message: string } | null
+  lastCheck: { ok: boolean; at: string; message: string; warning?: boolean } | null
   source: 'console' | 'environment'
+  /** Shared paybill: where payments that are not FPESA's are passed on to */
+  forwardConfirmUrl: string
+  forwardValidateUrl: string
 }
 
 interface StoredConfig {
@@ -45,12 +48,26 @@ interface StoredConfig {
   callbackToken?: string
   live?: boolean
   registeredAt?: string | null
-  lastCheck?: { ok: boolean; at: string; message: string } | null
+  lastCheck?: { ok: boolean; at: string; message: string; warning?: boolean } | null
+  forwardConfirmUrl?: string
+  forwardValidateUrl?: string
 }
 
 const SETTINGS_KEY = 'mpesa'
 const CONFIG_CACHE_MS = 30_000
 let cached: { at: number; config: MpesaConfig } | null = null
+
+/** Only https addresses on the public internet: never this server or a private network. */
+export function assertPublicHttps(raw: string): void {
+  let u: URL
+  try { u = new URL(raw) } catch { throw new AppError('Enter a full web address, starting with https://', 400) }
+  if (u.protocol !== 'https:') throw new AppError('The address must start with https://', 400)
+  const h = u.hostname.toLowerCase()
+  const privateHost = h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal') ||
+    /^(127\.|10\.|0\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h) || h.startsWith('[') || /^\d+$/.test(h)
+  if (privateHost) throw new AppError('Use the public address of the other system', 400)
+  if (u.username || u.password) throw new AppError('Do not put a username or password in the address', 400)
+}
 
 export function publicApiUrl(): string {
   const url = process.env.API_BASE_URL || process.env.APP_BASE_URL || 'https://nexgen-sms-api.vercel.app'
@@ -105,6 +122,8 @@ export class MpesaService {
           registeredAt: s.registeredAt ?? null,
           lastCheck: s.lastCheck ?? null,
           source: 'console',
+          forwardConfirmUrl: s.forwardConfirmUrl ?? '',
+          forwardValidateUrl: s.forwardValidateUrl ?? '',
         }
       : {
           environment: 'sandbox',
@@ -119,6 +138,8 @@ export class MpesaService {
           registeredAt: null,
           lastCheck: s.lastCheck ?? null,
           source: 'environment',
+          forwardConfirmUrl: s.forwardConfirmUrl ?? '',
+          forwardValidateUrl: s.forwardValidateUrl ?? '',
         }
     cached = { at: Date.now(), config }
     return config
@@ -144,6 +165,9 @@ export class MpesaService {
       lastCheck: c.lastCheck,
       payoutsReady: !!(c.initiatorName && c.securityCredential),
       confirmationUrl: hooks.confirm,
+      validationUrl: hooks.validate,
+      forwardConfirmUrl: c.forwardConfirmUrl,
+      forwardValidateUrl: c.forwardValidateUrl,
     }
   }
 
@@ -206,8 +230,9 @@ export class MpesaService {
       throw new AppError('Safaricom rejected the consumer key and secret — check them on the Daraja portal', 400)
     }
     // 2. Register where Safaricom sends each paybill payment
+    let registration: 'registered' | 'already'
     try {
-      await this.registerC2B(token)
+      registration = await this.registerC2B(token)
     } catch (err) {
       const message = (err as Error).message
       await saveStored({ ...next, lastCheck: { ok: false, at: new Date().toISOString(), message } }, userId)
@@ -217,10 +242,29 @@ export class MpesaService {
       ...next,
       live: true,
       registeredAt: new Date().toISOString(),
-      lastCheck: { ok: true, at: new Date().toISOString(), message: 'Connected — payments are live' },
+      lastCheck: registration === 'already'
+        ? { ok: true, warning: true, at: new Date().toISOString(), message: 'Connected. Safaricom says this paybill already had payment URLs registered. If they are FPESA\'s from an earlier save, all is well. If another system registered them, payments will not reach FPESA until Safaricom points the paybill to the FPESA URLs below.' }
+        : { ok: true, at: new Date().toISOString(), message: 'Connected — payments are live' },
     }
     await saveStored(done, userId)
     logger.info(`M-Pesa configured — paybill ${shortcode} (${done.environment}) by ${userId}`)
+    return this.publicStatus()
+  }
+
+  /**
+   * Shared paybill: payments whose account number is not an FPESA one are
+   * passed on to the other business's own system at these addresses.
+   */
+  async setForwarding(input: { confirmUrl?: string; validateUrl?: string }, userId: string) {
+    const clean = (u?: string) => {
+      const v = String(u ?? '').trim()
+      if (!v) return ''
+      assertPublicHttps(v)
+      return v
+    }
+    const s = await loadStored()
+    await saveStored({ ...s, forwardConfirmUrl: clean(input.confirmUrl), forwardValidateUrl: clean(input.validateUrl) }, userId)
+    logger.info(`M-Pesa forwarding updated by ${userId}`)
     return this.publicStatus()
   }
 
@@ -250,7 +294,8 @@ export class MpesaService {
     return tok
   }
 
-  private async registerC2B(token: string): Promise<void> {
+  /** Returns "already" when Safaricom says the paybill already has URLs registered. */
+  private async registerC2B(token: string): Promise<'registered' | 'already'> {
     const c = await this.config()
     const hooks = this.hookUrls(c.callbackToken)
     const body = { ShortCode: c.shortcode, ResponseType: 'Completed', ConfirmationURL: hooks.confirm, ValidationURL: hooks.validate }
@@ -260,15 +305,17 @@ export class MpesaService {
     } catch (err) {
       if (axios.isAxiosError(err) && err.response?.status === 404) {
         await axios.post(`${baseUrl(c.environment)}/mpesa/c2b/v1/registerurl`, body, { headers, timeout: 15_000 })
-        return
+        return 'registered'
       }
       const data = axios.isAxiosError(err) ? err.response?.data : null
       const msg = (data as { errorMessage?: string; ResponseDescription?: string })?.errorMessage
         ?? (data as { ResponseDescription?: string })?.ResponseDescription ?? (err as Error).message
-      // Safaricom answers "URLs already registered" when they are — that is fine
-      if (/already\s+registered/i.test(String(msg))) return
+      // Safaricom answers "already registered" when the paybill has URLs. They may be
+      // ours from an earlier save, or another system's on a shared paybill.
+      if (/already\s+registered/i.test(String(msg))) return 'already'
       throw new Error(String(msg))
     }
+    return 'registered'
   }
 
   /** Sends the M-Pesa PIN prompt to a tenant's phone. */

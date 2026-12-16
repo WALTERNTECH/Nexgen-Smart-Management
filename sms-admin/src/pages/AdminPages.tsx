@@ -7,7 +7,7 @@ import { api, errorMessage, get, post } from '../lib/api'
 import { useAuth, type SessionUser } from '../lib/auth'
 import { cls, date, dateTime, kes, MONTHS, plural, prettyPhone } from '../lib/format'
 import { Brand } from '../components/Brand'
-import { Badge, Button, Card, Confirm, Empty, ErrorBox, Field, Input, Loading, Modal, PageHeader, PhoneInput, SearchInput, Select, Stat, Tabs, phoneError } from '../components/ui'
+import { Badge, Button, Card, Check, Confirm, Empty, ErrorBox, Field, Input, Loading, Modal, PageHeader, PhoneInput, SearchInput, Select, Stat, Tabs, phoneError } from '../components/ui'
 
 // ── Types ─────────────────────────────────────────────────────────────────
 
@@ -70,7 +70,7 @@ export function LoginPage() {
       const { user, accessToken } = res.data.data
       if (user.role !== 'admin' && user.role !== 'super_admin') { setError('This account is not an admin.'); return }
       setAuth(user, accessToken)
-      nav('/', { replace: true })
+      nav(user.mustChangePassword ? '/account' : '/', { replace: true })
     } catch (err) {
       setError(errorMessage(err, 'Could not sign in'))
     } finally { setBusy(false) }
@@ -108,13 +108,14 @@ function ResetPassword({ email, onDone }: { email: string; onDone: (email: strin
   const ask = async (e: FormEvent) => {
     e.preventDefault(); setError(null); setBusy(true)
     try {
-      const r = await api.post<{ data: { phoneHint: string } }>('/api/auth/forgot-password', { identifier: identifier.trim() })
-      setSent(r.data.data.phoneHint)
+      const r = await api.post<{ data: { phoneHint: string; emailHint?: string } }>('/api/auth/forgot-password', { identifier: identifier.trim() })
+      const { phoneHint, emailHint } = r.data.data
+      setSent([phoneHint && `the phone ending ${phoneHint.replace(/[^0-9]/g, '')}`, emailHint].filter(Boolean).join(' and ') || 'your phone')
     } catch (err) { setError(errorMessage(err, 'Could not send the code')) } finally { setBusy(false) }
   }
   const reset = async (e: FormEvent) => {
     e.preventDefault(); setError(null)
-    if (!/^\d{6}$/.test(code)) return setError('Enter the 6-digit code from the SMS')
+    if (!/^\d{6}$/.test(code)) return setError('Enter the 6-digit code we sent')
     if (password.length < 8) return setError('The new password must be at least 8 characters')
     setBusy(true)
     try {
@@ -126,7 +127,7 @@ function ResetPassword({ email, onDone }: { email: string; onDone: (email: strin
   return (
     <>
       <h1 className="text-[22px] font-bold tracking-tight">Reset your password</h1>
-      <p className="mt-1 text-[14px] text-ink-500">{sent ? `Code sent to the phone ending ${sent.replace(/[^0-9]/g, '')}. It expires in 15 minutes.` : 'We text a code to the phone number on your account.'}</p>
+      <p className="mt-1 text-[14px] text-ink-500">{sent ? `Code sent to ${sent}. It expires in 15 minutes.` : 'We send a code to the phone and email on your account.'}</p>
       {!sent ? (
         <form onSubmit={ask} className="mt-6 space-y-4">
           <Field label="Email or phone number"><Input value={identifier} onChange={(e) => setIdentifier(e.target.value)} autoFocus /></Field>
@@ -135,7 +136,7 @@ function ResetPassword({ email, onDone }: { email: string; onDone: (email: strin
         </form>
       ) : (
         <form onSubmit={reset} className="mt-6 space-y-4">
-          <Field label="Code from the SMS"><Input inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} autoFocus /></Field>
+          <Field label="6-digit code"><Input inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} autoFocus /></Field>
           <Field label="New password"><Input type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
           {error && <div className="rounded-xl bg-bad-50 px-3.5 py-2.5 text-[13.5px] text-bad-700">{error}</div>}
           <Button type="submit" block loading={busy} icon={<KeyRound className="h-4 w-4" />}>Change password</Button>
@@ -290,7 +291,8 @@ export function MpesaPage() {
           <Card title="How it works">
             <ol className="list-decimal space-y-2 pl-5 text-[13.5px] text-ink-700">
               <li>Saving checks the keys with Safaricom and registers this system to be told of every payment to the paybill.</li>
-              <li>Tenants pay with account = property code + unit (e.g. <span className="font-mono">SU42A1</span>). The tenant is marked paid at once.</li>
+              <li>Tenants pay with account = the property's pay code + unit, e.g. <span className="font-mono">KA27A20</span> for unit A20. The tenant is marked paid at once. A pay code with a unit that does not exist is turned away before the tenant pays.</li>
+              <li>Payments with any other account belong to another business on the same paybill. They are kept apart on <Link to="/other-payments" className="font-semibold underline">Other businesses</Link> and can be passed on to that system.</li>
               <li>0.5% is kept and the rest is sent to the agent's bank paybill and account. Failed payouts retry automatically.</li>
             </ol>
             {m?.confirmationUrl && (
@@ -534,11 +536,11 @@ export function PaymentsPage() {
 
 export function AdminsPage() {
   const role = useAuth((s) => s.user?.role)
-  const [f, setF] = useState({ full_name: '', email: '', phone: '', password: '' })
+  const [f, setF] = useState({ full_name: '', email: '', phone: '', password: '', super_admin: false })
   const [err, setErr] = useState<string | null>(null)
   const create = useMutation({
-    mutationFn: () => post('/api/admin/register-admin', { full_name: f.full_name.trim(), email: f.email.trim(), phone: f.phone ? `+254${f.phone}` : undefined, password: f.password }),
-    onSuccess: () => { toast.success('Admin created'); setF({ full_name: '', email: '', phone: '', password: '' }) },
+    mutationFn: () => post('/api/admin/register-admin', { full_name: f.full_name.trim(), email: f.email.trim(), phone: f.phone ? `+254${f.phone}` : undefined, password: f.password, super_admin: f.super_admin, temporary: true }),
+    onSuccess: () => { toast.success('Admin created — they choose their own password at first sign-in'); setF({ full_name: '', email: '', phone: '', password: '', super_admin: false }) },
     onError: (e) => setErr(errorMessage(e)),
   })
   if (role !== 'super_admin') return <Navigate to="/" replace />
@@ -547,7 +549,7 @@ export function AdminsPage() {
     if (f.full_name.trim().length < 3) return setErr('Enter the full name')
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(f.email.trim())) return setErr('Enter a valid email')
     if (f.phone && phoneError(f.phone)) return setErr(phoneError(f.phone))
-    if (f.password.length < 8) return setErr('Password must be at least 8 characters')
+    if (f.password.length < 10) return setErr('The temporary password must be at least 10 characters')
     create.mutate()
   }
   return (
@@ -558,7 +560,8 @@ export function AdminsPage() {
           <Field label="Full name"><Input value={f.full_name} onChange={(e) => setF({ ...f, full_name: e.target.value })} /></Field>
           <Field label="Email"><Input type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></Field>
           <Field label="Phone" optional><PhoneInput value={f.phone} onChange={(v) => setF({ ...f, phone: v })} /></Field>
-          <Field label="Temporary password" hint="At least 8 characters"><Input type="text" autoComplete="off" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></Field>
+          <Field label="Temporary password" hint="At least 10 characters. They must change it when they first sign in."><Input type="text" autoComplete="off" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></Field>
+          <Check checked={f.super_admin} onChange={(v) => setF({ ...f, super_admin: v })} label="Super admin — can change paybill, email and SMS settings and add admins" />
           {err && <div className="flex gap-2 rounded-xl bg-bad-50 px-3.5 py-2.5 text-[13.5px] text-bad-700"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />{err}</div>}
           <div className="flex justify-end"><Button loading={create.isPending} onClick={submit}>Create admin</Button></div>
         </div>

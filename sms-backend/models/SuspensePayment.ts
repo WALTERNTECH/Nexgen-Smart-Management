@@ -47,12 +47,31 @@ export class SuspensePayment extends Model {
   declare agent_id: string | null
 
   /** open | assigned */
+  // open: ours, not matched to a unit yet · assigned · foreign: another business's payment on a shared paybill
   @Default('open')
   @Column(DataType.STRING(12))
   declare status: string
 
   @Column(DataType.UUID)
   declare payment_id: string | null
+
+  /** The callback exactly as Safaricom sent it (kept for payments that are not ours, to pass on) */
+  @Column(DataType.JSONB)
+  declare raw: Record<string, unknown> | null
+
+  /** For payments that belong to another business on a shared paybill: passed on to its system? */
+  @Column(DataType.STRING(12))
+  declare forward_status: string | null
+
+  @Default(0)
+  @Column(DataType.INTEGER)
+  declare forward_attempts: number
+
+  @Column(DataType.DATE)
+  declare forwarded_at: Date | null
+
+  @Column(DataType.STRING(255))
+  declare forward_error: string | null
 
   @CreatedAt
   declare created_at: Date

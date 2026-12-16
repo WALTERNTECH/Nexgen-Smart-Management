@@ -15,5 +15,6 @@ router.post('/reset-password',  ctrl.resetPassword)
 router.post('/logout',   authenticate, ctrl.logout)
 router.get('/me',        authenticate, ctrl.me)
 router.patch('/change-password', authenticate, validate(changePasswordSchema), ctrl.changePassword)
+router.patch('/change-email', authenticate, ctrl.changeEmail)
 
 export default router
