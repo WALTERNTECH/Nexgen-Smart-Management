@@ -232,7 +232,7 @@ export function SettingsPage() {
     onSuccess: (r) => { setAuth(r.data.data.user, r.data.data.accessToken); toast.success('Email changed — use it to sign in from now on'); setMail({ email: '', password: '' }); qc.invalidateQueries({ queryKey: ['profile'] }) },
     onError: (e) => toast.error(errorMessage(e)),
   })
-  const pwProblem = !pw.current ? 'Enter your current password' : pw.next.length < 8 ? 'The new password needs at least 8 characters' : pw.next !== pw.again ? 'The two new passwords do not match' : null
+  const pwProblem = !forced && !pw.current ? 'Enter your current password' : pw.next.length < 8 ? 'The new password needs at least 8 characters' : pw.next !== pw.again ? 'The two new passwords do not match' : null
 
   if (profile.isLoading || !p) return <Loading />
   const bank = banks.data?.find((b) => b.code === form.payout_bank)
@@ -348,7 +348,7 @@ export function SettingsPage() {
         <div id="password" className="scroll-mt-24">
           <Card title={<span className="flex items-center gap-2"><KeyRound className="h-4 w-4 text-gold-600" />Password</span>}>
             <div className="space-y-4">
-              <Field label={forced ? 'Temporary password' : 'Current password'}><Input type="password" autoComplete="current-password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} /></Field>
+              {!forced && <Field label="Current password"><Input type="password" autoComplete="current-password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} /></Field>}
               <Field label="New password" hint="At least 8 characters"><Input type="password" autoComplete="new-password" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} /></Field>
               <Field label="New password again"><Input type="password" autoComplete="new-password" value={pw.again} onChange={(e) => setPw({ ...pw, again: e.target.value })} /></Field>
               {pw.again && pwProblem && <p className="text-[12.5px] text-bad-700">{pwProblem}</p>}

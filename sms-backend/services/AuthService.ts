@@ -188,8 +188,13 @@ export class AuthService {
     const user = await User.findByPk(userId, { include: [{ model: Agent, as: 'agent' }] })
     if (!user) throw new AppError('User not found', 404)
 
-    const valid = await bcrypt.compare(currentPassword, user.password_hash)
-    if (!valid) throw new AppError('Current password is incorrect', 400)
+    // First change after a temporary password: the session already proves it, so it is not asked again
+    if (!user.must_change_password) {
+      const typed = String(currentPassword ?? '')
+      // Spaces picked up when copying the password are ignored
+      const valid = (await bcrypt.compare(typed, user.password_hash)) || (typed.trim() !== typed && await bcrypt.compare(typed.trim(), user.password_hash))
+      if (!valid) throw new AppError('Current password is incorrect — it is the one you signed in with. Forgot it? Sign out and choose "Forgot password".', 400)
+    }
 
     if (newPassword.length < 8) throw new AppError('New password must be at least 8 characters', 400)
     if (await bcrypt.compare(newPassword, user.password_hash)) throw new AppError('Choose a password different from the current one', 400)

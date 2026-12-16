@@ -29,7 +29,7 @@ export const loginSchema = Joi.object({
 })
 
 export const changePasswordSchema = Joi.object({
-  currentPassword: Joi.string().required(),
+  currentPassword: Joi.string().allow('').default(''),
   newPassword: Joi.string().min(8).max(72).required()
     .messages({ 'string.min': 'New password must be at least 8 characters' }),
 })

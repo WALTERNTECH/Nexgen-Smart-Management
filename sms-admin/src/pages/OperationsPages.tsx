@@ -379,7 +379,7 @@ export function AccountPage() {
   const strong = (p: string) => p.length >= 10 && /[A-Za-z]/.test(p) && /\d/.test(p)
   const submitPw = () => {
     setPwErr(null)
-    if (!pw.current) return setPwErr('Enter your current password')
+    if (!forced && !pw.current) return setPwErr('Enter your current password')
     if (!strong(pw.next)) return setPwErr('Use at least 10 characters, with letters and numbers')
     if (pw.next !== pw.again) return setPwErr('The two new passwords do not match')
     changePw.mutate()
@@ -402,7 +402,7 @@ export function AccountPage() {
       <div className="grid gap-5 lg:grid-cols-2">
         <Card title={<span className="flex items-center gap-2"><KeyRound className="h-4 w-4 text-gold-600" />Password</span>}>
           <div className="space-y-4">
-            <Field label={forced ? 'Temporary password' : 'Current password'}><Input type="password" autoComplete="current-password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} /></Field>
+            {!forced && <Field label="Current password"><Input type="password" autoComplete="current-password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} /></Field>}
             <Field label="New password" hint="At least 10 characters, letters and numbers"><Input type="password" autoComplete="new-password" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} /></Field>
             <Field label="New password again"><Input type="password" autoComplete="new-password" value={pw.again} onChange={(e) => setPw({ ...pw, again: e.target.value })} /></Field>
             {pwErr && <Err text={pwErr} />}
