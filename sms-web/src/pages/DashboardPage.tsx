@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, ArrowRight, Banknote, Building2, CalendarClock, CircleDollarSign, Landmark, LogOut, Plus, Smartphone, Users, Wallet } from 'lucide-react'
-import { get, getPaged } from '../lib/api'
+import { errorMessage, get, getPaged } from '../lib/api'
 import type { Overview, Payment } from '../lib/types'
 import { usePayInfo, useProfile, useProperties } from '../lib/queries'
 import { useAuth } from '../lib/auth'
@@ -25,7 +25,7 @@ export default function DashboardPage() {
   const example = sample ? `${sample.pay_code}${sample.units![0].unit_number.toUpperCase().replace(/[^A-Z0-9]/g, '')}` : 'AB12A1'
 
   if (overview.isLoading) return <Loading />
-  if (!overview.data) return <ErrorBox message="Could not load your dashboard." onRetry={() => overview.refetch()} />
+  if (!overview.data) return <ErrorBox message={errorMessage(overview.error, 'Could not load your dashboard.')} onRetry={() => overview.refetch()} />
   const o = overview.data
   const rate = o.expected > 0 ? Math.min(100, Math.round((o.collected / o.expected) * 100)) : 0
   const needsPayout = profile.data && !profile.data.agent.payout_account

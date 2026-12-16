@@ -15,8 +15,13 @@ api.interceptors.response.use(
   (err: AxiosError) => {
     const url = err.config?.url ?? ''
     const body = err.response?.data as { code?: string } | undefined
-    if (err.response?.status === 403 && body?.code === 'PASSWORD_CHANGE_REQUIRED' && !location.pathname.startsWith('/settings')) {
-      location.href = '/settings#password'
+    if (err.response?.status === 403 && body?.code === 'PASSWORD_CHANGE_REQUIRED') {
+      // Remember it, so the app keeps the user on the password screen until it is changed
+      try {
+        const u = JSON.parse(localStorage.getItem('sms_user') ?? 'null')
+        if (u && !u.mustChangePassword) localStorage.setItem('sms_user', JSON.stringify({ ...u, mustChangePassword: true }))
+      } catch { /* ignore */ }
+      if (!location.pathname.startsWith('/settings')) location.href = '/settings#password'
     }
     if (err.response?.status === 401 && !url.includes('/api/auth/')) {
       localStorage.removeItem('sms_token')

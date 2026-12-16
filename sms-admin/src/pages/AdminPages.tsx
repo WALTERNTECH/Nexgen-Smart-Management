@@ -154,7 +154,10 @@ export function DashboardPage() {
   const mpesa = useQuery({ queryKey: ['mpesa'], queryFn: () => get<MpesaStatus>('/api/admin/platform/mpesa') })
   const recent = useQuery({ queryKey: ['admin-payments', 6], queryFn: () => get<AdminPayment[]>('/api/admin/payments/recent', { limit: 6 }) })
   if (summary.isLoading) return <Loading />
-  if (!summary.data) return <ErrorBox message="Could not load the dashboard." onRetry={() => summary.refetch()} />
+  if (!summary.data) {
+    if ((summary.error as { response?: { data?: { code?: string } } } | null)?.response?.data?.code === 'PASSWORD_CHANGE_REQUIRED') return <Navigate to="/account" replace />
+    return <ErrorBox message={errorMessage(summary.error, 'Could not load the dashboard.')} onRetry={() => summary.refetch()} />
+  }
   const s = summary.data
   const m = mpesa.data
   return (
