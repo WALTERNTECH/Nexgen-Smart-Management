@@ -225,7 +225,7 @@ export function MpesaPage() {
   }, [q.data])
   const save = useMutation({
     mutationFn: () => api.put('/api/admin/platform/mpesa', f),
-    onSuccess: () => { toast.success('Payments are live'); setF((s) => ({ ...s, consumerSecret: '', passkey: '', securityCredential: '' })); qc.invalidateQueries({ queryKey: ['mpesa'] }); qc.invalidateQueries({ queryKey: ['admin-summary'] }) },
+    onSuccess: (r: { data?: { data?: { lastCheck?: { warning?: boolean } } } }) => { if (r?.data?.data?.lastCheck?.warning) toast('Keys saved — read the note on this page to finish', { icon: '⚠️' }); else toast.success('Payments are live'); setF((s) => ({ ...s, consumerSecret: '', passkey: '', securityCredential: '' })); qc.invalidateQueries({ queryKey: ['mpesa'] }); qc.invalidateQueries({ queryKey: ['admin-summary'] }) },
     onError: (e) => { toast.error(errorMessage(e)); qc.invalidateQueries({ queryKey: ['mpesa'] }) },
   })
   const disable = useMutation({

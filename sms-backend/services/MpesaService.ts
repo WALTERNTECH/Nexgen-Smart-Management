@@ -247,13 +247,22 @@ export class MpesaService {
       throw new AppError('Safaricom rejected the consumer key and secret — check them on the Daraja portal', 400)
     }
     // 2. Register where Safaricom sends each paybill payment
-    let registration: 'registered' | 'already'
+    let registration: 'registered' | 'already' | 'refused' = 'refused'
+    let refusal = ''
     try {
       registration = await this.registerC2B(token)
     } catch (err) {
-      const message = (err as Error).message
-      await saveStored({ ...next, lastCheck: { ok: false, at: new Date().toISOString(), message } }, userId)
-      throw new AppError(`Keys are valid, but registering the paybill failed: ${message}`, 400)
+      refusal = (err as Error).message
+    }
+    if (registration === 'refused') {
+      // The keys work, so they are kept and switched on (prompts and payouts use them).
+      // Only the payment addresses still need registering.
+      const hooks = this.hookUrls((await this.config()).callbackToken)
+      const message = `Keys work and are saved. Safaricom refused to register the payment addresses ("${refusal.slice(0, 120)}"). This usually means the Daraja app for these keys does not have the C2B / Register URL product for paybill ${shortcode}. Fix: on the Daraja portal, open this app and add the M-Pesa C2B product for this paybill (Go Live), then save again — or email Safaricom (apisupport@safaricom.co.ke) asking them to register Confirmation URL ${hooks.confirm} and Validation URL ${hooks.validate} for paybill ${shortcode}. If another system (another app or business) already registered this paybill, Safaricom sends payments only there: either ask that system to forward payments whose account starts with an FPESA pay code to the Confirmation URL above, or ask Safaricom to move the registration to FPESA and set that system's address on Other businesses. Until then, paybill payments will not reach FPESA by themselves; use Statement check to add them.`
+      await saveStored({ ...next, live: true, registeredAt: null, lastCheck: { ok: true, warning: true, at: new Date().toISOString(), message } }, userId)
+      logger.warn(`M-Pesa keys saved, C2B registration refused: ${refusal}`)
+      if (next.initiatorName && next.securityCredential) await this.checkBalance().catch(() => undefined)
+      return this.publicStatus()
     }
     const done: StoredConfig = {
       ...next,
@@ -321,22 +330,31 @@ export class MpesaService {
     const hooks = this.hookUrls(c.callbackToken)
     const body = { ShortCode: c.shortcode, ResponseType: 'Completed', ConfirmationURL: hooks.confirm, ValidationURL: hooks.validate }
     const headers = { Authorization: `Bearer ${token}` }
+    const reason = (err: unknown) => {
+      const data = axios.isAxiosError(err) ? err.response?.data : null
+      return String((data as { errorMessage?: string; ResponseDescription?: string })?.errorMessage
+        ?? (data as { ResponseDescription?: string })?.ResponseDescription ?? (err as Error).message)
+    }
+    // Safaricom answers "already registered" when the paybill has URLs. They may be
+    // ours from an earlier save, or another system's on a shared paybill.
+    const already = (m: string) => /already\s+registered/i.test(m)
     try {
       await axios.post(`${baseUrl(c.environment)}/mpesa/c2b/v2/registerurl`, body, { headers, timeout: 15_000 })
+      return 'registered'
     } catch (err) {
-      if (axios.isAxiosError(err) && err.response?.status === 404) {
-        await axios.post(`${baseUrl(c.environment)}/mpesa/c2b/v1/registerurl`, body, { headers, timeout: 15_000 })
+      if (already(reason(err))) return 'already'
+      // v2 refuses with "Invalid Access Token" for some apps: try v1 with a fresh token
+      await redisDel('mpesa:token')
+      const fresh = await this.token().catch(() => token)
+      try {
+        await axios.post(`${baseUrl(c.environment)}/mpesa/c2b/v1/registerurl`, body, { headers: { Authorization: `Bearer ${fresh}` }, timeout: 15_000 })
         return 'registered'
+      } catch (err2) {
+        const m = reason(err2)
+        if (already(m)) return 'already'
+        throw new Error(m || reason(err))
       }
-      const data = axios.isAxiosError(err) ? err.response?.data : null
-      const msg = (data as { errorMessage?: string; ResponseDescription?: string })?.errorMessage
-        ?? (data as { ResponseDescription?: string })?.ResponseDescription ?? (err as Error).message
-      // Safaricom answers "already registered" when the paybill has URLs. They may be
-      // ours from an earlier save, or another system's on a shared paybill.
-      if (/already\s+registered/i.test(String(msg))) return 'already'
-      throw new Error(String(msg))
     }
-    return 'registered'
   }
 
   /**
