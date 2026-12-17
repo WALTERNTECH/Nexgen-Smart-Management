@@ -6,7 +6,7 @@ import { Agent, LeaseAgreement, LeaseTemplate, Owner, Property, Tenant, TenantDo
 import { AppError } from '@middleware/errorHandler'
 import { logger } from '@config/logger'
 import { NotificationService } from './NotificationService'
-import { publicApiUrl, mpesa } from './MpesaService'
+import { publicLinkUrl, mpesa } from './MpesaService'
 import { accountFor } from './payCode'
 
 const BRAND = 'FPESA MarketSync'
@@ -238,7 +238,7 @@ export class LeaseService {
     return { token, hash: sha256(token), expires: new Date(Date.now() + LINK_DAYS * 86400_000) }
   }
 
-  link(token: string) { return `${publicApiUrl()}/lease/${token}` }
+  link(token: string) { return `${publicLinkUrl()}/lease/${token}` }
 
   private async sms(lease: LeaseAgreement, tenant: Tenant, agencyName: string, propertyName: string, unitNumber: string, token: string) {
     const first = tenant.full_name.split(' ')[0]

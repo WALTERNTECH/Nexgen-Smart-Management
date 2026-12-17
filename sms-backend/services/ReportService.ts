@@ -6,7 +6,7 @@ import { AppError } from '@middleware/errorHandler'
 import { logger } from '@config/logger'
 import { env } from '@config/env'
 import { billing } from './BillingService'
-import { publicApiUrl } from './MpesaService'
+import { publicLinkUrl } from './MpesaService'
 
 export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 const kes = (n: number) => `KES ${Math.round(n).toLocaleString('en-KE')}`
@@ -141,7 +141,7 @@ export class ReportService {
   async details(agentId: string, reportId: string) {
     const report = await this.owned(agentId, reportId)
     const data = await this.build(agentId, report.property_id, report.year, report.month)
-    return { report, data, statementUrl: report.owner_token ? `${publicApiUrl()}/owner/report/${report.owner_token}` : null }
+    return { report, data, statementUrl: report.owner_token ? `${publicLinkUrl()}/owner/report/${report.owner_token}` : null }
   }
 
   async sendToOwner(agentId: string, reportId: string): Promise<{ sentTo: string }> {
@@ -154,7 +154,7 @@ export class ReportService {
     const message =
       `Dear ${owner.full_name}, your ${label} statement for ${property!.name} is ready. ` +
       `Collected ${kes(fresh.total_collected)}, net to you ${kes(fresh.net_to_owner)}. ` +
-      `View: ${publicApiUrl()}/owner/report/${fresh.owner_token}`
+      `View: ${publicLinkUrl()}/owner/report/${fresh.owner_token}`
     await this.notif.sendSms(owner.phone, message)
     await fresh.update({ sent_at: new Date() })
     logger.info(`Report ${reportId} sent to owner ${owner.id}`)

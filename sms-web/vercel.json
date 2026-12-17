@@ -1,5 +1,9 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "vite",
-  "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }]
+  "rewrites": [
+    { "source": "/lease/:path*", "destination": "https://nexgen-sms-api.vercel.app/lease/:path*" },
+    { "source": "/owner/report/:path*", "destination": "https://nexgen-sms-api.vercel.app/owner/report/:path*" },
+    { "source": "/(.*)", "destination": "/index.html" }
+  ]
 }

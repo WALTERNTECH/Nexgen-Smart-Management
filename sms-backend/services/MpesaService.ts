@@ -84,6 +84,15 @@ export function publicApiUrl(): string {
   return url.replace(/\/+$/, '')
 }
 
+/**
+ * The address people see in links we send them (lease signing, owner statements).
+ * PUBLIC_LINK_URL is the brand domain, which forwards /lease and /owner/report here.
+ * M-Pesa callbacks keep using publicApiUrl(): Safaricom must reach the API directly.
+ */
+export function publicLinkUrl(): string {
+  return (process.env.PUBLIC_LINK_URL || publicApiUrl()).replace(/\/+$/, '')
+}
+
 function baseUrl(env: MpesaEnvironment): string {
   return env === 'production' ? 'https://api.safaricom.co.ke' : 'https://sandbox.safaricom.co.ke'
 }

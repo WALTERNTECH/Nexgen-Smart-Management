@@ -8,7 +8,9 @@ import { leases, longDate } from '@services/LeaseService'
  * and only its hash is stored.
  */
 const router = Router()
-router.use(rateLimit({ windowMs: 5 * 60_000, max: 80, standardHeaders: true, legacyHeaders: false }))
+// Counted per lease link, not per address: when the brand domain forwards these pages,
+// every tenant can arrive from the same forwarding address.
+router.use(rateLimit({ windowMs: 5 * 60_000, max: 80, standardHeaders: true, legacyHeaders: false, keyGenerator: (req) => `lease:${req.path.split('/')[1] || 'root'}` }))
 
 function esc(v: unknown): string {
   return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!))
