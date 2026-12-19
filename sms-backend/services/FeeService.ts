@@ -101,7 +101,7 @@ export class FeeService {
       throw new AppError(`Less than KES ${s.minAmount} in fees is waiting — nothing sent`, 400)
     }
     try {
-      const res = await mpesa.payToPaybill({ amount: sweep.amount, paybill: sweep.paybill, account: sweep.account, remarks: `FPESA fees ${sweep.payments_count} payments` })
+      const res = await mpesa.payToPaybill({ amount: sweep.amount, paybill: sweep.paybill, account: sweep.account, remarks: `FPESA fees ${sweep.payments_count} payments`, key: `fee-${sweep.id}` })
       await sweep.update({ ref: res.conversationId })
       logger.info(`Fee transfer requested — KES ${sweep.amount} from ${sweep.payments_count} payments`)
     } catch (err) {
@@ -146,6 +146,7 @@ export class FeeService {
     const sweep = await FeeSweep.findByPk(id)
     if (!sweep) throw new AppError('Transfer not found', 404)
     if (!['unconfirmed', 'processing'].includes(sweep.status)) throw new AppError(`This transfer is ${sweep.status}`, 400)
+    await mpesa.settleRemote([sweep.ref], outcome, `fee-${sweep.id}`)
     if (outcome === 'sent') await sweep.update({ status: 'sent', receipt: receipt?.trim().toUpperCase().slice(0, 40) || null, error: null })
     else await this.release(sweep, 'Marked as not sent by an admin')
     return sweep.reload()

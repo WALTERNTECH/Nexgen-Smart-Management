@@ -1,0 +1,267 @@
+// FPESA MarketSync through FPESA Markets' gateway, end to end.
+//
+// The paybill's Daraja app belongs to FPESA Markets, so in gateway mode every
+// prompt, payout and fee transfer goes through it, and rent is kept on its own
+// ledger there. This plays every situation through both real systems:
+//
+//   1. FPESA Markets' gateway on this machine (real gateway code and routes,
+//      memory ledger, stand-in Safaricom):
+//        cd ../Fpesa/server && node_modules/.bin/tsx test/estate-harness.ts
+//   2. The MarketSync API on a test schema:
+//        node .local/run-local.mjs api nexgen_sms_test
+//   3. This script:
+//        node .local/run-local.mjs sim nexgen_sms_test tests/gateway-sim.mjs
+//
+// No real money, SMS or email: test phone numbers and @example.com addresses
+// are suppressed, and Safaricom is the stand-in inside the harness.
+import { createRequire } from 'module'
+import path from 'path'
+import { fileURLToPath } from 'url'
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+if (!/_test$/.test(process.env.DB_SCHEMA ?? '')) throw new Error('Run on a *_test schema only')
+const API = 'http://localhost:5370'
+const GW = 'http://localhost:5391'
+const req = createRequire(path.join(root, 'sms-backend/dist/app.js'))
+const bcrypt = req('bcrypt')
+const M = req('./models/index')
+const { Op } = req('sequelize')
+
+let failures = 0
+let passed = 0
+const check = (ok, label, extra) => { if (ok) passed++; else failures++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${label}${ok || extra === undefined ? '' : '  → ' + JSON.stringify(extra).slice(0, 400)}`) }
+const sleep = (ms) => new Promise(r => setTimeout(r, ms))
+async function call(method, p, { token, body, expect = [200, 201], base = API } = {}) {
+  const res = await fetch(base + p, { method, headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined })
+  let data = null
+  try { data = await res.json() } catch { /* not json */ }
+  if (![].concat(expect).includes(res.status)) { failures++; console.log(`FAIL ${res.status} ${method} ${p} ${JSON.stringify(data).slice(0, 300)}`) }
+  return base === API ? (data?.data ?? data) : data
+}
+const gw = (method, p, body) => call(method, p, { base: GW, body })
+const state = () => gw('GET', '/__test/state')
+/** Waits until fn() is truthy (Safaricom's answers are relayed asynchronously in places). */
+async function until(fn, ms = 12000) {
+  const end = Date.now() + ms
+  while (Date.now() < end) { const v = await fn(); if (v) return v; await sleep(300) }
+  return fn()
+}
+
+const run = Date.now().toString().slice(-6)
+const rid = (s) => `G${run}${s}`.slice(0, 20)
+const nairobi = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Nairobi', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+const [year, month] = nairobi.split('-').map(Number)
+const paybill = (id, amount, ref, msisdn = '254700000071') => gw('POST', '/__test/paybill', {
+  TransactionType: 'Pay Bill', TransID: rid(id), TransTime: `${nairobi.replace(/-/g, '')}101500`, TransAmount: String(amount),
+  BusinessShortCode: '4416792', BillRefNumber: ref, MSISDN: msisdn, FirstName: 'GW', LastName: 'PAYER',
+})
+const payment = (id) => M.Payment.findOne({ where: { mpesa_receipt: rid(id) } })
+
+// ── A throwaway super admin on the test schema ─────────────────────────────
+const adminEmail = `gwadmin+${run}@example.com`
+const adminPassword = 'GwTest!23456'
+await M.User.create({ email: adminEmail, password_hash: await bcrypt.hash(adminPassword, 10), full_name: 'Gateway Test', phone: '+254700000070', role: 'super_admin', is_active: true })
+const admin = (await call('POST', '/api/auth/login', { body: { email: adminEmail, password: adminPassword } }))?.accessToken
+check(!!admin, 'test admin signs in')
+
+// ── FPESA Markets side: key made, gateway switched on ──────────────────────
+const setup = await gw('POST', '/__test/setup')
+// Earlier runs leave rows behind: measure from here, and clear transfers still marked in flight
+const base = (await state()).totals
+await M.FeeSweep.update({ status: 'sent' }, { where: { status: { [Op.in]: ['processing', 'unconfirmed'] } } })
+check(/^fpk_/.test(setup?.key ?? ''), 'FPESA Markets makes a connect key')
+
+// ── Connect from the MarketSync admin console ─────────────────────────────
+const bad = await call('PUT', '/api/admin/platform/mpesa/gateway', { token: admin, body: { url: setup.url, key: 'fpk_' + 'x'.repeat(43) }, expect: 400 })
+check(/refused the connect key/i.test(JSON.stringify(bad)), 'a wrong key is refused with a clear reason', bad)
+await call('PUT', '/api/admin/platform/mpesa/gateway', { token: admin, body: { url: 'https://example.org/other', key: setup.key }, expect: 400 })
+const connected = await call('PUT', '/api/admin/platform/mpesa/gateway', { token: admin, body: { url: setup.url, key: setup.key } })
+check(connected?.mode === 'gateway', 'connected: MarketSync is in gateway mode', connected?.mode)
+check(connected?.gateway?.status?.shortcode === '4416792' && connected?.payoutsReady === true, 'it shows FPESA Markets\' paybill and payouts ready', connected?.gateway)
+let st = await state()
+check(/\/hooks\/pay\/[0-9a-f]+\/c2b\/confirm$/.test(st.settings.confirm_url ?? '') && st.settings.confirm_url.startsWith(API), 'FPESA Markets learned MarketSync\'s (local) confirmation hook', st.settings.confirm_url)
+
+// ── An agency with a building and a tenant ────────────────────────────────
+const password = 'GwAgent!23456'
+const agentEmail = `gwagent+${run}@example.com`
+await call('POST', '/api/auth/register', { body: { firstName: 'Gate', lastName: 'Way', email: agentEmail, password, phone: '0700000072', businessName: `Gateway Lettings ${run}`, officeLocation: 'Westlands', payoutBank: 'equity', payoutAccount: '0123456789', payoutAccountName: 'Gateway Lettings' } })
+const t = (await call('POST', '/api/auth/login', { body: { email: agentEmail, password } }))?.accessToken
+check(!!t, 'agent signs up (welcome email and sign-up alert built and skipped for test addresses)')
+const owner = await call('POST', '/api/owners', { token: t, body: { full_name: 'Gate Owner', phone: '0700000073' } })
+const prop = await call('POST', '/api/properties', { token: t, body: { owner_id: owner?.id, name: `Riverside ${run}`, location: 'Westlands', default_rent: 10000, rent_due_day: 5 } })
+await call('POST', `/api/properties/${prop.id}/rent-groups`, { token: t, body: { name: 'Two bedroom', rent_amount: 10000, unit_count: 3, unit_prefix: 'A', starting_number: 1 } })
+const units = Object.fromEntries((await call('GET', `/api/units/property/${prop.id}`, { token: t })).map(u => [u.unit_number, u]))
+const tenant = await call('POST', '/api/tenants', { token: t, body: { unit_id: units.A1.id, full_name: 'Grace Wanjiku', phone: '0700000071', lease_start: `${year}-${String(month).padStart(2, '0')}-01`, deposit_amount: 10000, deposit_paid: true } })
+const code = (await M.Property.findByPk(prop.id)).pay_code
+const acct = `${code}A1`
+check(!!tenant?.id && /^[A-Z]{2}\d{2}$/.test(code), `building pay code ${code}, tenant account ${acct}`)
+
+// ── 1. Rent through the paybill: matched, paid out through FPESA Markets ──
+await paybill('P1', 10000, acct)
+let p1 = await until(async () => { const p = await payment('P1'); return p?.payout_ref ? p : null })
+check(p1 && p1.unit_id === units.A1.id && p1.tenant_id === tenant.id, 'paybill rent is matched to unit A1 and its tenant', p1?.toJSON?.())
+check(p1?.platform_fee === 50 && p1?.agent_amount === 9950, 'fee 0.5% kept, 9,950 for the agent', { fee: p1?.platform_fee, agent: p1?.agent_amount })
+check(/^AG_GW_/.test(p1?.payout_ref ?? '') && p1?.payout_status === 'processing', 'the payout went through FPESA Markets\' gateway', { ref: p1?.payout_ref, s: p1?.payout_status })
+st = await state()
+const in1 = st.rows.find(r => r.receipt === rid('P1'))
+const out1 = st.rows.find(r => r.conversation_id === p1?.payout_ref)
+check(in1?.status === 'claimed' && in1?.amount === 10000, 'FPESA Markets\' rent ledger: 10,000 in, claimed by MarketSync', in1)
+check(out1?.status === 'pending' && out1?.amount === 9950 && out1?.paybill === '247247', 'ledger: 9,950 out to Equity\'s paybill, waiting for Safaricom', out1)
+check(st.totals.available === base.available + 50, 'rent on hand at FPESA Markets is the 50 fee', st.totals)
+const b2b1 = st.sent.b2b.at(-1)
+check(b2b1?.account === '0123456789' && /\/api\/gateway\/estate\/hook\//.test(b2b1?.resultUrl ?? ''), 'Safaricom was asked with the agent\'s account and FPESA Markets\' own result address', b2b1)
+
+await gw('POST', '/__test/payout-result', { code: 0 })
+p1 = await until(async () => { const p = await payment('P1'); return p?.payout_status === 'sent' ? p : null })
+check(p1?.payout_status === 'sent' && /^TX/.test(p1?.payout_receipt ?? ''), 'Safaricom\'s result is relayed back: payout marked sent with its receipt', { s: p1?.payout_status, r: p1?.payout_receipt })
+st = await state()
+check(st.rows.find(r => r.conversation_id === p1.payout_ref)?.status === 'sent', 'ledger: payout sent')
+
+// ── 2. The same payment again (Safaricom repeats) ─────────────────────────
+await paybill('P1', 10000, acct)
+await sleep(800)
+check((await M.Payment.count({ where: { mpesa_receipt: rid('P1') } })) === 1, 'a repeated confirmation is recorded once')
+st = await state()
+check(st.rows.filter(r => r.receipt === rid('P1')).length === 1 && st.totals.received === base.received + 10000, 'and counted once on the ledger', st.totals)
+
+// ── 3. Trading money never reaches MarketSync ─────────────────────────────
+await paybill('T1', 500, 'DA12F3B9C01') // a trading reference that also looks like a pay code
+await sleep(500)
+st = await state()
+check(!st.rows.some(r => r.receipt === rid('T1')), 'a trading deposit stays with trading: not on the rent ledger')
+check(!(await payment('T1')) && !(await M.SuspensePayment.findOne({ where: { trans_id: rid('T1') } })), 'and MarketSync never sees it')
+
+// ── 4. Another business's payment: offered, refused, kept apart ──────────
+await paybill('F1', 1200, 'SHOP42')
+const f1 = await until(async () => (await state()).rows.find(r => r.receipt === rid('F1') && r.status !== 'relaying'))
+check(f1?.status === 'not_ours', 'an account that is not MarketSync\'s is answered "not ours"', f1)
+const sf1 = await M.SuspensePayment.findOne({ where: { trans_id: rid('F1') } })
+check(sf1?.status === 'foreign' && sf1?.forward_status === 'skipped', 'MarketSync keeps it apart and does not forward it on', sf1?.toJSON?.())
+st = await state()
+check(st.totals.available === base.available + 50 && st.totals.unclaimed === base.unclaimed + 1200, 'it does not count as rent on hand', st.totals)
+
+// ── 5. Payouts can never exceed rent received ─────────────────────────────
+const big = await fetch(`${setup.url}/payout`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${setup.key}` }, body: JSON.stringify({ key: `big-${run}`, amount: 5000, paybill: '247247', account: '0123456789', remarks: 'too much', resultUrl: `${API}/x`, timeoutUrl: `${API}/x` }) })
+const bigBody = await big.json()
+check(big.status === 409 && bigBody.error === 'FUNDS_SHORT', 'a payout beyond rent on hand is refused (trading money cannot leave this way)', { s: big.status, bigBody })
+const elsewhere = await fetch(`${setup.url}/payout`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${setup.key}` }, body: JSON.stringify({ key: `else-${run}`, amount: 10, paybill: '247247', account: '0123456789', remarks: 'x', resultUrl: 'https://attacker.example.net/x', timeoutUrl: `${API}/x` }) })
+check(elsewhere.status === 400, 'answers can only go back to the connected MarketSync host', elsewhere.status)
+const nokey = await fetch(`${setup.url}/status`)
+check(nokey.status === 401, 'the gateway refuses calls without the connect key')
+
+// ── 6. Safaricom refuses a payout: failed, retried later, money stays ─────
+await gw('POST', '/__test/mode', { b2b: 'refuse' })
+await paybill('P2', 8000, acct)
+let p2 = await until(async () => { const p = await payment('P2'); return p && p.payout_status !== 'pending' && p.payout_status !== 'processing' ? p : null })
+check(p2?.payout_status === 'failed' && /Invalid Initiator/.test(p2?.payout_error ?? ''), 'a refused payout is failed with Safaricom\'s reason', { s: p2?.payout_status, e: p2?.payout_error })
+st = await state()
+check(st.totals.available === base.available + 50 + 8000, 'the refused amount stays on hand at FPESA Markets', st.totals)
+
+// resend once Safaricom accepts again: a new attempt, a new key
+await gw('POST', '/__test/mode', { b2b: 'ok' })
+await call('POST', `/api/admin/platform/payouts/${p2.id}/resend`, { token: admin })
+p2 = await until(async () => { const p = await payment('P2'); return /^AG_GW_/.test(p?.payout_ref ?? '') ? p : null })
+check(p2?.payout_status === 'processing', 'resent: accepted this time', { s: p2?.payout_status, ref: p2?.payout_ref })
+await gw('POST', '/__test/payout-result', { code: 0 })
+p2 = await until(async () => { const p = await payment('P2'); return p?.payout_status === 'sent' ? p : null })
+check(p2?.payout_status === 'sent', 'and confirmed sent')
+
+// ── 7. Safaricom does not answer: held, settled from the statement ────────
+await gw('POST', '/__test/mode', { b2b: 'hang' })
+await paybill('P3', 6000, acct)
+let p3 = await until(async () => { const p = await payment('P3'); return p?.payout_status === 'unconfirmed' ? p : null })
+check(p3?.payout_status === 'unconfirmed', 'no answer: held as unconfirmed, never sent again by itself', p3?.payout_status)
+st = await state()
+const u3 = st.rows.find(r => r.direction === 'out' && r.status === 'unknown')
+check(!!u3 && u3.amount === 5970, 'ledger holds it as "check statement" (still counted out)', u3)
+// MarketSync's payout_ref is empty for a request with no answer; the console settles the ledger row
+await gw('POST', '/__test/mode', { b2b: 'ok' })
+await call('POST', `/api/admin/platform/payouts/${p3.id}/mark-sent`, { token: admin, body: { receipt: 'SXSTATEMENT1' } })
+p3 = await payment('P3')
+check(p3?.payout_status === 'sent', 'admin marks it sent after checking the statement')
+st = await state()
+check(st.rows.find(r => r.id === u3?.id)?.status === 'sent', 'and FPESA Markets ledger is settled the same way (matched by the payout key)', st.rows.find(r => r.id === u3?.id))
+
+// ── 8. A payout that timed out in Safaricom's queue is sent again ─────────
+await paybill('P4', 4000, acct)
+let p4 = await until(async () => { const p = await payment('P4'); return /^AG_GW_/.test(p?.payout_ref ?? '') ? p : null })
+await gw('POST', '/__test/payout-result', { timeout: true })
+p4 = await until(async () => { const p = await payment('P4'); return p?.payout_status === 'failed' ? p : null })
+check(p4?.payout_status === 'failed' && /timed out/i.test(p4?.payout_error ?? ''), 'a queue timeout is relayed: MarketSync will send it again', p4?.payout_error)
+st = await state()
+check(st.rows.find(r => r.conversation_id === p4.payout_ref)?.status === 'failed', 'and the ledger frees that money')
+
+// ── 9. MarketSync unreachable: rent waits at FPESA Markets, nothing lost ──
+await gw('POST', '/__test/marketsync-down', { down: true })
+await paybill('P5', 7000, acct)
+st = await state()
+const w5 = st.rows.find(r => r.receipt === rid('P5'))
+check(w5?.status === 'relaying' && /ECONNREFUSED/.test(w5?.relay_error ?? ''), 'MarketSync down: the payment is kept and marked for resending', w5)
+check(!(await payment('P5')), 'nothing recorded yet on MarketSync')
+await gw('POST', '/__test/marketsync-down', { down: false })
+await gw('POST', '/__test/retry')
+const p5 = await until(() => payment('P5'))
+check(!!p5 && p5.unit_id === units.A1.id, 'back up: the sweep delivers it and it is matched')
+st = await state()
+check(st.rows.find(r => r.receipt === rid('P5'))?.status === 'claimed', 'ledger: claimed')
+
+// ── 10. Gateway switched off at FPESA Markets: rent waits, then flows ─────
+await gw('POST', '/__test/enable', { on: false })
+await paybill('P6', 3000, acct)
+st = await state()
+check(/switched off/.test(st.rows.find(r => r.receipt === rid('P6'))?.relay_error ?? ''), 'gateway off: paybill rent waits at FPESA Markets')
+await gw('POST', '/__test/enable', { on: true })
+await gw('POST', '/__test/retry')
+check(!!(await until(() => payment('P6'))), 'switched on: it is delivered')
+
+// ── 11. Wrong unit, right building: matched by the payer's phone ──────────
+await paybill('P7', 10000, `${code}A9`, '254700000071')
+const p7 = await until(() => payment('P7'))
+check(p7?.unit_id === units.A1.id, 'unit A9 does not exist: matched to A1 by the tenant\'s phone', p7?.unit_id)
+
+// ── 12. Validation: a real pay code with a unit that does not exist ───────
+const v = await gw('POST', '/__test/validate', { TransID: rid('V1'), TransAmount: '100', BillRefNumber: `${code}Z99`, MSISDN: '254711111111' })
+check(v?.ResultCode === 'C2B00012', 'Safaricom\'s validation is answered by MarketSync: refused before the tenant pays', v)
+const v2 = await gw('POST', '/__test/validate', { TransID: rid('V2'), TransAmount: '100', BillRefNumber: 'D3FA9B0C12E', MSISDN: '254711111111' })
+check(v2?.ResultCode === '0', 'a trading reference is accepted without asking MarketSync', v2)
+
+// ── 13. Payment prompt (STK) through the gateway ──────────────────────────
+const stk = await call('POST', '/api/payments/stk-push', { token: t, body: { unitId: units.A1.id, tenantId: tenant.id, phoneNumber: '254700000071', amount: 2500 } })
+st = await state()
+const sp = st.sent.stk.at(-1)
+check(sp?.account === acct && sp?.amount === 2500 && /\/api\/gateway\/estate\/hook\//.test(sp?.callbackUrl ?? ''), 'the prompt is sent from FPESA Markets\' paybill with the tenant\'s account', { sp, stk })
+const stkReceipt = rid('K1')
+await gw('POST', '/__test/stk-result', { code: 0, receipt: stkReceipt })
+const k1 = await until(() => M.Payment.findOne({ where: { mpesa_receipt: stkReceipt } }))
+check(k1?.unit_id === units.A1.id && k1?.payment_method === 'mpesa_stk', 'the tenant paid: recorded as a prompt payment on A1', k1?.payment_method)
+// Safaricom also sends the paybill confirmation for the same money
+await gw('POST', '/__test/paybill', { TransID: stkReceipt, TransAmount: '2500', BillRefNumber: acct, MSISDN: '254700000071' })
+await sleep(800)
+st = await state()
+check((await M.Payment.count({ where: { mpesa_receipt: stkReceipt } })) === 1 && st.rows.filter(r => r.receipt === stkReceipt).length === 1, 'the prompt and its paybill confirmation count once on both sides')
+
+// ── 14. The 0.5% fee transfer goes through the gateway too ───────────────
+await call('PUT', '/api/admin/platform/fees', { token: admin, body: { bank: 'kcb', account: '1122334455', accountName: 'FPESA Owner', auto: false, minAmount: 10, currentPassword: adminPassword } })
+await M.Payment.update({ created_at: new Date(Date.now() - 3600_000) }, { where: { mpesa_receipt: { [Op.like]: `G${run}%` } } })
+const sweep = await call('POST', '/api/admin/platform/fees/send', { token: admin, expect: [200, 201, 400] })
+st = await state()
+const feeOut = st.rows.filter(r => r.direction === 'out' && r.paybill === '522522').at(-1)
+check(!!feeOut && feeOut.status === 'pending', 'the daily fee transfer to the owner\'s bank went out through FPESA Markets', { sweep, feeOut })
+
+// ── 15. The balance check reads the rent ledger ───────────────────────────
+const bal = await call('POST', '/api/admin/platform/mpesa/balance', { token: admin })
+check(bal?.status === 'ok' && bal.accounts?.[0]?.name === 'Rent on hand at FPESA Markets', 'balance check shows rent on hand at FPESA Markets', bal)
+
+// ── 16. Sign-up emails ────────────────────────────────────────────────────
+const { email } = req('./services/EmailService')
+const { readSetting, writeSetting } = req('./services/settingsStore')
+const html = email['html']({ to: 'x@example.com', subject: 'Welcome', heading: 'Welcome aboard, Gate.', lines: ['Line'], steps: [{ title: 'Add your properties', text: 'Each property gets a pay code.' }], facts: [{ label: 'Sign-in email', value: agentEmail }], button: { label: 'Open your dashboard', url: 'https://ineac.co' }, preheader: 'Pre' }, 'FPESA MarketSync Solutions')
+check(/Welcome aboard, Gate\./.test(html) && /Add your properties/.test(html) && /Open your dashboard/.test(html) && /display:none/.test(html), 'the welcome email renders its headline, steps, details and button')
+const savedEmail = await readSetting('email')
+await writeSetting('email', { ...(savedEmail ?? {}), alertTo: 'alerts@fpesa.test, second@fpesa.test' }, null)
+check(JSON.stringify(await email.alertRecipients()) === JSON.stringify(['alerts@fpesa.test', 'second@fpesa.test']), 'sign-up alerts go to the saved addresses')
+await writeSetting('email', savedEmail ?? {}, null)
+
+// ── Clean up the test admin's sessions; the test schema is dropped afterwards
+console.log(`\n${passed} passed, ${failures} failed`)
+process.exit(failures ? 1 : 0)

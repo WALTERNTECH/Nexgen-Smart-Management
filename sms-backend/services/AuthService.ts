@@ -83,19 +83,62 @@ export class AuthService {
       return { user, agent }
     })
     logger.info(`New agent registered — userId: ${user.id}, agentId: ${agent.id}`)
-    await mailer.send({
-      to: user.email,
-      subject: `Welcome to ${env.brand.name}, ${dto.firstName.trim()}`,
-      lines: [
-        `Hello ${dto.firstName.trim()},`,
-        `Your ${env.brand.name} account for ${agent.business_name} is ready. You sign in with this email address.`,
-        'Next: add your properties and units. Each property gets a pay code, and every tenant pays the FPESA paybill with their pay code and unit number as the account, for example KA27A20. Payments are matched to the unit and recorded on their own.',
-        `Rent paid through the paybill is sent to your ${bank?.name ?? 'bank'} account after the 0.5% fee. Cash and bank payments you record are free.`,
-        'If you did not create this account, reply to this email.',
-      ],
-      button: { label: 'Open FPESA MarketSync', url: appUrl('agent') },
-    })
+    const first = dto.firstName.trim()
+    const bankName = bank?.name ?? 'your bank'
+    const appLink = appUrl('agent')
+    const nairobi = new Intl.DateTimeFormat('en-KE', { timeZone: 'Africa/Nairobi', dateStyle: 'medium', timeStyle: 'short' }).format(new Date())
+    // Both go out together; neither can stop the sign-up.
+    await Promise.allSettled([
+      mailer.send({
+        to: user.email,
+        subject: `Welcome to ${env.brand.name}, ${first}`,
+        preheader: `${agent.business_name} is set up. Every rent payment is now matched to its unit automatically.`,
+        heading: `Welcome aboard, ${first}.`,
+        lines: [
+          `${agent.business_name} is set up on ${env.brand.name}. From here, every rent payment that comes through the paybill is matched to the right unit, tenant and landlord, and marked paid, without anyone reconciling by hand.`,
+          'Three steps and your portfolio is live:',
+        ],
+        steps: [
+          { title: 'Add your properties and units', text: 'Each property gets its own pay code. You can add units one by one or import them from a spreadsheet.' },
+          { title: 'Add your tenants', text: 'Each tenant gets an account number: the pay code plus their unit, for example KA27A20.' },
+          { title: 'Share the account numbers', text: 'Tenants pay the paybill with their account number. Payments are matched and marked paid the moment they land.' },
+        ],
+        facts: [
+          { label: 'Sign-in email', value: user.email },
+          { label: 'Payouts go to', value: `${bankName} · account ending ${String(payoutAccount).slice(-4)}` },
+          { label: 'Pricing', value: 'Manage everything for free. 0.5% only on rent paid through the paybill.' },
+        ],
+        button: { label: 'Open your dashboard', url: appLink },
+        footnote: 'You are receiving this because an account was created with this address. If it was not you, reply to this email and we will close it.',
+      }),
+      this.signupAlert({ name: `${first} ${dto.lastName.trim()}`, business: agent.business_name, email: user.email, phone, office: agent.office_location, bank: bankName, account: String(payoutAccount), when: nairobi, kra: !!agent.kra_pin, idNumber: !!agent.id_number }),
+    ])
     return this._buildLoginResult(user, agent.id)
+  }
+
+  /** Tells the operators about every new agent, with the details they need to follow up. */
+  private async signupAlert(d: { name: string; business: string; email: string; phone: string; office: string | null; bank: string; account: string; when: string; kra: boolean; idNumber: boolean }): Promise<void> {
+    const to = await mailer.alertRecipients().catch(() => [] as string[])
+    const total = await Agent.count().catch(() => null)
+    await Promise.allSettled(to.map((address) => mailer.send({
+      to: address,
+      subject: `New sign-up: ${d.business}`,
+      preheader: `${d.name} just created an agent account.`,
+      heading: 'A new agency signed up',
+      lines: [`${d.name} created an account for ${d.business}${total ? `. That makes ${total} agencies on the platform` : ''}.`],
+      facts: [
+        { label: 'Agency', value: d.business },
+        { label: 'Name', value: d.name },
+        { label: 'Email', value: d.email },
+        { label: 'Phone', value: d.phone },
+        ...(d.office ? [{ label: 'Office', value: d.office }] : []),
+        { label: 'Payout bank', value: `${d.bank} · ending ${d.account.slice(-4)}` },
+        { label: 'ID number / KRA PIN', value: `${d.idNumber ? 'given' : 'not given'} / ${d.kra ? 'given' : 'not given'}` },
+        { label: 'Signed up', value: `${d.when} (Nairobi)` },
+      ],
+      button: { label: 'Open agents', url: `${appUrl(UserRole.SUPER_ADMIN)}/agents` },
+      footnote: 'Sent to the sign-up alert addresses set in Email settings (or every super admin when none are set).',
+    })))
   }
 
   async login(rawEmail: string, password: string): Promise<LoginResult> {

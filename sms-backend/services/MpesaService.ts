@@ -35,6 +35,29 @@ export interface MpesaConfig {
   /** Shared paybill: where payments that are not FPESA's are passed on to */
   forwardConfirmUrl: string
   forwardValidateUrl: string
+  /** 'gateway': every M-Pesa call goes through FPESA Markets, which owns the paybill's Daraja app */
+  mode: 'direct' | 'gateway'
+}
+
+/** What FPESA Markets' gateway last said about itself. */
+export interface GatewayStatus {
+  shortcode?: string
+  environment?: string
+  prompts?: boolean
+  payouts?: boolean
+  enabled?: boolean
+  paybillRegisteredAt?: string | null
+  paybillResult?: string | null
+  totals?: { received: number; relaying: number; paidOut: number; inFlight: number; available: number; unclaimed: number }
+}
+
+interface StoredGateway {
+  url: string
+  key: string // sealed
+  connectedAt: string
+  status?: GatewayStatus | null
+  checkedAt?: string
+  lastError?: string | null
 }
 
 interface StoredConfig {
@@ -53,6 +76,7 @@ interface StoredConfig {
   forwardValidateUrl?: string
   /** Last paybill balance from Safaricom (also proves the payout initiator works) */
   balance?: BalanceCheck | null
+  gateway?: StoredGateway | null
 }
 
 export interface BalanceCheck {
@@ -143,6 +167,7 @@ export class MpesaService {
           source: 'console',
           forwardConfirmUrl: s.forwardConfirmUrl ?? '',
           forwardValidateUrl: s.forwardValidateUrl ?? '',
+          mode: 'direct',
         }
       : {
           environment: 'sandbox',
@@ -159,7 +184,16 @@ export class MpesaService {
           source: 'environment',
           forwardConfirmUrl: s.forwardConfirmUrl ?? '',
           forwardValidateUrl: s.forwardValidateUrl ?? '',
+          mode: 'direct',
         }
+    if (s.gateway?.url && s.gateway.key) {
+      const g = s.gateway.status ?? {}
+      config.mode = 'gateway'
+      config.source = 'console'
+      config.shortcode = g.shortcode ?? ''
+      config.environment = g.environment === 'sandbox' ? 'sandbox' : 'production'
+      config.live = g.enabled !== false
+    }
     cached = { at: Date.now(), config }
     return config
   }
@@ -182,13 +216,114 @@ export class MpesaService {
       source: c.source,
       registeredAt: c.registeredAt,
       lastCheck: c.lastCheck,
-      payoutsReady: !!(c.initiatorName && c.securityCredential),
+      payoutsReady: c.mode === 'gateway' ? !!(await loadStored()).gateway?.status?.payouts : !!(c.initiatorName && c.securityCredential),
       balance: c.source === 'console' ? (await loadStored()).balance ?? null : null,
       confirmationUrl: hooks.confirm,
       validationUrl: hooks.validate,
       forwardConfirmUrl: c.forwardConfirmUrl,
       forwardValidateUrl: c.forwardValidateUrl,
+      mode: c.mode,
+      gateway: await this.gatewayView(),
     }
+  }
+
+  // ── Through FPESA Markets ───────────────────────────────────────────────
+  // Safaricom gives a paybill's payment addresses to one Daraja app only, and
+  // the app for this paybill belongs to FPESA Markets. So in this mode nothing
+  // here talks to Safaricom: prompts, payouts and fee transfers are asked of
+  // FPESA Markets' gateway, which answers exactly like Safaricom would and
+  // relays Safaricom's callbacks to the same hooks below. Rent is kept on its
+  // own ledger there, apart from trading money.
+
+  private async gatewayView() {
+    const g = (await loadStored()).gateway
+    if (!g?.url) return null
+    return { url: g.url, connectedAt: g.connectedAt, checkedAt: g.checkedAt ?? null, lastError: g.lastError ?? null, status: g.status ?? null }
+  }
+
+  private async gatewayCall<T = Record<string, unknown>>(method: 'get' | 'post', path: string, body?: unknown, timeout = 25_000): Promise<T> {
+    const g = (await loadStored()).gateway
+    if (!g?.url || !g.key) throw new AppError('FPESA Markets is not connected', 503)
+    const url = `${g.url.replace(/\/+$/, '')}/${path}`
+    const headers = { Authorization: `Bearer ${open(g.key)}`, 'Content-Type': 'application/json' }
+    const { data } = method === 'get'
+      ? await axios.get(url, { headers, timeout })
+      : await axios.post(url, body ?? {}, { headers, timeout })
+    return data as T
+  }
+
+  /** Readable reason from a gateway refusal. */
+  private gatewayReason(err: unknown): string {
+    if (axios.isAxiosError(err)) {
+      const d = err.response?.data as { message?: string } | undefined
+      if (err.response?.status === 401) return 'FPESA Markets refused the connect key — make a new key in the FPESA Markets console and paste it here'
+      return String(d?.message ?? err.message).slice(0, 250)
+    }
+    return String((err as Error)?.message ?? err).slice(0, 250)
+  }
+
+  /** Admin pastes the gateway address and connect key: checked, saved, and live at once. */
+  async connectGateway(input: { url?: string; key?: string }, userId: string) {
+    const url = String(input.url ?? '').trim().replace(/\/+$/, '')
+    const s = await loadStored()
+    const key = String(input.key ?? '').trim() || (s.gateway?.key ? open(s.gateway.key) : '')
+    // A local gateway only for development or a *_test schema (the end-to-end test)
+    const local = (process.env.NODE_ENV !== 'production' || /_test$/.test(process.env.DB_SCHEMA ?? '')) &&
+      /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(url + '/')
+    if (!local) assertPublicHttps(url)
+    if (!/\/api\/gateway\/estate$/.test(url)) throw new AppError('Paste the gateway address from the FPESA Markets console — it ends in /api/gateway/estate', 400)
+    if (!/^fpk_[A-Za-z0-9_-]{30,}$/.test(key)) throw new AppError('Paste the connect key from the FPESA Markets console (it starts with fpk_)', 400)
+    const hooks = this.hookUrls((await this.config()).callbackToken)
+    let status: GatewayStatus
+    try {
+      const { data } = await axios.post(`${url}/connect`, { confirmUrl: hooks.confirm, validateUrl: hooks.validate }, {
+        headers: { Authorization: `Bearer ${key}` }, timeout: 20_000,
+      })
+      status = data as GatewayStatus
+    } catch (err) {
+      const reason = axios.isAxiosError(err) && err.response?.status === 401
+        ? 'FPESA Markets refused the connect key'
+        : axios.isAxiosError(err) && err.response?.status === 403
+          ? 'FPESA Markets has the gateway switched off — switch it on in the FPESA Markets console (Payments → Real estate)'
+          : this.gatewayReason(err)
+      throw new AppError(`Could not connect: ${reason}`, 400)
+    }
+    const now = new Date().toISOString()
+    await saveStored({ ...s, gateway: { url, key: seal(key), connectedAt: now, checkedAt: now, status, lastError: null } }, userId)
+    logger.info(`M-Pesa now goes through FPESA Markets (${new URL(url).host}) — set by ${userId}`)
+    return this.publicStatus()
+  }
+
+  async disconnectGateway(userId: string) {
+    const s = await loadStored()
+    await saveStored({ ...s, gateway: null }, userId)
+    logger.info(`FPESA Markets gateway disconnected by ${userId}`)
+    return this.publicStatus()
+  }
+
+  /** Fresh word from the gateway, at most once a minute unless forced. */
+  private async gatewayStatus(force = false): Promise<GatewayStatus | null> {
+    const s = await loadStored()
+    const g = s.gateway
+    if (!g?.url) return null
+    if (!force && g.checkedAt && Date.now() - Date.parse(g.checkedAt) < 60_000 && g.status) return g.status
+    try {
+      const status = await this.gatewayCall<GatewayStatus>('get', 'status', undefined, 12_000)
+      await saveStored({ ...s, gateway: { ...g, status, checkedAt: new Date().toISOString(), lastError: null } })
+      return status
+    } catch (err) {
+      await saveStored({ ...s, gateway: { ...g, checkedAt: new Date().toISOString(), lastError: this.gatewayReason(err) } })
+      return g.status ?? null
+    }
+  }
+
+  /** A payout checked on the statement: FPESA Markets settles its ledger the same way. */
+  async settleRemote(ids: Array<string | null | undefined>, outcome: 'sent' | 'failed', key?: string): Promise<void> {
+    if ((await this.config()).mode !== 'gateway') return
+    const list = ids.filter(Boolean) as string[]
+    if (!list.length && !key) return
+    await this.gatewayCall('post', 'payout/resolve', { ids: list, key, outcome, note: 'Settled in FPESA MarketSync' })
+      .catch(err => logger.warn(`FPESA Markets could not settle payout ${list[0]}: ${this.gatewayReason(err)}`))
   }
 
   hookUrls(token: string) {
@@ -372,6 +507,20 @@ export class MpesaService {
    * name or security credential is wrong, so payouts would fail too.
    */
   async checkBalance(): Promise<BalanceCheck> {
+    if ((await this.config()).mode === 'gateway') {
+      const g = await this.gatewayStatus(true)
+      const last = (await loadStored()).gateway?.lastError
+      const check: BalanceCheck = g?.totals && !last
+        ? { status: 'ok', at: new Date().toISOString(), accounts: [
+            { name: 'Rent on hand at FPESA Markets', available: g.totals.available },
+            { name: 'Rent received', available: g.totals.received },
+            { name: 'Paid out', available: g.totals.paidOut },
+          ] }
+        : { status: 'failed', at: new Date().toISOString(), message: last ?? 'FPESA Markets did not answer' }
+      const s = await loadStored()
+      await saveStored({ ...s, balance: check })
+      return check
+    }
     const c = await this.config()
     if (!c.initiatorName || !c.securityCredential) throw new AppError('Add the initiator name and security credential first', 400)
     const token = await this.token()
@@ -422,6 +571,21 @@ export class MpesaService {
   /** Sends the M-Pesa PIN prompt to a tenant's phone. */
   async stkPush(input: { phone: string; amount: number; account: string; description: string }) {
     const c = await this.config()
+    if (c.mode === 'gateway') {
+      const msisdn = toMsisdn(input.phone)
+      try {
+        const data = await this.gatewayCall('post', 'stk', {
+          phone: msisdn, amount: Math.round(input.amount), account: input.account.slice(0, 12),
+          description: input.description.slice(0, 13), returnUrl: this.hookUrls(c.callbackToken).stk,
+        })
+        if (String(data.ResponseCode) !== '0' || !data.CheckoutRequestID) throw new AppError(String(data.ResponseDescription ?? 'M-Pesa prompt failed'), 502)
+        return { checkoutRequestId: String(data.CheckoutRequestID), merchantRequestId: String(data.MerchantRequestID ?? ''), msisdn }
+      } catch (err) {
+        if (err instanceof AppError) throw err
+        logger.error('STK push through FPESA Markets failed', this.gatewayReason(err))
+        throw new AppError(`Could not send the M-Pesa prompt: ${this.gatewayReason(err)}`, 502)
+      }
+    }
     if (c.source === 'console' && !c.live) throw new AppError('M-Pesa payments are switched off — the admin needs to finish setup', 503)
     if (!c.passkey) throw new AppError('M-Pesa prompts need the Lipa na M-Pesa passkey — the admin adds it in the console', 503)
     const token = await this.token()
@@ -454,6 +618,10 @@ export class MpesaService {
 
   async stkQuery(checkoutRequestId: string): Promise<{ resultCode: string; resultDesc: string }> {
     const c = await this.config()
+    if (c.mode === 'gateway') {
+      const data = await this.gatewayCall('post', 'stk/query', { checkoutRequestId })
+      return { resultCode: String(data.ResultCode), resultDesc: String(data.ResultDesc ?? '') }
+    }
     const token = await this.token()
     const ts = timestamp()
     const password = Buffer.from(`${c.shortcode}${c.passkey}${ts}`).toString('base64')
@@ -466,6 +634,13 @@ export class MpesaService {
   /** Payouts need the initiator credentials as well as the keys. */
   async payoutsReady(): Promise<{ ready: boolean; reason?: string }> {
     const c = await this.config()
+    if (c.mode === 'gateway') {
+      const g = await this.gatewayStatus()
+      if (!g) return { ready: false, reason: 'FPESA Markets did not answer' }
+      if (g.enabled === false) return { ready: false, reason: 'FPESA Markets has the real-estate gateway switched off' }
+      if (!g.payouts) return { ready: false, reason: 'Payouts are not set up on FPESA Markets yet' }
+      return { ready: true }
+    }
     if (c.source === 'console' && !c.live) return { ready: false, reason: 'M-Pesa payments are not live yet' }
     if (!c.consumerKey || !c.consumerSecret) return { ready: false, reason: 'M-Pesa keys are not set up' }
     if (!c.initiatorName || !c.securityCredential) return { ready: false, reason: 'Payout initiator is not set up' }
@@ -476,8 +651,20 @@ export class MpesaService {
    * Business-to-business payment from the platform paybill to the agent's
    * bank paybill, with the agent's account number as the reference.
    */
-  async payToPaybill(input: { amount: number; paybill: string; account: string; remarks: string }) {
+  async payToPaybill(input: { amount: number; paybill: string; account: string; remarks: string; key?: string }) {
     const c = await this.config()
+    if (c.mode === 'gateway') {
+      const hooks = this.hookUrls(c.callbackToken)
+      // Errors are left as they come: a 4xx means FPESA Markets (or Safaricom)
+      // definitely did not send it; a 5xx or no answer means it may have.
+      const data = await this.gatewayCall('post', 'payout', {
+        key: input.key ?? `x-${crypto.randomBytes(12).toString('hex')}`,
+        amount: Math.round(input.amount), paybill: input.paybill, account: input.account.slice(0, 13),
+        remarks: input.remarks.slice(0, 100), resultUrl: hooks.payoutResult, timeoutUrl: hooks.payoutTimeout,
+      }, 28_000)
+      if (String(data.ResponseCode) !== '0') throw new Error(String(data.ResponseDescription ?? 'Payout request rejected'))
+      return { conversationId: String(data.ConversationID), originatorId: String(data.OriginatorConversationID) }
+    }
     const token = await this.token()
     const hooks = this.hookUrls(c.callbackToken)
     const { data } = await axios.post(`${baseUrl(c.environment)}/mpesa/b2b/v1/paymentrequest`, {

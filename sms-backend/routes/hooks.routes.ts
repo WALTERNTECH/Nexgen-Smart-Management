@@ -34,8 +34,12 @@ router.post('/c2b/validate', async (req, res) => {
 
 router.post('/c2b/confirm', async (req, res) => {
   const b = req.body ?? {}
+  // Through FPESA Markets, the answer says whether this was rent at all: only
+  // claimed payments go on its rent ledger; the rest stay its own.
+  let claimed = true
+  const viaGateway = (await mpesa.config().catch(() => null))?.mode === 'gateway'
   try {
-    await paymentEngine.recordMpesa({
+    const out = await paymentEngine.recordMpesa({
       source: 'paybill',
       transId: b.TransID,
       amount: Number(b.TransAmount),
@@ -44,14 +48,16 @@ router.post('/c2b/confirm', async (req, res) => {
       payerName: [b.FirstName, b.MiddleName, b.LastName].filter(Boolean).join(' ') || null,
       transTime: b.TransTime,
       raw: b,
+      noForward: viaGateway,
     })
+    claimed = out.suspense?.status !== 'foreign'
   } catch (err) {
     // Still acknowledge: the payment is real; Safaricom retrying will not help.
     // It is never dropped: it waits in Unmatched with the callback as sent.
     logger.error(`C2B confirmation ${b.TransID} could not be recorded`, err)
     await paymentEngine.park(b).catch(e => logger.error(`C2B ${b.TransID} could not even be parked — find it with the statement check`, e))
   }
-  res.json({ ResultCode: 0, ResultDesc: 'Success' })
+  res.json({ ResultCode: 0, ResultDesc: 'Success', claimed })
 })
 
 router.post('/stk', async (req, res) => {

@@ -29,6 +29,8 @@ interface Stored {
   fromName?: string
   fromAddress?: string
   replyTo?: string
+  /** Who hears about every new sign-up (comma separated). Empty: every super admin. */
+  alertTo?: string
   enabled?: boolean
   lastCheck?: { ok: boolean; at: string; message: string } | null
 }
@@ -50,6 +52,16 @@ export interface Mail {
   /** Paragraphs of plain text; the HTML version is built from them */
   lines: string[]
   button?: { label: string; url: string }
+  /** Shown by mail apps next to the subject; never in the body */
+  preheader?: string
+  /** Large headline above the paragraphs */
+  heading?: string
+  /** Numbered steps after the paragraphs */
+  steps?: Array<{ title: string; text: string }>
+  /** Label / value rows, e.g. sign-up details */
+  facts?: Array<{ label: string; value: string }>
+  /** Small print under the button */
+  footnote?: string
 }
 
 export class EmailService {
@@ -69,6 +81,7 @@ export class EmailService {
       fromName: s.fromName ?? env.brand.name,
       fromAddress: s.fromAddress ?? '',
       replyTo: s.replyTo ?? '',
+      alertTo: s.alertTo ?? '',
       enabled: !!s.enabled,
       has: { password: !!s.password, apiKey: !!s.apiKey },
       lastCheck: s.lastCheck ?? null,
@@ -84,8 +97,12 @@ export class EmailService {
     if (!EMAIL_RE.test(fromAddress)) throw new AppError('Enter the address emails are sent from, e.g. no-reply@yourcompany.com', 400)
     const replyTo = str('replyTo').toLowerCase()
     if (replyTo && !EMAIL_RE.test(replyTo)) throw new AppError('The reply-to address is not a valid email', 400)
+    const alertTo = str('alertTo').toLowerCase().split(/[\s,;]+/).filter(Boolean)
+    const badAlert = alertTo.find((a) => !EMAIL_RE.test(a))
+    if (badAlert) throw new AppError(`"${badAlert}" is not a valid email for sign-up alerts`, 400)
     const next: Stored = {
       ...s,
+      alertTo: alertTo.join(', ') || undefined,
       provider,
       fromName: str('fromName').slice(0, 60) || env.brand.name,
       fromAddress,
@@ -156,16 +173,34 @@ export class EmailService {
   }
 
   private html(m: Mail, brand: string): string {
-    const p = m.lines.map((l) => `<p style="margin:0 0 14px;font-size:15px;line-height:1.55;color:#1f2329">${escape(l)}</p>`).join('')
-    const btn = m.button
-      ? `<p style="margin:22px 0"><a href="${escape(m.button.url)}" style="display:inline-block;background:#0e1013;color:#ffffff;text-decoration:none;font-weight:700;font-size:15px;padding:12px 22px;border-radius:10px">${escape(m.button.label)}</a></p>`
+    const font = "-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Roboto,Helvetica,Arial,sans-serif"
+    const pre = m.preheader
+      ? `<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent">${escape(m.preheader)}&#8199;&#65279;&#847;&#8199;&#65279;&#847;</div>`
       : ''
-    return `<!doctype html><html><body style="margin:0;background:#f4f3ef;padding:24px 12px;font-family:Inter,Segoe UI,Arial,sans-serif">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center">
-<table role="presentation" width="100%" style="max-width:560px;background:#ffffff;border-radius:16px;overflow:hidden" cellpadding="0" cellspacing="0">
-<tr><td style="background:#0e1013;padding:18px 24px;font-weight:800;letter-spacing:.06em;font-size:15px;color:#ffffff">FPESA <span style="color:#e6c65a">MARKETSYNC</span></td></tr>
-<tr><td style="padding:26px 24px 10px">${p}${btn}</td></tr>
-<tr><td style="padding:0 24px 22px;font-size:12.5px;color:#7a7d84">${escape(brand)}</td></tr>
+    const heading = m.heading
+      ? `<h1 style="margin:0 0 18px;font-size:26px;line-height:1.25;font-weight:700;letter-spacing:-0.02em;color:#0e1013">${escape(m.heading)}</h1>`
+      : ''
+    const paras = m.lines.map((l) => `<p style="margin:0 0 14px;font-size:15.5px;line-height:1.6;color:#3a3f47">${escape(l)}</p>`).join('')
+    const steps = m.steps?.length
+      ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:10px 0 6px">${m.steps.map((st, i) => `
+<tr><td valign="top" style="width:36px;padding:0 0 16px"><div style="width:26px;height:26px;border-radius:13px;background:#0e1013;color:#e6c65a;font-size:13px;font-weight:700;line-height:26px;text-align:center">${i + 1}</div></td>
+<td valign="top" style="padding:2px 0 16px"><div style="font-size:15px;font-weight:600;color:#0e1013">${escape(st.title)}</div><div style="font-size:14px;line-height:1.55;color:#5b6069;margin-top:2px">${escape(st.text)}</div></td></tr>`).join('')}</table>`
+      : ''
+    const facts = m.facts?.length
+      ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:6px 0 18px;border:1px solid #ecebe6;border-radius:12px;border-collapse:separate">${m.facts.map((fct, i) => `
+<tr><td style="padding:11px 14px;font-size:13px;color:#7a7d84;width:38%;${i ? 'border-top:1px solid #ecebe6;' : ''}">${escape(fct.label)}</td><td style="padding:11px 14px;font-size:14px;color:#0e1013;font-weight:600;${i ? 'border-top:1px solid #ecebe6;' : ''}">${escape(fct.value)}</td></tr>`).join('')}</table>`
+      : ''
+    const btn = m.button
+      ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:22px 0 8px"><tr><td style="border-radius:10px;background:#0e1013"><a href="${escape(m.button.url)}" style="display:inline-block;padding:13px 24px;font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;border-radius:10px">${escape(m.button.label)}</a></td></tr></table>`
+      : ''
+    const foot = m.footnote ? `<p style="margin:14px 0 0;font-size:12.5px;line-height:1.55;color:#8a8d93">${escape(m.footnote)}</p>` : ''
+    return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>${escape(m.subject)}</title></head>
+<body style="margin:0;padding:0;background:#f4f3ef;font-family:${font}">${pre}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f3ef"><tr><td align="center" style="padding:32px 14px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:580px">
+<tr><td style="padding:0 6px 18px;font-size:14px;font-weight:800;letter-spacing:.08em;color:#0e1013">FPESA <span style="color:#b8912a">MARKETSYNC</span></td></tr>
+<tr><td style="background:#ffffff;border-radius:18px;padding:34px 32px 28px;border:1px solid #ecebe6">${heading}${paras}${steps}${facts}${btn}${foot}</td></tr>
+<tr><td style="padding:20px 6px 0;font-size:12px;line-height:1.6;color:#8a8d93">${escape(brand)} · Nairobi, Kenya<br>Property management, made seamless.</td></tr>
 </table></td></tr></table></body></html>`
   }
 
@@ -183,6 +218,16 @@ export class EmailService {
       logger.warn(`Email "${m.subject}" to ${to} failed: ${this.readable(err)}`)
       return false
     }
+  }
+
+  /** Who gets sign-up alerts: the saved list, else every active super admin. */
+  async alertRecipients(): Promise<string[]> {
+    const s = await this.stored()
+    const saved = String(s.alertTo ?? '').split(/[\s,;]+/).filter((a) => EMAIL_RE.test(a))
+    if (saved.length) return saved
+    const { User } = await import('@models/index')
+    const admins = await User.findAll({ where: { role: 'super_admin', is_active: true }, attributes: ['email'] })
+    return admins.map((u) => String(u.email ?? '').toLowerCase()).filter((a) => EMAIL_RE.test(a) && !suppressed(a))
   }
 
   /** Test from the console: throws with a readable reason. */
@@ -203,7 +248,15 @@ export class EmailService {
   private async deliver(s: Stored, m: Mail, to: string): Promise<void> {
     const brand = `${env.brand.name} Solutions`
     const from = `${(s.fromName || env.brand.name).replace(/["<>]/g, '')} <${s.fromAddress}>`
-    const text = [...m.lines, ...(m.button ? [`${m.button.label}: ${m.button.url}`] : []), '', brand].join('\n\n')
+    const text = [
+      ...(m.heading ? [m.heading] : []),
+      ...m.lines,
+      ...(m.steps ?? []).map((st, i) => `${i + 1}. ${st.title} — ${st.text}`),
+      ...(m.facts?.length ? [m.facts.map((f) => `${f.label}: ${f.value}`).join('\n')] : []),
+      ...(m.button ? [`${m.button.label}: ${m.button.url}`] : []),
+      ...(m.footnote ? [m.footnote] : []),
+      '', brand,
+    ].join('\n\n')
     const html = this.html(m, brand)
     if (s.provider === 'resend') {
       await axios.post('https://api.resend.com/emails', {

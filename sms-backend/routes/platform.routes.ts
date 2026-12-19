@@ -30,6 +30,9 @@ router.put('/mpesa', requireSuperAdmin, handle(req => mpesa.configure(req.body ?
 router.post('/mpesa/disable', requireSuperAdmin, handle(req => mpesa.disable(req.user!.id)))
 router.post('/mpesa/balance', handle(() => mpesa.checkBalance()))
 router.put('/mpesa/forwarding', requireSuperAdmin, handle(req => mpesa.setForwarding(req.body ?? {}, req.user!.id)))
+// Through FPESA Markets: the gateway address and connect key from its console
+router.put('/mpesa/gateway', requireSuperAdmin, handle(req => mpesa.connectGateway(req.body ?? {}, req.user!.id)))
+router.post('/mpesa/gateway/disconnect', requireSuperAdmin, handle(req => mpesa.disconnectGateway(req.user!.id)))
 
 // ── Email and SMS: set once here, used everywhere ──────────────────────────
 router.get('/email', handle(() => email.publicStatus()))

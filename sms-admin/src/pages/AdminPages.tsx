@@ -24,6 +24,86 @@ interface MpesaStatus {
   live: boolean; source: 'console' | 'env'; registeredAt: string | null
   lastCheck: { ok: boolean; at: string; message: string; warning?: boolean } | null; payoutsReady: boolean; confirmationUrl: string
   balance: { status: 'asked' | 'ok' | 'failed'; at: string; message?: string; accounts?: Array<{ name: string; available: number }> } | null
+  mode?: 'direct' | 'gateway'
+  gateway?: {
+    url: string; connectedAt: string; checkedAt: string | null; lastError: string | null
+    status: { shortcode?: string; environment?: string; prompts?: boolean; payouts?: boolean; enabled?: boolean; paybillRegisteredAt?: string | null; paybillResult?: string | null
+      totals?: { received: number; available: number; paidOut: number; inFlight: number } } | null
+  } | null
+}
+
+/**
+ * The paybill's Daraja app belongs to FPESA Markets, and Safaricom gives a
+ * paybill's payment addresses to one app only. Connected here, every prompt,
+ * payout and fee transfer goes through FPESA Markets, and rent sits on its own
+ * ledger there, apart from trading money.
+ */
+function GatewayCard({ m, canEdit }: { m?: MpesaStatus; canEdit: boolean }) {
+  const qc = useQueryClient()
+  const g = m?.gateway
+  const [f, setF] = useState({ url: '', key: '' })
+  const [off, setOff] = useState(false)
+  useEffect(() => { if (g?.url) setF((s) => ({ ...s, url: s.url || g.url })) }, [g?.url])
+  const connect = useMutation({
+    mutationFn: () => api.put('/api/admin/platform/mpesa/gateway', f),
+    onSuccess: () => { toast.success('Connected to FPESA Markets'); setF((s) => ({ ...s, key: '' })); qc.invalidateQueries({ queryKey: ['mpesa'] }); qc.invalidateQueries({ queryKey: ['admin-summary'] }) },
+    onError: (e) => toast.error(errorMessage(e)),
+  })
+  const disconnect = useMutation({
+    mutationFn: () => post('/api/admin/platform/mpesa/gateway/disconnect'),
+    onSuccess: () => { toast.success('Disconnected from FPESA Markets'); setOff(false); qc.invalidateQueries({ queryKey: ['mpesa'] }) },
+    onError: (e) => toast.error(errorMessage(e)),
+  })
+  const st = g?.status
+  const row = (label: string, on?: boolean, offText = 'Off') => (
+    <li className="flex items-center justify-between"><span className="text-ink-600">{label}</span>{on ? <Badge status="paid">On</Badge> : <Badge status="vacant">{offText}</Badge>}</li>
+  )
+  return (
+    <Card title="Through FPESA Markets" className="mb-5">
+      <p className="mb-4 text-[13.5px] text-ink-600">
+        The paybill and its Safaricom keys stay with FPESA Markets. Tenants pay the same paybill; rent is matched and paid out here,
+        and kept on its own ledger there, apart from trading money. Paste the two values from the FPESA Markets console (Payments → Real estate).
+      </p>
+      {g && (
+        <div className="mb-4 grid gap-4 sm:grid-cols-2">
+          <ul className="space-y-2 text-[13.5px]">
+            <li className="flex items-center justify-between"><span className="text-ink-600">Paybill</span><span className="num font-semibold">{st?.shortcode || '—'}</span></li>
+            {row('Gateway', st?.enabled !== false && !!st, st?.enabled === false ? 'Switched off there' : 'No answer')}
+            {row('Payment prompts', st?.prompts, 'Not set up there')}
+            {row('Payouts to agents', st?.payouts, 'Not set up there')}
+            {row('Paybill payments reach FPESA', !!st?.paybillRegisteredAt, 'Not registered yet')}
+          </ul>
+          <div className="rounded-xl bg-ink-50 p-3.5 text-[13px]">
+            <div className="mb-1 font-semibold text-ink-800">Rent ledger at FPESA Markets</div>
+            {st?.totals ? (
+              <ul className="space-y-1">
+                <li className="flex justify-between"><span className="text-ink-600">On hand</span><span className="num font-semibold">{kes(st.totals.available)}</span></li>
+                <li className="flex justify-between"><span className="text-ink-600">Received</span><span className="num">{kes(st.totals.received)}</span></li>
+                <li className="flex justify-between"><span className="text-ink-600">Paid out</span><span className="num">{kes(st.totals.paidOut)}</span></li>
+              </ul>
+            ) : <div className="text-ink-500">No figures yet.</div>}
+            <div className="mt-1.5 text-[11.5px] text-ink-500">Connected {dateTime(g.connectedAt)}{g.checkedAt ? ` · checked ${dateTime(g.checkedAt)}` : ''}</div>
+          </div>
+        </div>
+      )}
+      {g?.lastError && <div className="mb-4 rounded-xl bg-bad-50 px-3.5 py-2.5 text-[13px] text-bad-700">{g.lastError}</div>}
+      {st && !st.paybillRegisteredAt && <div className="mb-4 rounded-xl bg-warn-50 px-3.5 py-2.5 text-[13px] text-warn-700">{st.paybillResult ?? 'Payment prompts and payouts work now. For tenants paying through the paybill menu, register the paybill addresses in the FPESA Markets console; until then, add those payments with Statement check.'}</div>}
+      {canEdit && (
+        <div className="space-y-4">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Gateway address" hint="Ends in /api/gateway/estate"><Input value={f.url} onChange={(e) => setF((s) => ({ ...s, url: e.target.value.trim() }))} placeholder="https://…/api/gateway/estate" autoComplete="off" /></Field>
+            <Field label="Connect key" hint={g ? 'Saved — leave blank to keep it' : 'Starts with fpk_'}><Input type="password" value={f.key} onChange={(e) => setF((s) => ({ ...s, key: e.target.value.trim() }))} autoComplete="new-password" /></Field>
+          </div>
+          <div className="flex flex-col-reverse gap-2 border-t border-ink-100 pt-4 sm:flex-row sm:justify-end">
+            {g && <Button variant="secondary" icon={<Power className="h-4 w-4" />} onClick={() => setOff(true)}>Disconnect</Button>}
+            <Button loading={connect.isPending} disabled={!f.url || (!g && !f.key)} onClick={() => connect.mutate()}>{g ? 'Check & save' : 'Connect'}</Button>
+          </div>
+        </div>
+      )}
+      <Confirm open={off} onClose={() => setOff(false)} onConfirm={() => disconnect.mutate()} loading={disconnect.isPending} danger confirmLabel="Disconnect"
+        title="Disconnect from FPESA Markets?" text="Prompts and payouts then use the paybill keys saved below on this page. Rent already at FPESA Markets stays on its ledger there." />
+    </Card>
+  )
 }
 interface AdminPayment {
   id: string; gross_amount: number; platform_fee: number; agent_amount: number; payment_method: string; mpesa_receipt: string | null
@@ -242,6 +322,8 @@ export function MpesaPage() {
   return (
     <div>
       <PageHeader title="M-Pesa payments" subtitle="One paybill for the whole platform. Tenants pay to it; each payment is matched to its unit, the 0.5% fee kept and the rest sent to the agent's bank." />
+      <GatewayCard m={m} canEdit={canEdit} />
+      {m?.mode === 'gateway' && <p className="mb-4 rounded-xl bg-ink-100 px-3.5 py-2.5 text-[13px] text-ink-700">While FPESA Markets is connected, the paybill keys below are not used.</p>}
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
         <Card title="Paybill">
           {!canEdit && <p className="mb-4 rounded-xl bg-ink-100 px-3.5 py-2.5 text-[13.5px] text-ink-700">Only a super admin can change payment settings.</p>}
@@ -293,7 +375,7 @@ export function MpesaPage() {
             )}
             <ul className="mt-4 space-y-2 text-[13.5px]">
               <li className="flex items-center justify-between"><span className="text-ink-600">Receive payments</span>{m?.live ? <Badge status="paid">On</Badge> : <Badge status="vacant">Off</Badge>}</li>
-              <li className="flex items-center justify-between"><span className="text-ink-600">Payment prompts</span>{m?.has.passkey ? <Badge status="paid">On</Badge> : <Badge status="vacant">Needs passkey</Badge>}</li>
+              <li className="flex items-center justify-between"><span className="text-ink-600">Payment prompts</span>{(m?.mode === 'gateway' ? m.gateway?.status?.prompts : m?.has.passkey) ? <Badge status="paid">On</Badge> : <Badge status="vacant">Needs passkey</Badge>}</li>
               <li className="flex items-center justify-between"><span className="text-ink-600">Payouts to agents</span>{m?.balance?.status === 'failed' && /initiator/i.test(m.balance.message ?? '') ? <Badge status="failed">Login refused</Badge> : m?.payoutsReady ? <Badge status="paid">On</Badge> : <Badge status="vacant">Needs initiator</Badge>}</li>
             </ul>
             {m?.live && m.payoutsReady && (

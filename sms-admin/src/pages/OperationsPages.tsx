@@ -233,7 +233,7 @@ export function OtherPaymentsPage() {
 // ── Email & SMS ───────────────────────────────────────────────────────────
 
 interface EmailStatus {
-  provider: 'smtp' | 'resend'; host: string; port: number; username: string; fromName: string; fromAddress: string; replyTo: string
+  provider: 'smtp' | 'resend'; host: string; port: number; username: string; fromName: string; fromAddress: string; replyTo: string; alertTo?: string
   enabled: boolean; has: { password: boolean; apiKey: boolean }; lastCheck: { ok: boolean; at: string; message: string } | null
 }
 interface SmsStatus { source: 'console' | 'environment'; username: string; senderId: string; configured: boolean; sandbox: boolean }
@@ -251,13 +251,13 @@ export function MessagingPage() {
   const canEdit = me?.role === 'super_admin'
   const em = useQuery({ queryKey: ['email-settings'], queryFn: () => get<EmailStatus>('/api/admin/platform/email') })
   const sms = useQuery({ queryKey: ['sms-settings'], queryFn: () => get<SmsStatus>('/api/admin/platform/sms') })
-  const [e, setE] = useState({ provider: 'smtp' as 'smtp' | 'resend', host: '', port: '587', username: '', password: '', apiKey: '', fromName: 'FPESA MarketSync', fromAddress: '', replyTo: '' })
+  const [e, setE] = useState({ provider: 'smtp' as 'smtp' | 'resend', host: '', port: '587', username: '', password: '', apiKey: '', fromName: 'FPESA MarketSync', fromAddress: '', replyTo: '', alertTo: '' })
   const [s, setS] = useState({ username: '', apiKey: '', senderId: '' })
   const [testTo, setTestTo] = useState(me?.email ?? '')
   const [testPhone, setTestPhone] = useState('')
   useEffect(() => {
     const d = em.data
-    if (d) setE((x) => ({ ...x, provider: d.provider, host: d.host, port: String(d.port || 587), username: d.username, fromName: d.fromName || x.fromName, fromAddress: d.fromAddress, replyTo: d.replyTo }))
+    if (d) setE((x) => ({ ...x, provider: d.provider, host: d.host, port: String(d.port || 587), username: d.username, fromName: d.fromName || x.fromName, fromAddress: d.fromAddress, replyTo: d.replyTo, alertTo: d.alertTo ?? '' }))
   }, [em.data])
   useEffect(() => { if (sms.data) setS((x) => ({ ...x, username: sms.data.username, senderId: sms.data.senderId })) }, [sms.data])
   const saveEmail = useMutation({
@@ -308,6 +308,7 @@ export function MessagingPage() {
               <Field label="Resend API key" hint={d?.has.apiKey ? 'Saved — leave blank to keep it' : 'From resend.com → API keys. The sending domain must be verified there.'}><Input type="password" value={e.apiKey} onChange={(x) => set('apiKey')(x.target.value.trim())} disabled={!canEdit} autoComplete="new-password" /></Field>
             )}
             <Field label="Replies go to" optional><Input type="email" value={e.replyTo} onChange={(x) => set('replyTo')(x.target.value.trim())} disabled={!canEdit} placeholder="support@yourcompany.com" /></Field>
+            <Field label="Sign-up alerts go to" optional hint="One or more addresses, separated by commas. Leave empty to alert every super admin."><Input value={e.alertTo} onChange={(x) => set('alertTo')(x.target.value)} disabled={!canEdit} placeholder="you@yourcompany.com" autoComplete="off" /></Field>
             {d?.lastCheck && <div className={cls('rounded-xl px-3.5 py-2.5 text-[13px]', d.lastCheck.ok ? 'bg-ok-50 text-ok-700' : 'bg-bad-50 text-bad-700')}>{d.lastCheck.message}<div className="text-[11.5px] opacity-75">{dateTime(d.lastCheck.at)}</div></div>}
             {canEdit && (
               <div className="flex flex-col-reverse gap-2 border-t border-ink-100 pt-4 sm:flex-row sm:justify-end">

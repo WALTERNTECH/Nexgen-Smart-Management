@@ -484,6 +484,8 @@ export class PaymentEngine {
         paybill: agent.payout_paybill,
         account: agent.payout_account,
         remarks: `Rent ${payment.mpesa_receipt ?? payment.id.slice(0, 8)}`,
+        // One key per attempt: a lost answer retried with the same key is never paid twice
+        key: `pay-${payment.id}-${payment.payout_attempts + 1}`,
       })
       await payment.update({ payout_ref: res.conversationId })
       logger.info(`Payout requested — payment ${payment.id}: KES ${payment.agent_amount} → ${agent.payout_paybill}/${agent.payout_account}`)
@@ -512,6 +514,7 @@ export class PaymentEngine {
     if (!p) throw new AppError('Payment not found', 404)
     if (!['unconfirmed', 'processing', 'failed'].includes(p.payout_status)) throw new AppError(`This payout is ${p.payout_status}`, 400)
     await p.update({ payout_status: 'sent', payout_receipt: receipt?.trim().toUpperCase().slice(0, 40) || p.payout_receipt, payout_error: null })
+    await mpesa.settleRemote([p.payout_ref], 'sent', `pay-${p.id}-${p.payout_attempts}`)
     return p
   }
 
@@ -520,7 +523,11 @@ export class PaymentEngine {
     const p = await Payment.findByPk(paymentId)
     if (!p) throw new AppError('Payment not found', 404)
     if (!['unconfirmed', 'failed', 'held', 'pending'].includes(p.payout_status)) throw new AppError(`This payout is ${p.payout_status}`, 400)
-    if (p.payout_status === 'unconfirmed') await p.update({ payout_status: 'failed' })
+    if (p.payout_status === 'unconfirmed') {
+      // Checked on the statement and not there: the old request is closed before a new one
+      await mpesa.settleRemote([p.payout_ref], 'failed', `pay-${p.id}-${p.payout_attempts}`)
+      await p.update({ payout_status: 'failed' })
+    }
     await this.payout(p.id)
     return p.reload()
   }
@@ -710,8 +717,9 @@ export function payoutAccountProblem(account: string | null | undefined): string
 export function requestFailure(err: unknown): { message: string; sure: boolean } {
   if (axios.isAxiosError(err)) {
     const status = err.response?.status
-    const data = err.response?.data as { errorMessage?: string; ResponseDescription?: string } | undefined
-    const message = String(data?.errorMessage ?? data?.ResponseDescription ?? err.message).slice(0, 250)
+    // Safaricom's own fields, or the FPESA Markets gateway's { message }
+    const data = err.response?.data as { errorMessage?: string; ResponseDescription?: string; message?: string } | undefined
+    const message = String(data?.errorMessage ?? data?.ResponseDescription ?? data?.message ?? err.message).slice(0, 250)
     // 4xx with a reason: Safaricom refused it. No answer or 5xx: unknown.
     return { message, sure: !!status && status >= 400 && status < 500 }
   }
