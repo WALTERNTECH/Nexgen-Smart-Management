@@ -229,7 +229,9 @@ function validateStep2(f: RegisterForm) {
   if (f.kraPin.trim() && !/^[AP]\d{9}[A-Z]$/i.test(f.kraPin.trim())) e.kraPin = 'KRA PIN looks like A123456789B'
   if (!f.payoutBank) e.payoutBank = 'Choose your bank'
   if (f.payoutBank === 'other' && !/^\d{5,7}$/.test(f.payoutPaybill.trim())) e.payoutPaybill = "Enter your bank's paybill number"
-  if (!/^[0-9A-Za-z-]{5,}$/.test(f.payoutAccount.trim())) e.payoutAccount = 'Enter your account number'
+  if (f.payoutBank === 'mpesa') {
+    if (!/^(\+?254|0)?[17]\d{8}$/.test(f.payoutAccount.trim())) e.payoutAccount = 'Enter your M-Pesa number, e.g. 0712345678'
+  } else if (!/^[0-9A-Za-z-]{5,}$/.test(f.payoutAccount.trim())) e.payoutAccount = 'Enter your account number'
   else if (f.payoutAccount.trim().length > 13) e.payoutAccount = 'M-Pesa can pay account numbers of up to 13 characters — use another account of yours'
   if (f.payoutAccountName.trim().length < 2) e.payoutAccountName = 'Enter the name on the account'
   return e
@@ -362,8 +364,9 @@ export function RegisterPage() {
                     <Input inputMode="numeric" value={f.payoutPaybill} onChange={(e) => set('payoutPaybill')(e.target.value.replace(/\D/g, '').slice(0, 7))} invalid={!!errors.payoutPaybill} />
                   </Field>
                 )}
-                <Field label="Account number" error={errors.payoutAccount} hint={bank ? `Paid via ${bank.name} paybill ${bank.paybill}` : undefined}>
-                  <Input value={f.payoutAccount} onChange={(e) => set('payoutAccount')(e.target.value.replace(/\s/g, '').slice(0, 30))} invalid={!!errors.payoutAccount} />
+                <Field label={f.payoutBank === 'mpesa' ? 'M-Pesa number' : 'Account number'} error={errors.payoutAccount}
+                  hint={f.payoutBank === 'mpesa' ? 'Rent payouts are sent straight to this number' : bank ? `Paid via ${bank.name} paybill ${bank.paybill}` : undefined}>
+                  <Input inputMode={f.payoutBank === 'mpesa' ? 'tel' : undefined} placeholder={f.payoutBank === 'mpesa' ? '0712 345 678' : undefined} value={f.payoutAccount} onChange={(e) => set('payoutAccount')(e.target.value.replace(/\s/g, '').slice(0, 30))} invalid={!!errors.payoutAccount} />
                 </Field>
                 <Field label="Account name" error={errors.payoutAccountName}>
                   <Input value={f.payoutAccountName} onChange={(e) => set('payoutAccountName')(e.target.value)} invalid={!!errors.payoutAccountName} />

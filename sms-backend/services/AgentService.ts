@@ -85,9 +85,9 @@ export class AgentService {
       const bankCode = dto.payout_bank ?? agent.payout_bank
       const bank = bankByCode(bankCode)
       const paybill = bank?.paybill ?? String(dto.payout_paybill ?? agent.payout_paybill ?? '').trim()
-      const account = checkPayoutAccount(dto.payout_account ?? agent.payout_account)
+      const account = checkPayoutAccount(dto.payout_account ?? agent.payout_account, paybill)
       const accountName = String(dto.payout_account_name ?? agent.payout_account_name ?? '').trim()
-      if (!/^[0-9]{5,7}$/.test(paybill)) throw new AppError('Choose your bank, or enter its paybill number', 400)
+      if (!/^[0-9]{5,7}$/.test(paybill) && paybill !== 'MPESA') throw new AppError('Choose your bank, or enter its paybill number', 400)
       if (accountName.length < 2) throw new AppError('Enter the account name', 400)
       const payout = { payout_bank: bank?.code ?? 'other', payout_paybill: paybill, payout_account: account, payout_account_name: accountName.slice(0, 120) }
       payoutChanged = payout.payout_paybill !== agent.payout_paybill || payout.payout_account !== agent.payout_account

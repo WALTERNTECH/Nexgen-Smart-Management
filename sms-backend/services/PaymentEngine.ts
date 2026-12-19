@@ -14,6 +14,7 @@ import { normalizeRef } from './payCode'
 import { toMsisdn } from './phone'
 import { nairobiDate } from '../jobs/time'
 import { fees } from './FeeService'
+import { isMpesaPayout } from './banks'
 
 /** Platform fee on a payment, floored to whole shillings. */
 export function calculatePlatformFee(gross: number, percent: number | string = 0.5): number {
@@ -483,7 +484,7 @@ export class PaymentEngine {
       await payment.update({ payout_status: 'held', payout_error: reason })
     }
     if (!agent?.payout_paybill || !agent.payout_account) return hold('The agent has not added a payout bank account')
-    const problem = payoutAccountProblem(agent.payout_account)
+    const problem = isMpesaPayout(agent.payout_paybill) ? null : payoutAccountProblem(agent.payout_account)
     if (problem) return hold(problem)
     const ready = await mpesa.payoutsReady()
     if (!ready.ready) return hold(ready.reason ?? 'Payouts are not set up')
@@ -497,14 +498,16 @@ export class PaymentEngine {
     )
     if (!claimed) return // another run took it
     try {
-      const res = await mpesa.payToPaybill({
+      const common = {
         amount: payment.agent_amount,
-        paybill: agent.payout_paybill,
-        account: agent.payout_account,
         remarks: `Rent ${payment.mpesa_receipt ?? payment.id.slice(0, 8)}`,
         // One key per attempt: a lost answer retried with the same key is never paid twice
         key: `pay-${payment.id}-${payment.payout_attempts + 1}`,
-      })
+      }
+      // To the agent's M-Pesa number (B2C), or to their bank's paybill (B2B)
+      const res = isMpesaPayout(agent.payout_paybill)
+        ? await mpesa.payToPhone({ ...common, phone: agent.payout_account })
+        : await mpesa.payToPaybill({ ...common, paybill: agent.payout_paybill, account: agent.payout_account })
       await payment.update({ payout_ref: res.conversationId })
       logger.info(`Payout requested — payment ${payment.id}: KES ${payment.agent_amount} → ${agent.payout_paybill}/${agent.payout_account}`)
     } catch (err) {
@@ -519,7 +522,8 @@ export class PaymentEngine {
   /** The agent saved a bank account: send everything that was waiting for one. */
   async releaseHeld(agentId: string): Promise<{ tried: number }> {
     const rows = await Payment.findAll({
-      where: { agent_id: agentId, is_voided: false, payout_status: { [Op.in]: ['held', 'pending'] } },
+      // failed too: a new account (say, M-Pesa after the bank route was refused) is tried at once
+      where: { agent_id: agentId, is_voided: false, payout_status: { [Op.in]: ['held', 'pending', 'failed'] } },
       order: [['created_at', 'ASC']], limit: 40, attributes: ['id'],
     })
     for (const p of rows) await this.payout(p.id)
@@ -786,6 +790,11 @@ const RESULT_TEXT: Record<string, string> = {
   '26': 'Safaricom was busy — it will be retried',
 }
 export function explainResult(code: unknown, desc: unknown): string {
+  // "The initiator is not allowed to initiate this request": the API user may not make this kind of payment
+  if (/initiator is not allowed/i.test(String(desc ?? ''))) {
+    // Kept under 250 characters: it is stored in payout_error
+    return 'Safaricom does not let this paybill pay bank paybills (B2B). Give the M-Pesa API user the Business Pay Bill role in the org portal, or set the payout to an M-Pesa number.'.slice(0, 250)
+  }
   const known = RESULT_TEXT[String(code ?? '')]
   return `${known ? known + '. ' : ''}Safaricom: ${String(desc ?? 'Rejected')}`.slice(0, 250)
 }

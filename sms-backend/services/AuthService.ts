@@ -53,8 +53,8 @@ export class AuthService {
     const phone = requireKePhone(dto.phone)
     const bank = bankByCode(dto.payoutBank)
     const paybill = bank?.paybill ?? (dto.payoutPaybill ?? '').trim()
-    if (!/^\d{5,7}$/.test(paybill)) throw new AppError('Choose your bank, or enter its paybill number', 400)
-    const payoutAccount = checkPayoutAccount(dto.payoutAccount)
+    if (!/^\d{5,7}$/.test(paybill) && paybill !== 'MPESA') throw new AppError('Choose your bank, or enter its paybill number', 400)
+    const payoutAccount = checkPayoutAccount(dto.payoutAccount, paybill)
 
     const existing = await User.findOne({ where: { email } })
     if (existing) throw new AppError('An account with this email already exists — sign in instead', 409)
@@ -105,7 +105,7 @@ export class AuthService {
         ],
         facts: [
           { label: 'Sign-in email', value: user.email },
-          { label: 'Payouts go to', value: `${bankName} · account ending ${String(payoutAccount).slice(-4)}` },
+          { label: 'Payouts go to', value: paybill === 'MPESA' ? `M-Pesa · number ending ${String(payoutAccount).slice(-3)}` : `${bankName} · account ending ${String(payoutAccount).slice(-4)}` },
           { label: 'Pricing', value: 'Manage everything for free. 0.5% only on rent paid through the paybill.' },
         ],
         button: { label: 'Open your dashboard', url: appLink },

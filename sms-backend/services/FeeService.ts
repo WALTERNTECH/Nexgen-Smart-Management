@@ -5,7 +5,7 @@ import { AppError } from '@middleware/errorHandler'
 import { FeeSweep, Payment } from '@models/index'
 import { mpesa } from './MpesaService'
 import { readSetting, writeSetting } from './settingsStore'
-import { bankByCode } from './banks'
+import { bankByCode, checkPayoutAccount, isMpesaPayout } from './banks'
 import { nairobiDate } from '../jobs/time'
 
 /**
@@ -38,9 +38,9 @@ export class FeeService {
     const str = (k: string) => (typeof input[k] === 'string' ? (input[k] as string).trim() : '')
     const bank = bankByCode(str('bank'))
     const paybill = bank?.paybill ?? str('paybill')
-    if (!/^\d{5,7}$/.test(paybill)) throw new AppError('Choose your bank, or enter its paybill number', 400)
-    const account = str('account').replace(/\s/g, '')
-    if (!/^[0-9A-Za-z-]{5,13}$/.test(account)) throw new AppError('Enter the bank account number (M-Pesa allows up to 13 characters)', 400)
+    if (!/^\d{5,7}$/.test(paybill) && paybill !== 'MPESA') throw new AppError('Choose your bank, or enter its paybill number', 400)
+    const account = paybill === 'MPESA' ? checkPayoutAccount(str('account'), paybill) : str('account').replace(/\s/g, '')
+    if (paybill !== 'MPESA' && !/^[0-9A-Za-z-]{5,13}$/.test(account)) throw new AppError('Enter the bank account number (M-Pesa allows up to 13 characters)', 400)
     const accountName = str('accountName').slice(0, 120)
     if (accountName.length < 2) throw new AppError('Enter the account name', 400)
     const minAmount = Math.max(10, Math.round(Number(input.minAmount ?? 100)) || 100)
@@ -101,7 +101,10 @@ export class FeeService {
       throw new AppError(`Less than KES ${s.minAmount} in fees is waiting — nothing sent`, 400)
     }
     try {
-      const res = await mpesa.payToPaybill({ amount: sweep.amount, paybill: sweep.paybill, account: sweep.account, remarks: `FPESA fees ${sweep.payments_count} payments`, key: `fee-${sweep.id}` })
+      const remarks = `FPESA fees ${sweep.payments_count} payments`
+      const res = isMpesaPayout(sweep.paybill)
+        ? await mpesa.payToPhone({ amount: sweep.amount, phone: sweep.account, remarks, key: `fee-${sweep.id}` })
+        : await mpesa.payToPaybill({ amount: sweep.amount, paybill: sweep.paybill, account: sweep.account, remarks, key: `fee-${sweep.id}` })
       await sweep.update({ ref: res.conversationId })
       logger.info(`Fee transfer requested — KES ${sweep.amount} from ${sweep.payments_count} payments`)
     } catch (err) {

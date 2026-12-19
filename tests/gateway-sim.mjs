@@ -141,7 +141,7 @@ st = await state()
 check(st.totals.available === base.available + 50 && st.totals.unclaimed === base.unclaimed + 1200, 'it does not count as rent on hand', st.totals)
 
 // ── 5. Payouts can never exceed rent received ─────────────────────────────
-const big = await fetch(`${setup.url}/payout`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${setup.key}` }, body: JSON.stringify({ key: `big-${run}`, amount: 5000, paybill: '247247', account: '0123456789', remarks: 'too much', resultUrl: `${API}/x`, timeoutUrl: `${API}/x` }) })
+const big = await fetch(`${setup.url}/payout`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${setup.key}` }, body: JSON.stringify({ key: `big-${run}`, amount: 50000000, paybill: '247247', account: '0123456789', remarks: 'too much', resultUrl: `${API}/x`, timeoutUrl: `${API}/x` }) })
 const bigBody = await big.json()
 check(big.status === 409 && bigBody.error === 'FUNDS_SHORT', 'a payout beyond rent on hand is refused (trading money cannot leave this way)', { s: big.status, bigBody })
 const elsewhere = await fetch(`${setup.url}/payout`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${setup.key}` }, body: JSON.stringify({ key: `else-${run}`, amount: 10, paybill: '247247', account: '0123456789', remarks: 'x', resultUrl: 'https://attacker.example.net/x', timeoutUrl: `${API}/x` }) })
@@ -327,6 +327,37 @@ await gw('POST', '/__test/receipt-result', { amount: 2000 })
 await sleep(600)
 st = await state()
 check(st.rows.filter(r => r.receipt === both).length === 1 && st.rows.find(r => r.receipt === both)?.status === 'claimed' && (await M.Payment.count({ where: { mpesa_receipt: both } })) === 1, 'and the late check answer changes nothing: counted once')
+
+// ── 22. Bank payouts refused for this API user: a clear way out ─────────
+await paybill('X1', 4000, acct)
+const x0 = await until(async () => { const x = await payment('X1'); return x?.payout_ref ? x : null })
+await gw('POST', '/__test/payout-result', { conv: x0?.payout_ref, code: 2001, desc: 'The initiator is not allowed to initiate this request.' })
+const x1 = await until(async () => { const x = await payment('X1'); return x?.payout_status === 'failed' ? x : null })
+check(/Business Pay Bill role/.test(x1?.payout_error ?? '') && /M-Pesa number/.test(x1?.payout_error ?? ''), 'a B2B payout this paybill may not make explains what to switch on, or to pay to M-Pesa', x1?.payout_error)
+
+// ── 23. Payouts to an M-Pesa number (B2C) ─────────────────────────────────
+await call('PATCH', '/api/agents/profile', { token: t, body: { payout_bank: 'mpesa', payout_account: '0712345678', payout_account_name: 'Gate Way', current_password: password } })
+const ag = await M.Agent.findOne({ where: { user_id: (await M.User.findOne({ where: { email: agentEmail } })).id } })
+check(ag?.payout_paybill === 'MPESA' && ag?.payout_account === '254712345678', 'the agent chooses M-Pesa: their number is saved as 2547…', { pb: ag?.payout_paybill, acc: ag?.payout_account })
+await call('PATCH', '/api/agents/profile', { token: t, body: { payout_bank: 'mpesa', payout_account: '12345', payout_account_name: 'Gate Way', current_password: password }, expect: 400 })
+// saving the M-Pesa number resends the failed payout by itself; an admin resend is then refused as already in progress
+await call('POST', `/api/admin/platform/payouts/${x1.id}/resend`, { token: admin, expect: [200, 400] })
+const x1b = await until(async () => { const x = await payment('X1'); return x?.payout_status === 'processing' && x?.payout_ref ? x : null })
+st = await state()
+const toPhone = st.sent.b2b.at(-1)
+check(toPhone?.channel === 'mpesa' && toPhone?.phone === '254712345678' && toPhone?.amount === x1b?.agent_amount, 'saving the M-Pesa number resends the failed payout to it at once (B2C)', toPhone)
+check(st.rows.find(r => r.conversation_id === x1b?.payout_ref)?.paybill === 'MPESA', 'FPESA Markets\' ledger records it as an M-Pesa payout, within rent on hand')
+await gw('POST', '/__test/payout-result', { conv: x1b?.payout_ref, code: 0 })
+check((await until(async () => { const x = await payment('X1'); return x?.payout_status === 'sent' ? x : null }))?.payout_status === 'sent', 'Safaricom confirms: paid to the phone')
+
+// your 0.5% to your own phone
+await call('PUT', '/api/admin/platform/fees', { token: admin, body: { bank: 'mpesa', account: '0722000000', accountName: 'Owner', auto: false, minAmount: 10, currentPassword: adminPassword } })
+await M.FeeSweep.update({ status: 'sent' }, { where: { status: { [Op.in]: ['processing', 'unconfirmed'] } } })
+await M.Payment.update({ created_at: new Date(Date.now() - 3600_000) }, { where: { mpesa_receipt: { [Op.like]: `G${run}%` } } })
+await call('POST', '/api/admin/platform/fees/send', { token: admin, expect: [200, 201, 400] })
+st = await state()
+const feePhone = st.sent.b2b.at(-1)
+check(feePhone?.channel === 'mpesa' && feePhone?.phone === '254722000000', 'the 0.5% fee transfer can go to your M-Pesa number', feePhone)
 
 // ── 16. Sign-up emails ────────────────────────────────────────────────────
 const { email } = req('./services/EmailService')

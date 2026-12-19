@@ -270,7 +270,7 @@ export function SettingsPage() {
         </Card>
 
         <div id="payout" className="scroll-mt-24">
-          <Card title={<span className="flex items-center gap-2"><Landmark className="h-4 w-4 text-gold-600" />Payout bank account</span>}>
+          <Card title={<span className="flex items-center gap-2"><Landmark className="h-4 w-4 text-gold-600" />Payout account</span>}>
             <div className="space-y-4">
               <p className="text-[13.5px] text-ink-600">Rent paid to the FPESA paybill is recorded, the {Number(p.agent.platform_fee_percent ?? 0.5)}% platform fee kept, and the rest sent here automatically.</p>
               <Field label="Bank">
@@ -281,7 +281,9 @@ export function SettingsPage() {
                 </Select>
               </Field>
               {form.payout_bank === 'other' && <Field label="Bank paybill number"><Input inputMode="numeric" value={form.payout_paybill} onChange={(e) => set('payout_paybill')(e.target.value.replace(/\D/g, '').slice(0, 7))} /></Field>}
-              <Field label="Account number" hint={bank ? `Sent via ${bank.name} paybill ${bank.paybill}` : 'Up to 13 characters'} error={form.payout_account.length > 13 ? 'M-Pesa can pay account numbers of up to 13 characters — use another account of yours' : undefined}><Input value={form.payout_account} invalid={form.payout_account.length > 13} onChange={(e) => set('payout_account')(e.target.value.replace(/\s/g, '').slice(0, 30))} /></Field>
+              {form.payout_bank === 'mpesa'
+                ? <Field label="M-Pesa number" hint="Rent payouts are sent straight to this number"><Input inputMode="tel" placeholder="0712 345 678" value={form.payout_account} onChange={(e) => set('payout_account')(e.target.value.replace(/\s/g, '').slice(0, 15))} /></Field>
+                : <Field label="Account number" hint={bank ? `Sent via ${bank.name} paybill ${bank.paybill}` : 'Up to 13 characters'} error={form.payout_account.length > 13 ? 'M-Pesa can pay account numbers of up to 13 characters — use another account of yours' : undefined}><Input value={form.payout_account} invalid={form.payout_account.length > 13} onChange={(e) => set('payout_account')(e.target.value.replace(/\s/g, '').slice(0, 30))} /></Field>}
               <Field label="Account name"><Input value={form.payout_account_name} onChange={(e) => set('payout_account_name')(e.target.value)} /></Field>
               <div className="flex justify-end">
                 <Button loading={save.isPending && !confirmFor} onClick={() => {
@@ -289,7 +291,7 @@ export function SettingsPage() {
                   const moved = form.payout_account !== (p.agent.payout_account ?? '') || form.payout_bank !== (p.agent.payout_bank ?? '') || (form.payout_bank === 'other' && form.payout_paybill !== (p.agent.payout_paybill ?? ''))
                   if (moved) setConfirmFor(body)
                   else save.mutate(body)
-                }}>Save bank account</Button>
+                }}>Save payout account</Button>
               </div>
             </div>
           </Card>

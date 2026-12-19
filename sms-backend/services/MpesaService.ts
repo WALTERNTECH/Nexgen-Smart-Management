@@ -678,6 +678,43 @@ export class MpesaService {
    * Business-to-business payment from the platform paybill to the agent's
    * bank paybill, with the agent's account number as the reference.
    */
+  /**
+   * Business-to-customer payment from the platform paybill to an M-Pesa number
+   * (agents or the owner who chose "M-Pesa" as their payout). Through FPESA
+   * Markets it is the gateway's B2C, which this paybill's API user is allowed.
+   */
+  async payToPhone(input: { amount: number; phone: string; remarks: string; key?: string }) {
+    const c = await this.config()
+    const hooks = this.hookUrls(c.callbackToken)
+    const phone = toMsisdn(input.phone)
+    if (c.mode === 'gateway') {
+      const data = await this.gatewayCall('post', 'payout', {
+        channel: 'mpesa', key: input.key ?? `x-${crypto.randomBytes(12).toString('hex')}`,
+        amount: Math.round(input.amount), phone, remarks: input.remarks.slice(0, 100),
+        resultUrl: hooks.payoutResult, timeoutUrl: hooks.payoutTimeout,
+      }, 28_000)
+      if (String(data.ResponseCode) !== '0') throw new Error(String(data.ResponseDescription ?? 'Payout request rejected'))
+      return { conversationId: String(data.ConversationID ?? data.OriginatorConversationID), originatorId: String(data.OriginatorConversationID ?? '') }
+    }
+    const token = await this.token()
+    const originator = `FP-${crypto.randomBytes(12).toString('hex')}`
+    const { data } = await axios.post(`${baseUrl(c.environment)}/mpesa/b2c/v3/paymentrequest`, {
+      OriginatorConversationID: originator,
+      InitiatorName: c.initiatorName,
+      SecurityCredential: c.securityCredential,
+      CommandID: 'BusinessPayment',
+      Amount: Math.round(input.amount),
+      PartyA: c.shortcode,
+      PartyB: phone,
+      Remarks: input.remarks.slice(0, 100),
+      QueueTimeOutURL: hooks.payoutTimeout,
+      ResultURL: hooks.payoutResult,
+      Occasion: 'Payout',
+    }, { headers: { Authorization: `Bearer ${token}` }, timeout: 8_000 })
+    if (String(data.ResponseCode) !== '0') throw new Error(data.ResponseDescription ?? 'Payout request rejected')
+    return { conversationId: String(data.ConversationID ?? originator), originatorId: String(data.OriginatorConversationID ?? originator) }
+  }
+
   async payToPaybill(input: { amount: number; paybill: string; account: string; remarks: string; key?: string }) {
     const c = await this.config()
     if (c.mode === 'gateway') {

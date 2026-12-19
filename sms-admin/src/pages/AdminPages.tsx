@@ -615,7 +615,7 @@ function AgentDrawer({ agentId, onClose }: { agentId: string | null; onClose: ()
             </div>
             <dl className="grid gap-x-6 gap-y-2.5 text-[13.5px] sm:grid-cols-2">
               {[['Email', d.agent.email], ['Phone', prettyPhone(d.agent.phone)], ['Office', d.agent.officeLocation], ['National ID', d.agent.idNumber], ['KRA PIN', d.agent.kraPin], ['Last sign-in', d.agent.lastLoginAt ? dateTime(d.agent.lastLoginAt) : '—'],
-                ['Payout bank', d.agent.payout.bank ? `${d.agent.payout.bank.toUpperCase()} · paybill ${d.agent.payout.paybill}` : 'Not set'], ['Account', d.agent.payout.account ? `${d.agent.payout.account} · ${d.agent.payout.accountName ?? ''}` : '—'],
+                ['Payout to', d.agent.payout.paybill === 'MPESA' ? 'M-Pesa number' : d.agent.payout.bank ? `${d.agent.payout.bank.toUpperCase()} · paybill ${d.agent.payout.paybill}` : 'Not set'], ['Account', d.agent.payout.account ? `${d.agent.payout.account} · ${d.agent.payout.accountName ?? ''}` : '—'],
               ].map(([k, v]) => <div key={k}><dt className="text-[12px] text-ink-500">{k}</dt><dd className="break-words font-medium">{v || '—'}</dd></div>)}
             </dl>
             <div className="flex flex-wrap gap-2 border-t border-ink-100 pt-4">

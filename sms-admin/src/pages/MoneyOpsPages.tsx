@@ -62,11 +62,12 @@ export function FeesCard() {
   if (!q.data) return null
   const { settings: s, waiting, sweeps } = q.data
   const set = !!s.account
-  const bankName = banks.data?.find((b) => b.code === s.bank)?.name ?? `Paybill ${s.paybill}`
+  const bankName = s.paybill === 'MPESA' ? 'M-Pesa' : banks.data?.find((b) => b.code === s.bank)?.name ?? `Paybill ${s.paybill}`
   const otherBank = f.bank === 'other'
-  const okAccount = /^[0-9A-Za-z-]{5,13}$/.test(f.account.replace(/\s/g, ''))
+  const toPhone = f.bank === 'mpesa'
+  const okAccount = toPhone ? /^(\+?254|0)?[17]\d{8}$/.test(f.account.replace(/\s/g, '')) : /^[0-9A-Za-z-]{5,13}$/.test(f.account.replace(/\s/g, ''))
   return (
-    <Card title="Your 0.5% — sent to your bank" action={canEdit && set && !edit ? <Button size="sm" variant="secondary" onClick={() => setEdit(true)}>Change account</Button> : undefined}>
+    <Card title="Your 0.5% — sent to your account" action={canEdit && set && !edit ? <Button size="sm" variant="secondary" onClick={() => setEdit(true)}>Change account</Button> : undefined}>
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
         <div className="space-y-3">
           <Stat label="Fees waiting to be sent" value={kes(waiting.amount)} tone="gold" hint={plural(waiting.payments, 'payment', 'payments')} />
@@ -95,7 +96,7 @@ export function FeesCard() {
               </Select>
             </Field>
             {otherBank && <Field label="Bank paybill number"><Input inputMode="numeric" value={f.paybill} onChange={(e) => setF({ ...f, paybill: e.target.value.replace(/\D/g, '').slice(0, 7) })} /></Field>}
-            <Field label="Account number" hint="Up to 13 characters — the most M-Pesa can carry" error={f.account && !okAccount ? 'Use 5 to 13 letters or digits' : undefined}>
+            <Field label={toPhone ? 'M-Pesa number' : 'Account number'} hint={toPhone ? 'Your 0.5% is sent straight to this number' : 'Up to 13 characters — the most M-Pesa can carry'} error={f.account && !okAccount ? (toPhone ? 'Enter a Safaricom number, e.g. 0712345678' : 'Use 5 to 13 letters or digits') : undefined}>
               <Input className="font-mono" value={f.account} onChange={(e) => setF({ ...f, account: e.target.value.replace(/\s/g, '').slice(0, 20) })} invalid={!!f.account && !okAccount} />
             </Field>
             <Field label="Account name"><Input value={f.accountName} onChange={(e) => setF({ ...f, accountName: e.target.value })} /></Field>
