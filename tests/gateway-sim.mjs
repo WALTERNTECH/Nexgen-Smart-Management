@@ -339,6 +339,24 @@ await gw('POST', '/__test/payout-result', { conv: x0?.payout_ref, code: 2001, de
 const x1 = await until(async () => { const x = await payment('X1'); return x?.payout_status === 'failed' ? x : null })
 check(/Business Pay Bill role/.test(x1?.payout_error ?? '') && /M-Pesa number/.test(x1?.payout_error ?? ''), 'a B2B payout this paybill may not make explains what to switch on, or to pay to M-Pesa', x1?.payout_error)
 
+// ── 22b. Bank payout short in the Working account: moved across by itself ──
+await gw('POST', '/__test/auto-topup', { on: true })
+await paybill('Y1', 6000, acct)
+const y0 = await until(async () => { const x = await payment('Y1'); return x?.payout_ref ? x : null })
+await gw('POST', '/__test/payout-result', { conv: y0?.payout_ref, code: 1, desc: 'The balance is insufficient for the transaction.' })
+const y1 = await until(async () => { const x = await payment('Y1'); return x?.payout_status === 'failed' ? x : null })
+check(/Working account/.test(y1?.payout_error ?? ''), 'a short bank payout explains Working vs Utility', y1?.payout_error)
+st = await state()
+const mv = [...st.sent.b2b].reverse().find(x => x.channel === 'move')
+check(mv?.amount === y0?.agent_amount && /\/move\/result$/.test(mv?.resultUrl ?? ''), 'FPESA Markets moves exactly that payout\'s amount from Utility to Working', mv)
+await gw('POST', '/__test/move-result', { code: 0 })
+st = await state()
+check(st.settings.topup?.status === 'ok' && st.settings.topup?.forPayout, 'Safaricom confirms the move', st.settings.topup)
+await call('POST', `/api/admin/platform/payouts/${y1.id}/resend`, { token: admin })
+const y2 = await until(async () => { const x = await payment('Y1'); return x?.payout_status === 'processing' && x.payout_ref !== y0.payout_ref ? x : null })
+check(!!y2, 'the payout goes out again (MarketSync also retries it by itself)')
+await gw('POST', '/__test/auto-topup', { on: false })
+
 // ── 23. Payouts to an M-Pesa number (B2C) ─────────────────────────────────
 await call('PATCH', '/api/agents/profile', { token: t, body: { payout_bank: 'mpesa', payout_account: '0712345678', payout_account_name: 'Gate Way', current_password: password } })
 const ag = await M.Agent.findOne({ where: { user_id: (await M.User.findOne({ where: { email: agentEmail } })).id } })
