@@ -416,6 +416,13 @@ export class PaymentEngine {
     }
     const tenant = tenantId ? await Tenant.findByPk(tenantId) : null
     await this.afterRecorded(payment, tenant, unit, property)
+    // An M-Pesa receipt typed in from the tenant's SMS: through FPESA Markets it
+    // is confirmed with Safaricom, then becomes a paybill payment and is paid out
+    if (receipt && (dto.payment_method === PaymentMethod.PAYBILL || dto.payment_method === PaymentMethod.MPESA_STK) && (await mpesa.config()).mode === 'gateway') {
+      const account = `${property.pay_code ?? ''}${unit.unit_number}`.toUpperCase().replace(/[^A-Z0-9]/g, '')
+      await mpesa.claimReceipt({ receipt, account, amount: payment.gross_amount, msisdn: dto.payer_phone ?? '' })
+        .catch(err => logger.warn(`Receipt ${receipt} could not be checked with FPESA Markets: ${(err as Error).message}`))
+    }
     return payment
   }
 

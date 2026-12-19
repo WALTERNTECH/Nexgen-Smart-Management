@@ -158,6 +158,29 @@ const RESULT: Record<string, [string, string]> = {
   not_completed: ['bg-ink-100 text-ink-600', 'Not completed'],
 }
 
+/** One payment Safaricom never announced, by the receipt on the tenant's SMS (through FPESA Markets). */
+function ReceiptRecovery() {
+  const [f, setF] = useState({ receipt: '', account: '' })
+  const claim = useMutation({
+    mutationFn: () => post<{ status: string; note?: string }>('/api/admin/platform/mpesa/claim', f),
+    onSuccess: (r) => {
+      toast.success(r.status === 'already' ? 'Already received — it is on its unit' : 'Asked Safaricom — it appears on its unit within a minute')
+      setF({ receipt: '', account: '' })
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  })
+  return (
+    <Card title="Recover one payment by receipt" className="mb-5">
+      <p className="mb-4 text-[13.5px] text-ink-600">A tenant paid but it never showed? Enter the receipt from their M-Pesa SMS and the account they paid with. FPESA Markets confirms it with Safaricom, then it is recorded on the unit, the tenant gets a receipt, and the agent is paid out.</p>
+      <div className="grid gap-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+        <Field label="M-Pesa receipt"><Input value={f.receipt} onChange={(e) => setF((x) => ({ ...x, receipt: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '') }))} placeholder="e.g. SLK7Q2M4XP" autoComplete="off" /></Field>
+        <Field label="Account paid with"><Input value={f.account} onChange={(e) => setF((x) => ({ ...x, account: e.target.value.toUpperCase() }))} placeholder="e.g. KA27A20" autoComplete="off" /></Field>
+        <Button loading={claim.isPending} disabled={f.receipt.length < 8 || !f.account.trim()} onClick={() => claim.mutate()}>Check & add</Button>
+      </div>
+    </Card>
+  )
+}
+
 export function StatementPage() {
   const qc = useQueryClient()
   const canEdit = useAuth((s) => s.user?.role) === 'super_admin'
@@ -193,6 +216,7 @@ export function StatementPage() {
   return (
     <div className="space-y-5">
       <PageHeader title="Statement check" subtitle="Upload the paybill's M-Pesa statement to find any payment Safaricom took but FPESA never heard about — and add it to the right unit." />
+      {canEdit && <ReceiptRecovery />}
       <Card>
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <ol className="list-decimal space-y-1 pl-5 text-[13.5px] text-ink-700">

@@ -3,6 +3,7 @@ import { logger } from '@config/logger'
 import { AppError } from '@middleware/errorHandler'
 import { Payment, SuspensePayment, FeeSweep } from '@models/index'
 import { paymentEngine } from './PaymentEngine'
+import { mpesa } from './MpesaService'
 
 /**
  * Checks the paybill's M-Pesa statement (the CSV exported from the M-Pesa
@@ -131,6 +132,7 @@ export class ReconcileService {
     const csv = typeof input.csv === 'string' ? input.csv : ''
     if (csv.length < 20) throw new AppError('Choose the statement file (CSV) exported from the M-Pesa business portal', 400)
     const apply = input.apply === true
+    const viaGateway = (await mpesa.config()).mode === 'gateway'
     const rows = readStatement(csv)
     if (!rows.length) throw new AppError('No transactions were found in this statement', 400)
     if (rows.length > 20000) throw new AppError('This statement is too long — export one month at a time', 400)
@@ -181,6 +183,12 @@ export class ReconcileService {
           continue
         }
         const who = party(r.otherParty)
+        if (viaGateway) {
+          const c = await mpesa.claimReceipt({ receipt: r.receipt, account: r.account, amount: r.paidIn, msisdn: who.msisdn, payerName: who.name, transTime: toTransTime(r.time) }).catch((e: Error) => ({ status: 'failed', note: e.message }))
+          totals.added++
+          lines.push({ receipt: r.receipt, amount: r.paidIn, account: r.account, when: r.time, result: 'added', note: c.status === 'failed' ? `FPESA Markets could not check it: ${c.note}` : 'Sent to FPESA Markets to confirm with Safaricom; it is confirmed and paid out within a minute' })
+          continue
+        }
         const out = await paymentEngine.recordMpesa({ source: 'paybill', transId: r.receipt, amount: r.paidIn, billRef: r.account, msisdn: who.msisdn, payerName: who.name, transTime: toTransTime(r.time), noForward: true })
         totals.added++
         lines.push({ receipt: r.receipt, amount: r.paidIn, account: r.account, when: r.time, result: 'added', note: out.payment ? 'Hand-entered payment confirmed — the agent will be paid out' : 'Held for an admin: the account belongs to another agent' })
@@ -211,6 +219,13 @@ export class ReconcileService {
         continue
       }
       const who = party(r.otherParty)
+      if (viaGateway) {
+        // Through FPESA Markets: confirmed with Safaricom there first, then it arrives here
+        const c = await mpesa.claimReceipt({ receipt: r.receipt, account: r.account, amount: r.paidIn, msisdn: who.msisdn, payerName: who.name, transTime: toTransTime(r.time) }).catch((e: Error) => ({ status: 'failed', note: e.message }))
+        totals.added++
+        lines.push({ receipt: r.receipt, amount: r.paidIn, account: r.account, when: r.time, result: 'added', note: c.status === 'failed' ? `FPESA Markets could not check it: ${c.note}` : 'Sent to FPESA Markets to confirm with Safaricom; it appears on its unit within a minute' })
+        continue
+      }
       const { payment, suspense } = await paymentEngine.recordMpesa({
         source: 'paybill', transId: r.receipt, amount: r.paidIn, billRef: r.account,
         msisdn: who.msisdn, payerName: who.name, transTime: toTransTime(r.time), noForward: true,

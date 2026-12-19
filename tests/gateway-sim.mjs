@@ -252,6 +252,48 @@ check(!!feeOut && feeOut.status === 'pending', 'the daily fee transfer to the ow
 const bal = await call('POST', '/api/admin/platform/mpesa/balance', { token: admin })
 check(bal?.status === 'ok' && bal.accounts?.[0]?.name === 'Rent on hand at FPESA Markets', 'balance check shows rent on hand at FPESA Markets', bal)
 
+// ── 17. A payment Safaricom never announced, recovered by its receipt ───
+const lost = rid('R1')
+const claimed = await call('POST', '/api/admin/platform/mpesa/claim', { token: admin, body: { receipt: lost, account: acct } })
+check(claimed?.status === 'verifying', 'a missed receipt is sent to FPESA Markets to check with Safaricom', claimed)
+st = await state()
+check(st.sent.tx.at(-1)?.receipt === lost && /\/receipt\/result$/.test(st.sent.tx.at(-1)?.resultUrl ?? ''), 'FPESA Markets asks Safaricom about that receipt (Transaction Status)', st.sent.tx.at(-1))
+check(!(await payment('R1')), 'nothing is recorded before Safaricom confirms it')
+check(st.rows.find(r => r.receipt === lost)?.status === 'verifying' && st.totals.available === (await state()).totals.available, 'and it does not count as rent yet')
+await gw('POST', '/__test/receipt-result', { amount: 10 })
+const r1 = await until(async () => { const p = await payment('R1'); return p?.payout_ref ? p : null })
+check(r1?.gross_amount === 10 && r1?.unit_id === units.A1.id, 'Safaricom confirms: KES 10 recorded on A1 with Safaricom\'s amount', { amt: r1?.gross_amount, unit: r1?.unit_id })
+check(r1?.platform_fee === 0 && r1?.agent_amount === 10 && /^AG_GW_/.test(r1?.payout_ref ?? ''), 'fee on KES 10 rounds to 0; the agent\'s KES 10 payout went out', { fee: r1?.platform_fee, agent: r1?.agent_amount })
+check((await state()).rows.find(r => r.receipt === lost)?.status === 'claimed', 'ledger: confirmed and claimed')
+const again = await call('POST', '/api/admin/platform/mpesa/claim', { token: admin, body: { receipt: lost, account: acct } })
+check(again?.status === 'already' || again?.status === 'claimed', 'asking again for the same receipt changes nothing', again)
+
+// Safaricom says the money went into another paybill: refused
+const wrong = rid('R2')
+await call('POST', '/api/admin/platform/mpesa/claim', { token: admin, body: { receipt: wrong, account: acct } })
+await gw('POST', '/__test/receipt-result', { amount: 500, credit: '600000 - SOMEONE ELSE' })
+st = await state()
+check(st.rows.find(r => r.receipt === wrong)?.status === 'rejected' && /not paid into paybill 4416792/.test(st.rows.find(r => r.receipt === wrong)?.note ?? ''), 'a receipt paid into another paybill is refused', st.rows.find(r => r.receipt === wrong))
+await sleep(500)
+check(!(await payment('R2')), 'and never recorded')
+// Safaricom cannot find it
+const ghost = rid('R3')
+await call('POST', '/api/admin/platform/mpesa/claim', { token: admin, body: { receipt: ghost, account: acct } })
+await gw('POST', '/__test/receipt-result', { code: 1 })
+check((await state()).rows.find(r => r.receipt === ghost)?.status === 'rejected', 'a receipt Safaricom cannot find is refused')
+// A trader's deposit cannot be claimed as rent
+const tr = await call('POST', '/api/admin/platform/mpesa/claim', { token: admin, body: { receipt: 'TRADERECPT1', account: acct }, expect: 400 })
+check(/trading deposit/i.test(JSON.stringify(tr)), 'a trading deposit\'s receipt cannot be claimed as rent', tr)
+
+// ── 18. The agent types the receipt from the tenant's SMS ─────────────────
+const typed = rid('M1')
+await call('POST', '/api/payments/manual', { token: t, body: { unit_id: units.A1.id, tenant_id: tenant.id, gross_amount: 3000, month, year, payment_method: 'paybill', mpesa_receipt: typed } })
+let m1 = await payment('M1')
+check(m1?.payout_status === 'none' && (await state()).sent.tx.at(-1)?.receipt === typed, 'a typed-in M-Pesa receipt is recorded and sent to be checked', { s: m1?.payout_status })
+await gw('POST', '/__test/receipt-result', { amount: 3000 })
+m1 = await until(async () => { const p = await payment('M1'); return p?.payout_ref ? p : null })
+check(m1?.platform_fee === 15 && /^AG_GW_/.test(m1?.payout_ref ?? ''), 'confirmed by Safaricom: it becomes a paybill payment, fee kept, agent paid out', { fee: m1?.platform_fee, ref: m1?.payout_ref })
+
 // ── 16. Sign-up emails ────────────────────────────────────────────────────
 const { email } = req('./services/EmailService')
 const { readSetting, writeSetting } = req('./services/settingsStore')
