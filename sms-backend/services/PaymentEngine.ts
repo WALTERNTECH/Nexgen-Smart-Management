@@ -781,7 +781,8 @@ export function requestFailure(err: unknown): { message: string; sure: boolean }
 }
 
 const RESULT_TEXT: Record<string, string> = {
-  '1': 'Not enough money in the paybill account M-Pesa pays from. Check the balance on the M-Pesa page; if the rent sits in the Utility account, move it to the Working account in the M-Pesa business portal, or ask Safaricom which account pays business payments',
+  // Bank payouts (B2B) come out of the Working account; rent lands in Utility
+  '1': 'Not enough money in the Working account, which bank payouts are paid from; rent lands in the Utility account. Pay to an M-Pesa number (paid from Utility), or move funds Utility to Working in the M-Pesa portal',
   '2001': 'The initiator name or security credential was refused — check them on the M-Pesa page',
   '2006': 'The bank paybill could not receive the payment (status of the receiving paybill)',
   '2028': 'The paybill is not allowed to make this kind of payment — ask Safaricom to enable B2B (BusinessPayBill)',

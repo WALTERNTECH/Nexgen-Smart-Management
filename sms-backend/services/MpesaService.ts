@@ -49,6 +49,8 @@ export interface GatewayStatus {
   paybillRegisteredAt?: string | null
   paybillResult?: string | null
   totals?: { received: number; relaying: number; paidOut: number; inFlight: number; available: number; unclaimed: number }
+  /** The paybill's own accounts (Working, Utility, …) as Safaricom last reported them */
+  balance?: { status: 'asked' | 'ok' | 'failed'; at: string; message?: string; accounts?: Array<{ name: string; available: number }> } | null
 }
 
 interface StoredGateway {
@@ -217,7 +219,7 @@ export class MpesaService {
       registeredAt: c.registeredAt,
       lastCheck: c.lastCheck,
       payoutsReady: c.mode === 'gateway' ? !!(await loadStored()).gateway?.status?.payouts : !!(c.initiatorName && c.securityCredential),
-      balance: c.source === 'console' ? (await loadStored()).balance ?? null : null,
+      balance: c.mode === 'gateway' ? await this.gatewayBalance() : c.source === 'console' ? (await loadStored()).balance ?? null : null,
       confirmationUrl: hooks.confirm,
       validationUrl: hooks.validate,
       forwardConfirmUrl: c.forwardConfirmUrl,
@@ -299,6 +301,18 @@ export class MpesaService {
     await saveStored({ ...s, gateway: null }, userId)
     logger.info(`FPESA Markets gateway disconnected by ${userId}`)
     return this.publicStatus()
+  }
+
+  /** The paybill's accounts from FPESA Markets, with its rent ledger alongside. */
+  private async gatewayBalance(): Promise<BalanceCheck | null> {
+    const asked = (await loadStored()).balance?.status === 'asked'
+    const g = await this.gatewayStatus(asked)
+    const b = g?.balance
+    const ledger = g?.totals ? [{ name: 'Rent on hand (FPESA Markets ledger)', available: g.totals.available }] : []
+    if (b?.status === 'ok') return { status: 'ok', at: b.at, accounts: [...(b.accounts ?? []), ...ledger] }
+    if (b?.status === 'failed') return { status: 'failed', at: b.at, message: b.message }
+    if (b?.status === 'asked' || asked) return { status: 'asked', at: b?.at ?? new Date().toISOString() }
+    return ledger.length ? { status: 'ok', at: new Date().toISOString(), accounts: ledger } : null
   }
 
   /** Fresh word from the gateway, at most once a minute unless forced. */
@@ -535,15 +549,16 @@ export class MpesaService {
    */
   async checkBalance(): Promise<BalanceCheck> {
     if ((await this.config()).mode === 'gateway') {
-      const g = await this.gatewayStatus(true)
-      const last = (await loadStored()).gateway?.lastError
-      const check: BalanceCheck = g?.totals && !last
-        ? { status: 'ok', at: new Date().toISOString(), accounts: [
-            { name: 'Rent on hand at FPESA Markets', available: g.totals.available },
-            { name: 'Rent received', available: g.totals.received },
-            { name: 'Paid out', available: g.totals.paidOut },
-          ] }
-        : { status: 'failed', at: new Date().toISOString(), message: last ?? 'FPESA Markets did not answer' }
+      // FPESA Markets asks Safaricom for the paybill's real accounts; the answer follows in seconds
+      let check: BalanceCheck
+      try {
+        const r = await this.gatewayCall<{ status?: string; at?: string; message?: string }>('post', 'balance')
+        check = r.status === 'failed'
+          ? { status: 'failed', at: new Date().toISOString(), message: r.message ?? 'Safaricom refused the balance check' }
+          : { status: 'asked', at: new Date().toISOString() }
+      } catch (err) {
+        check = { status: 'failed', at: new Date().toISOString(), message: this.gatewayReason(err) }
+      }
       const s = await loadStored()
       await saveStored({ ...s, balance: check })
       return check

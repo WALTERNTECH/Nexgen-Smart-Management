@@ -250,7 +250,11 @@ check(!!feeOut && feeOut.status === 'pending', 'the daily fee transfer to the ow
 
 // ── 15. The balance check reads the rent ledger ───────────────────────────
 const bal = await call('POST', '/api/admin/platform/mpesa/balance', { token: admin })
-check(bal?.status === 'ok' && bal.accounts?.[0]?.name === 'Rent on hand at FPESA Markets', 'balance check shows rent on hand at FPESA Markets', bal)
+check(bal?.status === 'asked', 'the balance check asks Safaricom through FPESA Markets', bal)
+await gw('POST', '/__test/balance-result', { working: 0, utility: 10 })
+const ms = await until(async () => { const m = await call('GET', '/api/admin/platform/mpesa', { token: admin }); return m?.balance?.status === 'ok' ? m : null })
+const accts = Object.fromEntries((ms?.balance?.accounts ?? []).map(x => [x.name, x.available]))
+check(accts['Working Account'] === 0 && accts['Utility Account'] === 10 && 'Rent on hand (FPESA Markets ledger)' in accts, 'the M-Pesa page shows the paybill\'s Working and Utility accounts, and the rent ledger', accts)
 
 // ── 17. A payment Safaricom never announced, recovered by its receipt ───
 const lost = rid('R1')
