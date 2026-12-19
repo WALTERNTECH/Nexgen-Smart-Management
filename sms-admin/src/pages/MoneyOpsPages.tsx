@@ -164,7 +164,7 @@ function ReceiptRecovery() {
   const claim = useMutation({
     mutationFn: () => post<{ status: string; note?: string }>('/api/admin/platform/mpesa/claim', f),
     onSuccess: (r) => {
-      toast.success(r.status === 'already' ? 'Already received — it is on its unit' : 'Asked Safaricom — it appears on its unit within a minute')
+      toast.success(r.status === 'already' ? 'Already received. If it is not on its unit, assign it on Unmatched payments' : 'Asked Safaricom — it appears on its unit within a minute')
       setF({ receipt: '', account: '' })
     },
     onError: (e) => toast.error(errorMessage(e)),

@@ -323,15 +323,21 @@ export class MpesaService {
    * confirms the receipt with Safaricom first, puts it on the rent ledger, and
    * sends it here like the missing notice — so its payout is covered there.
    */
-  async claimReceipt(input: { receipt?: unknown; account?: unknown; amount?: unknown; msisdn?: unknown; payerName?: unknown; transTime?: unknown }) {
+  async claimReceipt(input: { receipt?: unknown; account?: unknown; amount?: unknown; msisdn?: unknown; payerName?: unknown; transTime?: unknown }, opts: { strict?: boolean } = {}) {
+    // strict (the recovery forms): the account must be a real unit. Statement check is not
+    // strict: a tenant's wrong account must still come in, to Unmatched, to be assigned.
+    const strict = opts.strict !== false
     if ((await this.config()).mode !== 'gateway') throw new AppError('This check runs through FPESA Markets. Without it, add missed payments with Statement check.', 400)
     const receipt = String(input.receipt ?? '').trim().toUpperCase().replace(/\s/g, '')
     const account = String(input.account ?? '').trim()
     if (!/^[A-Z0-9]{8,12}$/.test(receipt)) throw new AppError('Enter the M-Pesa receipt, e.g. SLK7Q2M4XP', 400)
     if (!account) throw new AppError('Enter the account number the tenant paid with, e.g. KA27A20', 400)
+    // A mistyped account would land the money in Unmatched: say so before asking Safaricom
+    const { paymentEngine } = await import('./PaymentEngine')
+    if (strict && (await paymentEngine.resolveAccount(account)).kind !== 'unit') throw new AppError(await paymentEngine.accountProblem(account), 400)
     try {
       return await this.gatewayCall<{ status: string; note?: string }>('post', 'claim', {
-        receipt, account, amount: Number(input.amount ?? 0) || 0, msisdn: input.msisdn ?? '', payerName: input.payerName ?? '', transTime: input.transTime ?? '',
+        receipt, account, amount: Number(input.amount ?? 0) || 0, msisdn: input.msisdn ?? '', payerName: input.payerName ?? '', transTime: input.transTime ?? '', strict,
       })
     } catch (err) {
       throw new AppError(this.gatewayReason(err), axios.isAxiosError(err) && err.response?.status && err.response.status < 500 ? 400 : 502)

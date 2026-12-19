@@ -294,6 +294,40 @@ await gw('POST', '/__test/receipt-result', { amount: 3000 })
 m1 = await until(async () => { const p = await payment('M1'); return p?.payout_ref ? p : null })
 check(m1?.platform_fee === 15 && /^AG_GW_/.test(m1?.payout_ref ?? ''), 'confirmed by Safaricom: it becomes a paybill payment, fee kept, agent paid out', { fee: m1?.platform_fee, ref: m1?.payout_ref })
 
+// ── 19. A mistyped account in the recovery form ───────────────────────
+const short = acct.slice(0, -1) // e.g. KA441B for KA441B1: one character missing
+const typo = await call('POST', '/api/admin/platform/mpesa/claim', { token: admin, body: { receipt: rid('T9'), account: short }, expect: 400 })
+check(new RegExp('Did you mean[^"]*' + acct).test(JSON.stringify(typo)), 'a mistyped account is refused before Safaricom is asked, with the right one suggested', typo)
+check(!(await state()).rows.some(r => r.receipt === rid('T9')), 'and nothing is sent to Safaricom')
+
+// ── 20. Statement check still brings a wrong account in, to Unmatched ────
+const { mpesa: msvc } = req('./services/MpesaService')
+const sc = await msvc.claimReceipt({ receipt: rid('W1'), account: short, amount: 0 }, { strict: false })
+check(sc?.status === 'verifying', 'a statement row with a wrong account is still checked (not refused)', sc)
+// paid from a number that is not a tenant's, so phone matching cannot place it
+await gw('POST', '/__test/receipt-result', { amount: 10, debit: '254711111111 - A STRANGER' })
+const w1 = await until(() => M.SuspensePayment.findOne({ where: { trans_id: rid('W1') } }))
+check(w1?.status === 'open' && w1?.amount === 10, 'confirmed by Safaricom, it waits in Unmatched', w1?.toJSON?.())
+const list = await call('GET', '/api/admin/platform/unmatched', { token: admin })
+const row = (list ?? []).find(x => x.trans_id === rid('W1'))
+check(row?.suggestions?.[0]?.account === acct, `Unmatched suggests ${acct} for "${short}"`, row?.suggestions)
+const agentList = await call('GET', '/api/payments/unmatched', { token: t })
+check((agentList ?? []).find(x => x.trans_id === rid('W1'))?.suggestions?.length > 0, 'the agent sees the same suggestion')
+await call('POST', `/api/admin/platform/unmatched/${row.id}/assign`, { token: admin, body: { account: acct } })
+const w1p = await until(async () => { const x = await payment('W1'); return x?.payout_ref ? x : null })
+check(w1p?.unit_id === units.A1.id && /^AG_GW_/.test(w1p?.payout_ref ?? ''), 'assigned to the suggested unit: recorded and the agent paid out through FPESA Markets', { unit: w1p?.unit_id, ref: w1p?.payout_ref })
+
+// ── 21. Safaricom's own notice arrives while a receipt is being checked ──
+const both = rid('N1')
+await call('POST', '/api/admin/platform/mpesa/claim', { token: admin, body: { receipt: both, account: acct } })
+await paybill('N1', 2000, acct)
+const n1 = await until(() => payment('N1'))
+check(n1?.gross_amount === 2000, 'the real notice takes over and is recorded at once', n1?.gross_amount)
+await gw('POST', '/__test/receipt-result', { amount: 2000 })
+await sleep(600)
+st = await state()
+check(st.rows.filter(r => r.receipt === both).length === 1 && st.rows.find(r => r.receipt === both)?.status === 'claimed' && (await M.Payment.count({ where: { mpesa_receipt: both } })) === 1, 'and the late check answer changes nothing: counted once')
+
 // ── 16. Sign-up emails ────────────────────────────────────────────────────
 const { email } = req('./services/EmailService')
 const { readSetting, writeSetting } = req('./services/settingsStore')

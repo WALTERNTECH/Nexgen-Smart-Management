@@ -184,7 +184,7 @@ export class ReconcileService {
         }
         const who = party(r.otherParty)
         if (viaGateway) {
-          const c = await mpesa.claimReceipt({ receipt: r.receipt, account: r.account, amount: r.paidIn, msisdn: who.msisdn, payerName: who.name, transTime: toTransTime(r.time) }).catch((e: Error) => ({ status: 'failed', note: e.message }))
+          const c = await mpesa.claimReceipt({ receipt: r.receipt, account: r.account, amount: r.paidIn, msisdn: who.msisdn, payerName: who.name, transTime: toTransTime(r.time) }, { strict: false }).catch((e: Error) => ({ status: 'failed', note: e.message }))
           totals.added++
           lines.push({ receipt: r.receipt, amount: r.paidIn, account: r.account, when: r.time, result: 'added', note: c.status === 'failed' ? `FPESA Markets could not check it: ${c.note}` : 'Sent to FPESA Markets to confirm with Safaricom; it is confirmed and paid out within a minute' })
           continue
@@ -221,7 +221,7 @@ export class ReconcileService {
       const who = party(r.otherParty)
       if (viaGateway) {
         // Through FPESA Markets: confirmed with Safaricom there first, then it arrives here
-        const c = await mpesa.claimReceipt({ receipt: r.receipt, account: r.account, amount: r.paidIn, msisdn: who.msisdn, payerName: who.name, transTime: toTransTime(r.time) }).catch((e: Error) => ({ status: 'failed', note: e.message }))
+        const c = await mpesa.claimReceipt({ receipt: r.receipt, account: r.account, amount: r.paidIn, msisdn: who.msisdn, payerName: who.name, transTime: toTransTime(r.time) }, { strict: false }).catch((e: Error) => ({ status: 'failed', note: e.message }))
         totals.added++
         lines.push({ receipt: r.receipt, amount: r.paidIn, account: r.account, when: r.time, result: 'added', note: c.status === 'failed' ? `FPESA Markets could not check it: ${c.note}` : 'Sent to FPESA Markets to confirm with Safaricom; it appears on its unit within a minute' })
         continue

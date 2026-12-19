@@ -86,6 +86,15 @@ export class PaymentEngine {
     return none
   }
 
+  /** Why an account is not a unit, with what it probably meant. */
+  async accountProblem(ref: string): Promise<string> {
+    const typed = normalizeRef(ref) || '(blank)'
+    const s = await this.suggestAccounts(ref, 5)
+    const m = await this.resolveAccount(ref)
+    const base = m.kind === 'property' ? `${typed} is not a unit of ${m.property!.name}` : `${typed} is not an FPESA MarketSync account`
+    return s.length ? `${base}. Did you mean ${s.map(x => x.account).join(', ')}?` : `${base}. Check the account on the tenant's page.`
+  }
+
   private async matchIn(code: string, rest: string): Promise<AccountMatch | null> {
     const property = await Property.findOne({ where: { pay_code: code } })
     if (!property) return null
@@ -111,6 +120,8 @@ export class PaymentEngine {
     try {
       const m = await this.resolveAccount(String(body?.BillRefNumber ?? ''))
       if (m.kind === 'unit') return accept
+      // FPESA Markets checking an account typed into a recovery form: only a real unit passes
+      if (body?.Strict === true) return { ResultCode: 'C2B00012', ResultDesc: await this.accountProblem(String(body?.BillRefNumber ?? '')) }
       const url = (await mpesa.config()).forwardValidateUrl
       // A real pay code with a unit that does not exist: refused, so the tenant
       // re-enters it. On a shared paybill the other system is asked first, in
@@ -660,11 +671,42 @@ export class PaymentEngine {
   // ── Unmatched payments ───────────────────────────────────────────────────
 
   async listSuspense(agentId: string | null) {
-    return SuspensePayment.findAll({
+    const rows = await SuspensePayment.findAll({
       where: agentId ? { agent_id: agentId, status: 'open' } : { status: 'open' },
       order: [['created_at', 'DESC']],
       limit: 200,
     })
+    // What the account most likely meant, so the right unit is one tap away
+    return Promise.all(rows.map(async (r) => ({ ...r.toJSON(), suggestions: await this.suggestAccounts(r.bill_ref) })))
+  }
+
+  /**
+   * Accounts a mistyped one probably meant: "KA441B" → KA441B1, KA441B2 …
+   * (same pay code; units that start with, or are one character off, what
+   * was typed). Empty when the pay code itself is unknown.
+   */
+  async suggestAccounts(ref: string | null | undefined, max = 6): Promise<Array<{ account: string; unit: string; property: string }>> {
+    const clean = normalizeRef(ref ?? '')
+    if (!/^[A-Z]{2}\d{2}/.test(clean)) return []
+    const property = await Property.findOne({ where: { pay_code: clean.slice(0, 4) } })
+    if (!property) return []
+    const typed = unitKey(clean.slice(4))
+    const units = await Unit.findAll({ where: { property_id: property.id }, attributes: ['unit_number'], limit: 2000 })
+    const close = (a: string, b: string) => {
+      if (Math.abs(a.length - b.length) > 1) return false
+      let i = 0, j = 0, edits = 0
+      while (i < a.length && j < b.length) {
+        if (a[i] === b[j]) { i++; j++; continue }
+        if (++edits > 1) return false
+        if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++ }
+      }
+      return edits + (a.length - i) + (b.length - j) <= 1
+    }
+    const scored = units.map(u => ({ u, k: unitKey(u.unit_number) }))
+      .filter(({ k }) => typed && (k.startsWith(typed) || close(k, typed)))
+      .sort((a, b) => a.k.length - b.k.length || a.k.localeCompare(b.k))
+      .slice(0, max)
+    return scored.map(({ u }) => ({ account: `${property.pay_code}${normalizeRef(u.unit_number)}`, unit: u.unit_number, property: property.name }))
   }
 
   /** Assigns an unmatched M-Pesa payment to a unit and records it. */

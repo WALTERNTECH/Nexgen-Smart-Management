@@ -126,7 +126,8 @@ interface AgentDetail {
   }
   stats: { totalProperties: number; totalUnits: number; occupiedUnits: number; totalTransactions: number; allTimeCommission: number }
 }
-interface Unmatched { id: string; trans_id: string; amount: number; bill_ref: string | null; msisdn: string | null; payer_name: string | null; trans_time: string | null; created_at: string }
+interface Unmatched { id: string; trans_id: string; amount: number; bill_ref: string | null; msisdn: string | null; payer_name: string | null; trans_time: string | null; created_at: string
+  suggestions?: Array<{ account: string; unit: string; property: string }> }
 
 const METHOD: Record<string, string> = { paybill: 'M-Pesa', mpesa_stk: 'M-Pesa prompt', cash: 'Cash', bank: 'Bank', kopokopo: 'M-Pesa' }
 
@@ -496,8 +497,9 @@ export function UnmatchedPage() {
                 <div className="num text-[17px] font-bold">{kes(s.amount)}</div>
                 <div className="text-[13px] text-ink-600">{s.payer_name ?? 'Unknown'}{s.msisdn ? ` · ${s.msisdn}` : ''} · typed <b className="font-mono">{s.bill_ref || '(blank)'}</b></div>
                 <div className="text-[12px] text-ink-500">{s.trans_id} · {dateTime(s.trans_time ?? s.created_at)}</div>
+                {!!s.suggestions?.length && <div className="mt-1 text-[12.5px] text-ink-700">Probably {s.suggestions.slice(0, 3).map((x) => x.account).join(' or ')} ({s.suggestions[0].property})</div>}
               </div>
-              <Button onClick={() => { setAssign(s); setAccount('') }}>Assign</Button>
+              <Button onClick={() => { setAssign(s); setAccount(s.suggestions?.length === 1 ? s.suggestions[0].account : '') }}>Assign</Button>
             </div>
           ))}
         </div>
@@ -507,6 +509,19 @@ export function UnmatchedPage() {
         <Field label="Correct account number" hint="Property code followed by the unit, e.g. SU42A1">
           <Input className="font-mono uppercase" value={account} onChange={(e) => setAccount(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 20))} autoFocus />
         </Field>
+        {!!assign?.suggestions?.length && (
+          <div className="mt-3">
+            <div className="mb-1.5 text-[12.5px] text-ink-500">Did they mean</div>
+            <div className="flex flex-wrap gap-2">
+              {assign.suggestions.map((x) => (
+                <button key={x.account} type="button" onClick={() => setAccount(x.account)}
+                  className={cls('rounded-lg border px-3 py-1.5 font-mono text-[13px] font-semibold', account === x.account ? 'border-ink-900 bg-ink-900 text-white' : 'border-ink-200 bg-white text-ink-800 hover:border-ink-400')}>
+                  {x.account} <span className="font-sans font-normal opacity-70">· {x.unit}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   )

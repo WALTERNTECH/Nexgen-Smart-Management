@@ -59,6 +59,8 @@ export interface Payment {
 export interface Unmatched {
   id: string; trans_id: string; amount: number; bill_ref: string | null; msisdn: string | null
   payer_name: string | null; trans_time: string | null; status: string; created_at: string
+  /** Accounts the typed one probably meant */
+  suggestions?: Array<{ account: string; unit: string; property: string }>
 }
 
 export interface Overview {

@@ -182,8 +182,14 @@ function UnmatchedList({ rows, loading }: { rows?: Unmatched[]; loading: boolean
             <div className="num text-[17px] font-bold">{kes(s.amount)}</div>
             <div className="text-[13px] text-ink-600">{s.payer_name ?? 'Unknown payer'} · typed <b className="font-mono">{s.bill_ref || '(blank)'}</b></div>
             <div className="text-[12px] text-ink-500">{s.trans_id} · {dateTime(s.trans_time ?? s.created_at)}</div>
+            {!!s.suggestions?.length && <div className="mt-1 text-[12.5px] text-ink-700">Probably unit {s.suggestions.slice(0, 3).map((x) => x.unit).join(' or ')} of {s.suggestions[0].property}</div>}
           </div>
-          <Button onClick={() => { setAssign(s); setPropertyId(''); setUnitId('') }}>Assign to unit</Button>
+          <Button onClick={() => {
+            setAssign(s); setUnitId('')
+            // Pre-select the building the account points to
+            const p = properties.data?.find((x) => x.name === s.suggestions?.[0]?.property)
+            setPropertyId(p?.id ?? '')
+          }}>Assign to unit</Button>
         </div>
       ))}
       <Modal open={!!assign} onClose={() => setAssign(null)} title="Assign payment" subtitle={assign ? `${kes(assign.amount)} from ${assign.payer_name ?? 'unknown'}` : ''}
