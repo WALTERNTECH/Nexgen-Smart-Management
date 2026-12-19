@@ -381,6 +381,22 @@ st = await state()
 const feePhone = st.sent.b2b.at(-1)
 check(feePhone?.channel === 'mpesa' && feePhone?.phone === '254722000000', 'the 0.5% fee transfer can go to your M-Pesa number', feePhone)
 
+// ── 24. No notice from Safaricom: the Pull backup finds the payment ─────
+const pr = await gw('POST', '/__test/pull-register')
+check(!!pr?.registeredAt, 'Pull is registered with Safaricom', pr)
+await gw('POST', '/__test/pull-add', { transactionId: rid('PL1'), trxDate: '2026-12-19T13:26:07+03:00', msisdn: '254700000071', sender: 'JANE TENANT', transactiontype: 'c2b-pay-bill-debit', billreference: acct, amount: '7000' })
+await gw('POST', '/__test/pull-add', { transactionId: 'TRADEPULL01', trxDate: '2026-12-19T13:27:00+03:00', msisdn: '254711111111', sender: 'A TRADER', transactiontype: 'c2b-pay-bill-debit', billreference: 'D3FA9B0C12E', amount: '500' })
+await gw('POST', '/__test/pull-add', { transactionId: 'B2COUT0001', trxDate: '2026-12-19T13:28:00+03:00', msisdn: '254711111111', sender: 'X', transactiontype: 'b2c-business-payment', billreference: '', amount: '900' })
+const run1 = await gw('POST', '/__test/pull-run')
+check(run1?.found === 1, 'the pull finds the one rent payment Safaricom never announced', run1)
+const pl1 = await until(async () => { const x = await payment('PL1'); return x?.payout_ref ? x : null })
+check(pl1?.unit_id === units.A1.id && pl1?.gross_amount === 7000, 'it is matched to its unit and paid out like a notice', { u: pl1?.unit_id, amt: pl1?.gross_amount })
+st = await state()
+check(!st.rows.some(r => r.receipt === 'TRADEPULL01') && !st.rows.some(r => r.receipt === 'B2COUT0001'), 'trading payments and money going out are left alone')
+await gw('POST', '/__test/pull-add', { transactionId: rid('PL1'), trxDate: '2026-12-19T13:26:07+03:00', msisdn: '254700000071', sender: 'JANE TENANT', transactiontype: 'c2b-pay-bill-debit', billreference: acct, amount: '7000' })
+const run2 = await gw('POST', '/__test/pull-run')
+check(run2?.found === 0 && (await M.Payment.count({ where: { mpesa_receipt: rid('PL1') } })) === 1, 'seen again in the next pull: counted once', run2)
+
 // ── 16. Sign-up emails ────────────────────────────────────────────────────
 const { email } = req('./services/EmailService')
 const { readSetting, writeSetting } = req('./services/settingsStore')
