@@ -182,18 +182,32 @@ export function PayoutChargesCard() {
     </div>
   )
   return (
-    <Card title="Safaricom charges on payouts" className="mt-5">
+    <Card title="Safaricom charges on payouts">
       <p className="mb-4 text-[13.5px] text-ink-600">
         Payouts come out of the paybill&apos;s Utility account, and Safaricom takes its charge from there too. Enter Safaricom&apos;s
         tariff from your agreement: each payout sends the agent&apos;s share less the charge for its size. Shares above KES 250,000 are
         sent in parts of up to 250,000, each with its own charge.
       </p>
+      <div className="mb-4 rounded-xl bg-ink-50 p-3.5 text-[13px] text-ink-700">
+        Example: a tenant pays KES 10 and Safaricom&apos;s charge for a bank payout of that size is KES 2. Safaricom needs
+        KES 10 + 2 = 12 in the paybill to send the full 10, but the paybill holds only the KES 10 rent, so it refuses. With the
+        charge entered, the payout sends KES 8 and Safaricom takes its KES 2: exactly the KES 10 that came in.
+      </div>
       <div className="grid gap-6 lg:grid-cols-2">
         {table('bank', 'To bank accounts (BusinessPayBill)')}
         {table('mpesa', 'To M-Pesa numbers')}
       </div>
       {canEdit && <div className="mt-4 flex justify-end"><Button loading={save.isPending} onClick={() => save.mutate()}>Save charges</Button></div>}
     </Card>
+  )
+}
+
+export function ChargesPage() {
+  return (
+    <div className="space-y-5">
+      <PageHeader title="Safaricom charges" subtitle="What Safaricom takes for each payout, deducted from what is sent." />
+      <PayoutChargesCard />
+    </div>
   )
 }
 

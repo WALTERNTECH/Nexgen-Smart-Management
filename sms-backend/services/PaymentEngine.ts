@@ -594,7 +594,7 @@ export class PaymentEngine {
       await this.finishPart(payment, r.TransactionID ?? null, reportedCharge(r as never))
       logger.info(`Payout confirmed — payment ${payment.id}, receipt ${r.TransactionID}`)
     } else {
-      await payment.update({ payout_status: 'failed', payout_error: explainResult(r.ResultCode, r.ResultDesc) })
+      await payment.update({ payout_status: 'failed', payout_error: Number(r.ResultCode) === 1 ? shortOfMoney(payment) : explainResult(r.ResultCode, r.ResultDesc) })
       logger.error(`Payout rejected — payment ${payment.id}: ${r.ResultCode} ${r.ResultDesc}`)
     }
   }
@@ -869,7 +869,7 @@ export function requestFailure(err: unknown): { message: string; sure: boolean }
 
 const RESULT_TEXT: Record<string, string> = {
   // Bank payouts (B2B) come out of the Working account; rent lands in Utility
-  '1': 'Not enough money in the paybill\'s Utility account for this payout and Safaricom\'s charge — it will be retried. Check the charge table under Money operations',
+  '1': 'The paybill could not cover this payout plus Safaricom\'s charge on top of it — it will be retried. Enter the charges under Money → Safaricom charges',
   '2001': 'The initiator name or security credential was refused — check them on the M-Pesa page',
   '2006': 'The bank paybill could not receive the payment (status of the receiving paybill)',
   '2028': 'The paybill is not allowed to make this kind of payment — ask Safaricom to enable B2B (BusinessPayBill)',
@@ -877,6 +877,20 @@ const RESULT_TEXT: Record<string, string> = {
   '17': 'Safaricom limits were hit — it will be retried',
   '26': 'Safaricom was busy — it will be retried',
 }
+/**
+ * Safaricom's "the balance is insufficient": the payout plus its charge is
+ * more than the paybill holds. Said with this payout's own figures.
+ */
+export function shortOfMoney(p: { payout_part: number | null; payout_part_charge: number | null; agent_amount: number; payout_done?: number }): string {
+  const part = p.payout_part ?? p.agent_amount - (p.payout_done ?? 0)
+  const charge = p.payout_part_charge ?? 0
+  const sent = part - charge
+  const text = charge > 0
+    ? `Safaricom needed KES ${sent} plus its charge of KES ${charge}, and the paybill held less than that. It will be retried; if it keeps failing, the charge entered may be lower than Safaricom's.`
+    : `Safaricom needed KES ${sent} plus its own charge on top, but the paybill held only the rent. Enter the charges under Money → Safaricom charges so the charge comes out of the payout. Retried automatically.`
+  return text.slice(0, 250)
+}
+
 export function explainResult(code: unknown, desc: unknown): string {
   // "The initiator is not allowed to initiate this request": the API user may not make this kind of payment
   if (/initiator is not allowed/i.test(String(desc ?? ''))) {

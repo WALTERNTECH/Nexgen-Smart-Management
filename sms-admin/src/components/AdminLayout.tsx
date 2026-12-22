@@ -1,7 +1,7 @@
 import { useEffect, useState, type ComponentType } from 'react'
 import { NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, Building2, ChevronDown, FileCheck2, LayoutDashboard, LogOut, Mail, Menu, Receipt, Send, ShieldCheck, Smartphone, UserCog, Users, Wallet, X } from 'lucide-react'
+import { AlertTriangle, Building2, ChevronDown, FileCheck2, LayoutDashboard, LogOut, Mail, Menu, Percent, Receipt, Send, ShieldCheck, Smartphone, UserCog, Users, Wallet, X } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { api, get } from '../lib/api'
 import { cls } from '../lib/format'
@@ -41,6 +41,7 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
     { name: 'Money', items: [
       { to: '/money', label: 'Money overview', icon: Wallet },
       { to: '/payouts', label: 'Payouts to agents', icon: Send, badge: counts?.attention },
+      { to: '/charges', label: 'Safaricom charges', icon: Percent },
       { to: '/payments', label: 'All payments', icon: Receipt },
       { to: '/statement', label: 'Statement check', icon: FileCheck2 },
     ] },

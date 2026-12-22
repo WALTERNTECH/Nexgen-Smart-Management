@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Toaster } from 'react-hot-toast'
 import { AdminLayout } from './components/AdminLayout'
 import { AccountPage, MessagingPage, MoneyPage, OtherPaymentsPage } from './pages/OperationsPages'
-import { StatementPage } from './pages/MoneyOpsPages'
+import { ChargesPage, StatementPage } from './pages/MoneyOpsPages'
 import { AdminsPage, AgentsPage, DashboardPage, LoginPage, MpesaPage, PaymentsPage, PayoutsPage, UnmatchedPage } from './pages/AdminPages'
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 15_000 }, mutations: { retry: 0 } } })
@@ -24,6 +24,7 @@ export default function App() {
             <Route path="/admins" element={<AdminsPage />} />
             <Route path="/money" element={<MoneyPage />} />
             <Route path="/statement" element={<StatementPage />} />
+            <Route path="/charges" element={<ChargesPage />} />
             <Route path="/other-payments" element={<OtherPaymentsPage />} />
             <Route path="/messaging" element={<MessagingPage />} />
             <Route path="/account" element={<AccountPage />} />
