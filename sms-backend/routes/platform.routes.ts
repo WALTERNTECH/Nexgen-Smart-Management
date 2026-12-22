@@ -9,6 +9,7 @@ import { sequelize, DB_SCHEMA } from '@config/db'
 import { Payment, Agent, Property, Unit, SuspensePayment, Tenant } from '@models/index'
 import { createHash } from 'crypto'
 import { fees } from '@services/FeeService'
+import { chargeSettings, saveChargeSettings } from '@services/payoutCharges'
 import { reconcile } from '@services/ReconcileService'
 import { normalizeRef } from '@services/payCode'
 import { toMsisdn } from '@services/phone'
@@ -184,6 +185,10 @@ router.get('/payouts', handle(async req => {
 
 router.post('/payouts/:id/mark-sent', requireSuperAdmin, handle(req => paymentEngine.markPayoutSent(req.params.id, req.body?.receipt ? String(req.body.receipt) : null)))
 router.post('/payouts/:id/resend', requireSuperAdmin, handle(req => paymentEngine.resendPayout(req.params.id)))
+
+// ── Safaricom's charge on each payout (deducted from what is sent) ─────────
+router.get('/payout-charges', handle(() => chargeSettings()))
+router.put('/payout-charges', requireSuperAdmin, handle(req => saveChargeSettings(req.body ?? {}, req.user!.id)))
 
 // ── The 0.5%: sent to the platform owner's bank ─────────────────────────────
 router.get('/fees', handle(() => fees.status()))

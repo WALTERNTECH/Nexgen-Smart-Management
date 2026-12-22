@@ -158,6 +158,12 @@ export async function syncDatabase(): Promise<void> {
       ['users', 'locked_until', 'TIMESTAMPTZ'],
       ['users', 'must_change_password', 'BOOLEAN DEFAULT false'],
       ['payments', 'fee_sweep_id', 'UUID'],
+      // Payouts: Safaricom's charge deducted, large shares sent in parts
+      ['payments', 'payout_done', 'INTEGER DEFAULT 0'],
+      ['payments', 'payout_charge', 'INTEGER DEFAULT 0'],
+      ['payments', 'payout_part', 'INTEGER'],
+      ['payments', 'payout_part_charge', 'INTEGER'],
+      ['payments', 'payout_via', 'VARCHAR(10)'],
     ]
     for (const [table, column, type] of columns) {
       await q(`ALTER TABLE IF EXISTS "${S}"."${table}" ADD COLUMN IF NOT EXISTS "${column}" ${type}`)

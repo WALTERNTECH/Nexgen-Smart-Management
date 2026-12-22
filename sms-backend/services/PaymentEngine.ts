@@ -15,6 +15,7 @@ import { toMsisdn } from './phone'
 import { nairobiDate } from '../jobs/time'
 import { fees } from './FeeService'
 import { isMpesaPayout } from './banks'
+import { MAX_PAYOUT, chargeSettings, reportedCharge, splitCharge } from './payoutCharges'
 
 /** Platform fee on a payment, floored to whole shillings. */
 export function calculatePlatformFee(gross: number, percent: number | string = 0.5): number {
@@ -488,28 +489,46 @@ export class PaymentEngine {
     if (problem) return hold(problem)
     const ready = await mpesa.payoutsReady()
     if (!ready.ready) return hold(ready.reason ?? 'Payouts are not set up')
-    if (payment.agent_amount < 1) {
+    // What is left of the agent's share; sent in parts of at most 250,000
+    const remaining = payment.agent_amount - (payment.payout_done ?? 0)
+    if (remaining < 1) {
       await payment.update({ payout_status: 'sent', payout_error: null })
       return
     }
+    const toPhone = isMpesaPayout(agent.payout_paybill)
+    const part = Math.min(remaining, MAX_PAYOUT)
+    // Safaricom's charge comes out of the same Utility account: it is deducted from what is sent
+    const { send, charge } = splitCharge((await chargeSettings())[toPhone ? 'mpesa' : 'bank'], part)
+    if (send < 1) {
+      await payment.update({
+        payout_status: 'sent', payout_done: (payment.payout_done ?? 0) + part, payout_charge: (payment.payout_charge ?? 0) + part,
+        payout_error: `Nothing sent: KES ${part} does not cover Safaricom's charge of KES ${charge}`,
+      })
+      return
+    }
+    const via = (await mpesa.config()).mode === 'gateway' ? 'gateway' : 'daraja'
     const [claimed] = await Payment.update(
-      { payout_status: 'processing', payout_attempts: sequelize.literal('payout_attempts + 1'), payout_last_attempt_at: new Date(), payout_error: null, payout_ref: null },
+      {
+        payout_status: 'processing', payout_attempts: sequelize.literal('payout_attempts + 1'), payout_last_attempt_at: new Date(), payout_error: null, payout_ref: null,
+        payout_part: part, payout_part_charge: charge, payout_via: via,
+      },
       { where: { id: payment.id, is_voided: false, payout_status: { [Op.in]: ['pending', 'failed', 'held'] } } },
     )
     if (!claimed) return // another run took it
     try {
       const common = {
-        amount: payment.agent_amount,
+        amount: send,
+        charge,
         remarks: `Rent ${payment.mpesa_receipt ?? payment.id.slice(0, 8)}`,
         // One key per attempt: a lost answer retried with the same key is never paid twice
         key: `pay-${payment.id}-${payment.payout_attempts + 1}`,
       }
       // To the agent's M-Pesa number (B2C), or to their bank's paybill (B2B)
-      const res = isMpesaPayout(agent.payout_paybill)
+      const res = toPhone
         ? await mpesa.payToPhone({ ...common, phone: agent.payout_account })
         : await mpesa.payToPaybill({ ...common, paybill: agent.payout_paybill, account: agent.payout_account })
       await payment.update({ payout_ref: res.conversationId })
-      logger.info(`Payout requested — payment ${payment.id}: KES ${payment.agent_amount} → ${agent.payout_paybill}/${agent.payout_account}`)
+      logger.info(`Payout requested — payment ${payment.id}: KES ${send} (+ charge ${charge}${part < remaining ? `, part of ${remaining}` : ''}) → ${agent.payout_paybill}/${agent.payout_account}`)
     } catch (err) {
       const { message, sure } = requestFailure(err)
       // No clear "no" from Safaricom (timeout, server error): it may have gone
@@ -535,9 +554,10 @@ export class PaymentEngine {
     const p = await Payment.findByPk(paymentId)
     if (!p) throw new AppError('Payment not found', 404)
     if (!['unconfirmed', 'processing', 'failed'].includes(p.payout_status)) throw new AppError(`This payout is ${p.payout_status}`, 400)
-    await p.update({ payout_status: 'sent', payout_receipt: receipt?.trim().toUpperCase().slice(0, 40) || p.payout_receipt, payout_error: null })
+    // Settled first: finishing a part may start the next one (a new key)
     await mpesa.settleRemote([p.payout_ref], 'sent', `pay-${p.id}-${p.payout_attempts}`)
-    return p
+    await this.finishPart(p, receipt?.trim().toUpperCase().slice(0, 40) || null, null)
+    return p.reload()
   }
 
   /** Admin: checked the statement, the payout did not go through — send it again. */
@@ -571,12 +591,77 @@ export class PaymentEngine {
     }
     if (payment.payout_status === 'sent') return // Safaricom repeats results
     if (Number(r.ResultCode) === 0) {
-      await payment.update({ payout_status: 'sent', payout_receipt: r.TransactionID ?? null, payout_error: null })
+      await this.finishPart(payment, r.TransactionID ?? null, reportedCharge(r as never))
       logger.info(`Payout confirmed — payment ${payment.id}, receipt ${r.TransactionID}`)
     } else {
       await payment.update({ payout_status: 'failed', payout_error: explainResult(r.ResultCode, r.ResultDesc) })
       logger.error(`Payout rejected — payment ${payment.id}: ${r.ResultCode} ${r.ResultDesc}`)
     }
+  }
+
+  /**
+   * A part went through: counted, and the next part (if any) goes at once.
+   * `reported` is the charge Safaricom says it took, kept in the log when it
+   * differs from the tariff entered (so the table can be corrected).
+   */
+  private async finishPart(payment: Payment, receipt: string | null, reported: number | null): Promise<void> {
+    const part = payment.payout_part ?? payment.agent_amount - (payment.payout_done ?? 0)
+    const charge = payment.payout_part_charge ?? 0
+    const done = Math.min(payment.agent_amount, (payment.payout_done ?? 0) + part)
+    const more = done < payment.agent_amount
+    const receipts = [payment.payout_receipt, receipt].filter(Boolean).join(',').slice(0, 40) || null
+    await payment.update({
+      payout_status: more ? 'pending' : 'sent', payout_done: done, payout_charge: (payment.payout_charge ?? 0) + charge,
+      payout_receipt: receipts, payout_error: null, payout_part: null, payout_part_charge: null,
+      // A repeated result for this part must not match the next part
+      ...(more ? { payout_ref: null } : {}),
+    })
+    if (reported !== null && reported !== charge) {
+      logger.warn(`Payout charge — payment ${payment.id}: Safaricom charged KES ${reported}, the tariff entered says KES ${charge}`)
+    }
+    if (more) await this.payout(payment.id)
+  }
+
+  /**
+   * Requests whose answer was lost (the function was cut off, a result never
+   * came): FPESA Markets says what really happened, by the request's key.
+   * Not sent → retried as usual. Sent → counted. Still unclear → left for a person.
+   */
+  async reconcilePayouts(limit = 20): Promise<{ checked: number; fixed: number }> {
+    if ((await mpesa.config()).mode !== 'gateway') return { checked: 0, fixed: 0 }
+    const rows = await Payment.findAll({
+      where: {
+        is_voided: false,
+        [Op.or]: [
+          { payout_status: 'processing', payout_last_attempt_at: { [Op.lt]: new Date(Date.now() - 10 * 60_000) } },
+          { payout_status: 'unconfirmed' },
+        ],
+      },
+      order: [['payout_last_attempt_at', 'ASC']], limit,
+    })
+    let fixed = 0
+    for (const p of rows) {
+      const st = await mpesa.payoutStatus(`pay-${p.id}-${p.payout_attempts}`).catch(() => null)
+      if (!st) continue
+      // "missing" only counts for a request that went to FPESA Markets: one sent straight
+      // to Safaricom is unknown there, and that says nothing about whether it was paid
+      if (st.status === 'failed' || (st.status === 'missing' && p.payout_via === 'gateway')) {
+        await p.update({
+          payout_status: 'failed',
+          payout_error: (st.status === 'missing'
+            ? 'The request never reached FPESA Markets, so nothing was sent — it will be sent again'
+            : `Not sent (${st.note ?? 'refused'}) — it will be sent again`).slice(0, 250),
+        })
+        fixed++
+      } else if (st.status === 'sent') {
+        await this.finishPart(p, st.receipt, null)
+        fixed++
+      } else if (st.status === 'pending' && p.payout_status === 'processing' && !p.payout_ref && st.conversationId) {
+        // Safaricom took it; its result will find the payout by this id
+        await p.update({ payout_ref: st.conversationId })
+      }
+    }
+    return { checked: rows.length, fixed }
   }
 
   /** The request waited too long in Safaricom's queue and was dropped: it is retried later. */
@@ -597,6 +682,8 @@ export class PaymentEngine {
    * that Safaricom never answered so an admin checks them.
    */
   async retryPayouts(limit = 40): Promise<{ tried: number; unconfirmed: number }> {
+    // Lost answers first: a payout FPESA Markets never sent is retried, not flagged
+    await this.reconcilePayouts().catch(err => logger.warn(`Payout check with FPESA Markets failed: ${(err as Error).message}`))
     const [unconfirmed] = await Payment.update(
       { payout_status: 'unconfirmed', payout_error: 'Safaricom has not answered for 3 hours — check the M-Pesa statement, then mark it paid or send it again' },
       { where: { is_voided: false, payout_status: 'processing', payout_last_attempt_at: { [Op.lt]: new Date(Date.now() - 3 * 3600_000) } } },
@@ -782,7 +869,7 @@ export function requestFailure(err: unknown): { message: string; sure: boolean }
 
 const RESULT_TEXT: Record<string, string> = {
   // Bank payouts (B2B) come out of the Working account; rent lands in Utility
-  '1': 'Not enough money in the Working account, which bank payouts are paid from; rent lands in the Utility account. Pay to an M-Pesa number (paid from Utility), or move funds Utility to Working in the M-Pesa portal',
+  '1': 'Not enough money in the paybill\'s Utility account for this payout and Safaricom\'s charge — it will be retried. Check the charge table under Money operations',
   '2001': 'The initiator name or security credential was refused — check them on the M-Pesa page',
   '2006': 'The bank paybill could not receive the payment (status of the receiving paybill)',
   '2028': 'The paybill is not allowed to make this kind of payment — ask Safaricom to enable B2B (BusinessPayBill)',

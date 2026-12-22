@@ -139,6 +139,64 @@ export function FeesCard() {
   )
 }
 
+// ── Safaricom's charge on each payout ─────────────────────────────────────
+
+interface Band { upTo: number; charge: number }
+interface Charges { bank: Band[]; mpesa: Band[] }
+type BandRow = { upTo: string; charge: string }
+
+/** Safaricom's tariff, entered once: each payout sends the share less this charge. */
+export function PayoutChargesCard() {
+  const qc = useQueryClient()
+  const canEdit = useAuth((s) => s.user?.role) === 'super_admin'
+  const q = useQuery({ queryKey: ['payout-charges'], queryFn: () => get<Charges>('/api/admin/platform/payout-charges') })
+  const [f, setF] = useState<Record<keyof Charges, BandRow[]>>({ bank: [], mpesa: [] })
+  useEffect(() => {
+    if (q.data) setF({ bank: q.data.bank.map((b) => ({ upTo: String(b.upTo), charge: String(b.charge) })), mpesa: q.data.mpesa.map((b) => ({ upTo: String(b.upTo), charge: String(b.charge) })) })
+  }, [q.data])
+  const save = useMutation({
+    mutationFn: () => api.put('/api/admin/platform/payout-charges', {
+      bank: f.bank.filter((b) => b.upTo).map((b) => ({ upTo: Number(b.upTo), charge: Number(b.charge || 0) })),
+      mpesa: f.mpesa.filter((b) => b.upTo).map((b) => ({ upTo: Number(b.upTo), charge: Number(b.charge || 0) })),
+    }),
+    onSuccess: () => { toast.success('Saved — payouts now deduct these charges'); qc.invalidateQueries({ queryKey: ['payout-charges'] }) },
+    onError: (e) => toast.error(errorMessage(e)),
+  })
+  if (q.isLoading) return <Card title="Safaricom charges on payouts"><Loading /></Card>
+  if (!q.data) return null
+  const digits = (v: string) => v.replace(/\D/g, '').slice(0, 6)
+  const table = (k: keyof Charges, title: string) => (
+    <div>
+      <div className="mb-2 text-[12.5px] font-semibold uppercase tracking-wide text-ink-500">{title}</div>
+      {!f[k].length && <p className="mb-2 text-[13px] text-warn-700">No charges entered: the full share is sent, and a payout can fail when the paybill holds only that rent.</p>}
+      <div className="space-y-2">
+        {f[k].map((b, i) => (
+          <div key={i} className="grid grid-cols-[1fr_1fr_auto] items-end gap-2">
+            <Field label={i === 0 ? 'Payouts up to (KES)' : ''}><Input inputMode="numeric" disabled={!canEdit} value={b.upTo} onChange={(e) => setF((x) => ({ ...x, [k]: x[k].map((r, j) => (j === i ? { ...r, upTo: digits(e.target.value) } : r)) }))} /></Field>
+            <Field label={i === 0 ? 'Charge (KES)' : ''}><Input inputMode="numeric" disabled={!canEdit} value={b.charge} onChange={(e) => setF((x) => ({ ...x, [k]: x[k].map((r, j) => (j === i ? { ...r, charge: digits(e.target.value) } : r)) }))} /></Field>
+            {canEdit && <Button size="sm" variant="secondary" onClick={() => setF((x) => ({ ...x, [k]: x[k].filter((_, j) => j !== i) }))}>Remove</Button>}
+          </div>
+        ))}
+      </div>
+      {canEdit && <Button className="mt-2" size="sm" variant="secondary" onClick={() => setF((x) => ({ ...x, [k]: [...x[k], { upTo: '', charge: '' }] }))}>Add a band</Button>}
+    </div>
+  )
+  return (
+    <Card title="Safaricom charges on payouts" className="mt-5">
+      <p className="mb-4 text-[13.5px] text-ink-600">
+        Payouts come out of the paybill&apos;s Utility account, and Safaricom takes its charge from there too. Enter Safaricom&apos;s
+        tariff from your agreement: each payout sends the agent&apos;s share less the charge for its size. Shares above KES 250,000 are
+        sent in parts of up to 250,000, each with its own charge.
+      </p>
+      <div className="grid gap-6 lg:grid-cols-2">
+        {table('bank', 'To bank accounts (BusinessPayBill)')}
+        {table('mpesa', 'To M-Pesa numbers')}
+      </div>
+      {canEdit && <div className="mt-4 flex justify-end"><Button loading={save.isPending} onClick={() => save.mutate()}>Save charges</Button></div>}
+    </Card>
+  )
+}
+
 // ── Statement check ───────────────────────────────────────────────────────
 
 interface Line { receipt: string; amount: number; account: string | null; when: string | null; result: string; note?: string }

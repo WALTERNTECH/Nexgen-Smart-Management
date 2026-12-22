@@ -108,6 +108,7 @@ function GatewayCard({ m, canEdit }: { m?: MpesaStatus; canEdit: boolean }) {
 interface AdminPayment {
   id: string; gross_amount: number; platform_fee: number; agent_amount: number; payment_method: string; mpesa_receipt: string | null
   payout_status: string; payout_error: string | null; payout_receipt: string | null; created_at: string; payer_name?: string | null
+  payout_charge?: number; payout_done?: number
   agent?: { id: string; business_name: string | null; payout_bank?: string | null; payout_account?: string | null }
   property?: { id: string; name: string }; unit?: { id: string; unit_number: string }; tenant?: { id: string; full_name: string } | null
 }
@@ -453,7 +454,7 @@ export function PayoutsPage() {
               <div className="min-w-0">
                 <div className="flex items-center gap-2"><span className="font-semibold">{p.agent?.business_name}</span><Badge status={p.payout_status} /></div>
                 <div className="text-[12.5px] text-ink-500">{p.property?.name} · {p.unit?.unit_number} · {dateTime(p.created_at)} · {p.mpesa_receipt}</div>
-                <div className="text-[12.5px] text-ink-500">To {p.agent?.payout_bank ?? 'no bank set'} {p.agent?.payout_account ?? ''}{p.payout_receipt ? ` · ${p.payout_receipt}` : ''}</div>
+                <div className="text-[12.5px] text-ink-500">To {p.agent?.payout_bank ?? 'no bank set'} {p.agent?.payout_account ?? ''}{p.payout_receipt ? ` · ${p.payout_receipt}` : ''}{p.payout_charge ? ` · Safaricom charge ${kes(p.payout_charge)}` : ''}</div>
                 {p.payout_error && <div className="text-[12.5px] text-bad-700">{p.payout_error}</div>}
               </div>
               <div className="flex shrink-0 items-center gap-3">

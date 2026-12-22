@@ -153,6 +153,27 @@ export class Payment extends Model {
   @Column(DataType.DATE)
   declare payout_last_attempt_at: Date | null
 
+  /** Of agent_amount, how much is paid out so far (parts sent plus their charges) */
+  @Default(0)
+  @Column(DataType.INTEGER)
+  declare payout_done: number
+
+  /** Safaricom's charges deducted from the payout so far */
+  @Default(0)
+  @Column(DataType.INTEGER)
+  declare payout_charge: number
+
+  /** The part of agent_amount the request in flight covers (at most 250,000), and its charge */
+  @Column(DataType.INTEGER)
+  declare payout_part: number | null
+
+  @Column(DataType.INTEGER)
+  declare payout_part_charge: number | null
+
+  /** How the last request went out: 'gateway' (FPESA Markets) or 'daraja' (direct) */
+  @Column(DataType.STRING(10))
+  declare payout_via: string | null
+
   /** The transfer that sent this payment's platform fee to the owner's bank */
   @Column(DataType.UUID)
   declare fee_sweep_id: string | null

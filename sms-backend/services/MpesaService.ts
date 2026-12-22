@@ -698,7 +698,12 @@ export class MpesaService {
    * (agents or the owner who chose "M-Pesa" as their payout). Through FPESA
    * Markets it is the gateway's B2C, which this paybill's API user is allowed.
    */
-  async payToPhone(input: { amount: number; phone: string; remarks: string; key?: string }) {
+  /** A payout whose answer was lost: what FPESA Markets knows about it, by its key. */
+  async payoutStatus(key: string): Promise<{ status: string; note: string | null; receipt: string | null; conversationId: string | null; charge: number }> {
+    return this.gatewayCall('post', 'payout/status', { key }, 15_000)
+  }
+
+  async payToPhone(input: { amount: number; phone: string; remarks: string; key?: string; charge?: number }) {
     const c = await this.config()
     const hooks = this.hookUrls(c.callbackToken)
     const phone = toMsisdn(input.phone)
@@ -706,7 +711,7 @@ export class MpesaService {
       const data = await this.gatewayCall('post', 'payout', {
         channel: 'mpesa', key: input.key ?? `x-${crypto.randomBytes(12).toString('hex')}`,
         amount: Math.round(input.amount), phone, remarks: input.remarks.slice(0, 100),
-        resultUrl: hooks.payoutResult, timeoutUrl: hooks.payoutTimeout,
+        resultUrl: hooks.payoutResult, timeoutUrl: hooks.payoutTimeout, charge: Math.round(input.charge ?? 0),
       }, 28_000)
       if (String(data.ResponseCode) !== '0') throw new Error(String(data.ResponseDescription ?? 'Payout request rejected'))
       return { conversationId: String(data.ConversationID ?? data.OriginatorConversationID), originatorId: String(data.OriginatorConversationID ?? '') }
@@ -730,7 +735,7 @@ export class MpesaService {
     return { conversationId: String(data.ConversationID ?? originator), originatorId: String(data.OriginatorConversationID ?? originator) }
   }
 
-  async payToPaybill(input: { amount: number; paybill: string; account: string; remarks: string; key?: string }) {
+  async payToPaybill(input: { amount: number; paybill: string; account: string; remarks: string; key?: string; charge?: number }) {
     const c = await this.config()
     if (c.mode === 'gateway') {
       const hooks = this.hookUrls(c.callbackToken)
@@ -740,6 +745,7 @@ export class MpesaService {
         key: input.key ?? `x-${crypto.randomBytes(12).toString('hex')}`,
         amount: Math.round(input.amount), paybill: input.paybill, account: input.account.slice(0, 13),
         remarks: input.remarks.slice(0, 100), resultUrl: hooks.payoutResult, timeoutUrl: hooks.payoutTimeout,
+        charge: Math.round(input.charge ?? 0),
       }, 28_000)
       if (String(data.ResponseCode) !== '0') throw new Error(String(data.ResponseDescription ?? 'Payout request rejected'))
       return { conversationId: String(data.ConversationID), originatorId: String(data.OriginatorConversationID) }

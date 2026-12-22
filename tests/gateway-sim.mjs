@@ -141,7 +141,7 @@ st = await state()
 check(st.totals.available === base.available + 50 && st.totals.unclaimed === base.unclaimed + 1200, 'it does not count as rent on hand', st.totals)
 
 // ── 5. Payouts can never exceed rent received ─────────────────────────────
-const big = await fetch(`${setup.url}/payout`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${setup.key}` }, body: JSON.stringify({ key: `big-${run}`, amount: 50000000, paybill: '247247', account: '0123456789', remarks: 'too much', resultUrl: `${API}/x`, timeoutUrl: `${API}/x` }) })
+const big = await fetch(`${setup.url}/payout`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${setup.key}` }, body: JSON.stringify({ key: `big-${run}`, amount: 200000, paybill: '247247', account: '0123456789', remarks: 'too much', resultUrl: `${API}/x`, timeoutUrl: `${API}/x` }) })
 const bigBody = await big.json()
 check(big.status === 409 && bigBody.error === 'FUNDS_SHORT', 'a payout beyond rent on hand is refused (trading money cannot leave this way)', { s: big.status, bigBody })
 const elsewhere = await fetch(`${setup.url}/payout`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${setup.key}` }, body: JSON.stringify({ key: `else-${run}`, amount: 10, paybill: '247247', account: '0123456789', remarks: 'x', resultUrl: 'https://attacker.example.net/x', timeoutUrl: `${API}/x` }) })
@@ -339,23 +339,17 @@ await gw('POST', '/__test/payout-result', { conv: x0?.payout_ref, code: 2001, de
 const x1 = await until(async () => { const x = await payment('X1'); return x?.payout_status === 'failed' ? x : null })
 check(/Business Pay Bill role/.test(x1?.payout_error ?? '') && /M-Pesa number/.test(x1?.payout_error ?? ''), 'a B2B payout this paybill may not make explains what to switch on, or to pay to M-Pesa', x1?.payout_error)
 
-// ── 22b. Bank payout short in the Working account: moved across by itself ──
-await gw('POST', '/__test/auto-topup', { on: true })
+// ── 22b. Bank payout short of money in Utility: explained, retried, never moved to Working ──
 await paybill('Y1', 6000, acct)
 const y0 = await until(async () => { const x = await payment('Y1'); return x?.payout_ref ? x : null })
 await gw('POST', '/__test/payout-result', { conv: y0?.payout_ref, code: 1, desc: 'The balance is insufficient for the transaction.' })
 const y1 = await until(async () => { const x = await payment('Y1'); return x?.payout_status === 'failed' ? x : null })
-check(/Working account/.test(y1?.payout_error ?? ''), 'a short bank payout explains Working vs Utility', y1?.payout_error)
+check(/Utility account/.test(y1?.payout_error ?? '') && /charge/.test(y1?.payout_error ?? ''), 'a short payout explains Utility and the charge', y1?.payout_error)
 st = await state()
-const mv = [...st.sent.b2b].reverse().find(x => x.channel === 'move')
-check(mv?.amount === y0?.agent_amount && /\/move\/result$/.test(mv?.resultUrl ?? ''), 'FPESA Markets moves exactly that payout\'s amount from Utility to Working', mv)
-await gw('POST', '/__test/move-result', { code: 0 })
-st = await state()
-check(st.settings.topup?.status === 'ok' && st.settings.topup?.forPayout, 'Safaricom confirms the move', st.settings.topup)
+check(!st.sent.b2b.some(x => x.channel === 'move'), 'nothing is moved to the Working account')
 await call('POST', `/api/admin/platform/payouts/${y1.id}/resend`, { token: admin })
 const y2 = await until(async () => { const x = await payment('Y1'); return x?.payout_status === 'processing' && x.payout_ref !== y0.payout_ref ? x : null })
 check(!!y2, 'the payout goes out again (MarketSync also retries it by itself)')
-await gw('POST', '/__test/auto-topup', { on: false })
 
 // ── 23. Payouts to an M-Pesa number (B2C) ─────────────────────────────────
 await call('PATCH', '/api/agents/profile', { token: t, body: { payout_bank: 'mpesa', payout_account: '0712345678', payout_account_name: 'Gate Way', current_password: password } })
@@ -396,6 +390,74 @@ check(!st.rows.some(r => r.receipt === 'TRADEPULL01') && !st.rows.some(r => r.re
 await gw('POST', '/__test/pull-add', { transactionId: rid('PL1'), trxDate: '2026-12-19T13:26:07+03:00', msisdn: '254700000071', sender: 'JANE TENANT', transactiontype: 'c2b-pay-bill-debit', billreference: acct, amount: '7000' })
 const run2 = await gw('POST', '/__test/pull-run')
 check(run2?.found === 0 && (await M.Payment.count({ where: { mpesa_receipt: rid('PL1') } })) === 1, 'seen again in the next pull: counted once', run2)
+
+// ── 25. Safaricom's charge is deducted from the payout (sample tariff) ──
+const tariff = await call('PUT', '/api/admin/platform/payout-charges', { token: admin, body: { bank: [{ upTo: 1000, charge: 10 }, { upTo: 250000, charge: 50 }], mpesa: [{ upTo: 1000, charge: 10 }, { upTo: 250000, charge: 50 }] } })
+check(tariff?.bank?.length === 2 && tariff?.bank?.[1]?.charge === 50, 'the charge table is saved', tariff)
+await paybill('C1', 5000, acct)
+const c1 = await until(async () => { const x = await payment('C1'); return x?.payout_ref ? x : null })
+st = await state()
+const c1b = st.sent.b2b.find(b => b.ConversationID === c1?.payout_ref)
+check(c1b?.amount === c1?.agent_amount - 50, 'the payout sends the share less the charge', { sent: c1b?.amount, share: c1?.agent_amount })
+check(st.rows.find(r => r.conversation_id === c1?.payout_ref)?.charge === 50, 'FPESA Markets holds the charge back with the payout, so rent never dips into trading money')
+await gw('POST', '/__test/payout-result', { conv: c1.payout_ref, charge: 52 })
+const c1d = await until(async () => { const x = await payment('C1'); return x?.payout_status === 'sent' ? x : null })
+check(c1d?.payout_charge === 50 && c1d?.payout_done === c1d?.agent_amount, 'confirmed: the whole share is paid, the charge recorded', { charge: c1d?.payout_charge, done: c1d?.payout_done })
+st = await state()
+check(st.rows.find(r => r.conversation_id === c1.payout_ref)?.charge === 52 && st.totals.charges >= 52, 'the ledger keeps the charge Safaricom actually reported', st.totals)
+
+// ── 26. A share over 250,000 goes in parts ────────────────────────────────
+await paybill('L1', 300000, acct)
+const l1 = await until(async () => { const x = await payment('L1'); return x?.payout_ref ? x : null })
+const part1 = (await state()).sent.b2b.find(b => b.ConversationID === l1?.payout_ref)
+check(l1?.agent_amount === 298500 && part1?.amount === 250000 - 50, 'first part: 250,000 less its charge', { share: l1?.agent_amount, sent: part1?.amount })
+await gw('POST', '/__test/payout-result', { conv: l1.payout_ref })
+const l1b = await until(async () => { const x = await payment('L1'); return x?.payout_ref && x.payout_ref !== l1.payout_ref ? x : null })
+const part2 = (await state()).sent.b2b.find(b => b.ConversationID === l1b?.payout_ref)
+check(part2?.amount === 298500 - 250000 - 50 && l1b?.payout_status === 'processing' && l1b?.payout_done === 250000, 'the rest goes at once as a second part', { sent: part2?.amount, s: l1b?.payout_status, done: l1b?.payout_done })
+await gw('POST', '/__test/payout-result', { conv: l1.payout_ref })
+check((await payment('L1'))?.payout_status === 'processing', 'a repeated result for the first part changes nothing')
+await gw('POST', '/__test/payout-result', { conv: l1b.payout_ref })
+const l1c = await until(async () => { const x = await payment('L1'); return x?.payout_status === 'sent' ? x : null })
+check(l1c?.payout_done === 298500 && l1c?.payout_charge === 100 && (l1c?.payout_receipt ?? '').includes(','), 'both parts confirmed: the whole share paid, two charges, two receipts', { done: l1c?.payout_done, charge: l1c?.payout_charge, r: l1c?.payout_receipt })
+const tooBig = await fetch(`${setup.url}/payout`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${setup.key}` }, body: JSON.stringify({ key: `huge-${run}`, amount: 250001, paybill: '247247', account: '0123456789', remarks: 'x', resultUrl: `${API}/hooks/x`, timeoutUrl: `${API}/hooks/x` }) })
+check(tooBig.status === 400, 'FPESA Markets refuses a single payout over 250,000', tooBig.status)
+
+// ── 27. A lost answer: FPESA Markets says what happened ───────────────────
+const { paymentEngine } = req('./services/PaymentEngine')
+await gw('POST', '/__test/mode', { b2b: 'refuse' })
+await paybill('LA1', 3000, acct)
+const la = await until(async () => { const x = await payment('LA1'); return x?.payout_status === 'failed' ? x : null })
+const old = new Date(Date.now() - 20 * 60_000)
+// as if MarketSync was cut off before FPESA Markets' "refused" came back
+await la.update({ payout_status: 'processing', payout_last_attempt_at: old, payout_error: null })
+await gw('POST', '/__test/mode', { b2b: 'ok' })
+await paymentEngine.reconcilePayouts()
+let la2 = await payment('LA1')
+check(la2?.payout_status === 'failed' && /sent again/.test(la2?.payout_error ?? ''), 'refused at FPESA Markets, answer lost: back to failed and retried automatically, not parked', { s: la2?.payout_status, e: la2?.payout_error })
+// a request that never reached FPESA Markets at all
+await la2.update({ payout_status: 'unconfirmed', payout_attempts: la2.payout_attempts + 3, payout_via: 'gateway', payout_last_attempt_at: old })
+await paymentEngine.reconcilePayouts()
+la2 = await payment('LA1')
+check(la2?.payout_status === 'failed' && /never reached/.test(la2?.payout_error ?? ''), 'never reached FPESA Markets: nothing was sent, so it is retried', { s: la2?.payout_status, e: la2?.payout_error })
+// one sent straight to Safaricom is never guessed at
+await la2.update({ payout_status: 'unconfirmed', payout_attempts: la2.payout_attempts + 3, payout_via: 'daraja' })
+await paymentEngine.reconcilePayouts()
+check((await payment('LA1'))?.payout_status === 'unconfirmed', 'a request that went straight to Safaricom stays for a person to check')
+// went through, answer lost: counted as paid
+await la2.update({ payout_status: 'failed', payout_via: 'gateway' })
+await paymentEngine.payout(la2.id)
+const la3 = await payment('LA1')
+const laConv = la3.payout_ref
+await la3.update({ payout_ref: null, payout_last_attempt_at: old })
+// Safaricom's result reaches FPESA Markets, but not MarketSync
+await gw('POST', '/__test/marketsync-down', { down: true })
+await gw('POST', '/__test/payout-result', { conv: laConv })
+await gw('POST', '/__test/marketsync-down', { down: false })
+await paymentEngine.reconcilePayouts()
+const la4 = await payment('LA1')
+check(la4?.payout_status === 'sent' && la4?.payout_done === la4?.agent_amount, 'paid at FPESA Markets, answer lost: marked paid, never sent twice', { s: la4?.payout_status, e: la4?.payout_error })
+await call('PUT', '/api/admin/platform/payout-charges', { token: admin, body: { bank: [], mpesa: [] } })
 
 // ── 16. Sign-up emails ────────────────────────────────────────────────────
 const { email } = req('./services/EmailService')

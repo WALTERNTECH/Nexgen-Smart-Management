@@ -7,6 +7,7 @@ import { mpesa } from './MpesaService'
 import { readSetting, writeSetting } from './settingsStore'
 import { bankByCode, checkPayoutAccount, isMpesaPayout } from './banks'
 import { nairobiDate } from '../jobs/time'
+import { MAX_PAYOUT, chargeSettings, splitCharge } from './payoutCharges'
 
 /**
  * The platform's 0.5% fees stay in the paybill when each agent is paid out.
@@ -89,8 +90,13 @@ export class FeeService {
       const rows = await Payment.findAll({
         where: { is_voided: false, platform_fee: { [Op.gt]: 0 }, fee_sweep_id: null, created_at: { [Op.lt]: new Date(Date.now() - 10 * 60_000) } },
         attributes: ['id', 'platform_fee'], lock: transaction.LOCK.UPDATE, transaction, limit: 5000,
+        order: [['created_at', 'ASC']],
       })
-      const amount = rows.reduce((n, r) => n + r.platform_fee, 0)
+      // One M-Pesa transfer carries at most 250,000: the rest goes in the next one
+      let total = 0
+      const picked = rows.filter((r) => (total + r.platform_fee <= MAX_PAYOUT ? ((total += r.platform_fee), true) : false))
+      rows.splice(0, rows.length, ...picked)
+      const amount = total
       if (!rows.length || amount < s.minAmount) return null
       const made = await FeeSweep.create({ amount, payments_count: rows.length, paybill: s.paybill, account: s.account, status: 'processing', started_by: startedBy }, { transaction })
       await Payment.update({ fee_sweep_id: made.id }, { where: { id: { [Op.in]: rows.map(r => r.id) } }, transaction })
@@ -102,11 +108,15 @@ export class FeeService {
     }
     try {
       const remarks = `FPESA fees ${sweep.payments_count} payments`
-      const res = isMpesaPayout(sweep.paybill)
-        ? await mpesa.payToPhone({ amount: sweep.amount, phone: sweep.account, remarks, key: `fee-${sweep.id}` })
-        : await mpesa.payToPaybill({ amount: sweep.amount, paybill: sweep.paybill, account: sweep.account, remarks, key: `fee-${sweep.id}` })
+      const toPhone = isMpesaPayout(sweep.paybill)
+      // Safaricom's charge on the transfer comes out of the fees sent
+      const { send, charge } = splitCharge((await chargeSettings())[toPhone ? 'mpesa' : 'bank'], sweep.amount)
+      if (send < 1) { await this.release(sweep, `Fees of KES ${sweep.amount} do not cover Safaricom's charge of KES ${charge}`); return sweep.reload() }
+      const res = toPhone
+        ? await mpesa.payToPhone({ amount: send, charge, phone: sweep.account, remarks, key: `fee-${sweep.id}` })
+        : await mpesa.payToPaybill({ amount: send, charge, paybill: sweep.paybill, account: sweep.account, remarks, key: `fee-${sweep.id}` })
       await sweep.update({ ref: res.conversationId })
-      logger.info(`Fee transfer requested — KES ${sweep.amount} from ${sweep.payments_count} payments`)
+      logger.info(`Fee transfer requested — KES ${send} (+ charge ${charge}) for KES ${sweep.amount} from ${sweep.payments_count} payments`)
     } catch (err) {
       const { requestFailure } = await import('./PaymentEngine')
       const { message, sure } = requestFailure(err)
@@ -155,8 +165,25 @@ export class FeeService {
     return sweep.reload()
   }
 
+  /** Transfers whose answer was lost: FPESA Markets says whether each went. */
+  async reconcile(): Promise<void> {
+    if ((await mpesa.config()).mode !== 'gateway') return
+    const rows = await FeeSweep.findAll({
+      where: { [Op.or]: [{ status: 'processing', updated_at: { [Op.lt]: new Date(Date.now() - 10 * 60_000) } }, { status: 'unconfirmed' }] },
+      limit: 10,
+    })
+    for (const sweep of rows) {
+      const st = await mpesa.payoutStatus(`fee-${sweep.id}`).catch(() => null)
+      if (!st) continue
+      if (st.status === 'sent') await sweep.update({ status: 'sent', receipt: st.receipt, error: null })
+      // Only a clear "failed" frees the fees; anything else stays for a person to check
+      else if (st.status === 'failed') await this.release(sweep, `Not sent (${st.note ?? 'refused'}) — it goes in the next transfer`)
+    }
+  }
+
   /** From the payouts run: once a day after 8 pm, flag stuck transfers, then send. */
   async daily(): Promise<{ swept: number }> {
+    await this.reconcile().catch((err) => logger.warn(`Fee transfer check with FPESA Markets failed: ${(err as Error).message}`))
     await FeeSweep.update(
       { status: 'unconfirmed', error: 'Safaricom has not answered for 3 hours — check the M-Pesa statement' },
       { where: { status: 'processing', updated_at: { [Op.lt]: new Date(Date.now() - 3 * 3600_000) } } },

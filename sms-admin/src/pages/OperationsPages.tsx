@@ -5,7 +5,7 @@ import toast from 'react-hot-toast'
 import { AlertTriangle, ArrowRight, CheckCircle2, Download, KeyRound, Mail, MessageSquare, Power, Send, ShieldCheck, Smartphone } from 'lucide-react'
 import { api, errorMessage, get, post } from '../lib/api'
 import { useAuth, type SessionUser } from '../lib/auth'
-import { FeesCard } from './MoneyOpsPages'
+import { FeesCard, PayoutChargesCard } from './MoneyOpsPages'
 import { cls, dateTime, downloadCsv, kes, monthLabel, num, plural, thisMonth } from '../lib/format'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Input, Loading, Modal, MonthPicker, PageHeader, PhoneInput, Select, Stat, Tabs, phoneError } from '../components/ui'
 
@@ -47,6 +47,7 @@ export function MoneyPage() {
       </div>
 
       <FeesCard />
+      <PayoutChargesCard />
 
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <Card title="Last 12 months">
