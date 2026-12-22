@@ -108,7 +108,7 @@ export class PaymentService {
         platform_fee: sum('platform_fee'),
         agent_earnings: sum('agent_amount'),
         paid_out: sum('agent_amount', p => p.payout_status === 'sent'),
-        payout_pending: sum('agent_amount', p => ['pending', 'processing', 'failed', 'held'].includes(p.payout_status)),
+        payout_pending: sum('agent_amount', p => ['pending', 'processing', 'failed', 'held', 'queued', 'batched'].includes(p.payout_status)),
       },
     }
   }

@@ -192,6 +192,8 @@ const BADGES: Record<string, [string, string]> = {
   vacant: ['bg-ink-100 text-ink-600', 'Vacant'],
   sent: ['bg-ok-50 text-ok-700', 'Paid out'],
   pending: ['bg-ink-100 text-ink-700', 'Payout queued'],
+  queued: ['bg-ink-100 text-ink-700', 'In the next settlement'],
+  batched: ['bg-warn-50 text-warn-700', 'Paying out (settlement)'],
   processing: ['bg-warn-50 text-warn-700', 'Paying out'],
   unconfirmed: ['bg-warn-50 text-warn-700', 'Being checked'],
   failed: ['bg-bad-50 text-bad-700', 'Payout failed'],

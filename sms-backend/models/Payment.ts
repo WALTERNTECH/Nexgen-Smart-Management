@@ -170,6 +170,10 @@ export class Payment extends Model {
   @Column(DataType.INTEGER)
   declare payout_part_charge: number | null
 
+  /** The daily settlement this share was paid in (none when paid on its own) */
+  @Column(DataType.UUID)
+  declare payout_batch_id: string | null
+
   /** How the last request went out: 'gateway' (FPESA Markets) or 'daraja' (direct) */
   @Column(DataType.STRING(10))
   declare payout_via: string | null

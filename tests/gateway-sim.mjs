@@ -62,6 +62,8 @@ const adminEmail = `gwadmin+${run}@example.com`
 const adminPassword = 'GwTest!23456'
 await M.User.create({ email: adminEmail, password_hash: await bcrypt.hash(adminPassword, 10), full_name: 'Gateway Test', phone: '+254700000070', role: 'super_admin', is_active: true })
 const admin = (await call('POST', '/api/auth/login', { body: { email: adminEmail, password: adminPassword } }))?.accessToken
+// Payouts one by one for the situations below; daily settlements are checked in 28
+await call('PUT', '/api/admin/platform/settlements/schedule', { token: admin, body: { mode: 'instant', hour: 18 } })
 check(!!admin, 'test admin signs in')
 
 // ── FPESA Markets side: key made, gateway switched on ──────────────────────
@@ -344,7 +346,7 @@ await paybill('Y1', 6000, acct)
 const y0 = await until(async () => { const x = await payment('Y1'); return x?.payout_ref ? x : null })
 await gw('POST', '/__test/payout-result', { conv: y0?.payout_ref, code: 1, desc: 'The balance is insufficient for the transaction.' })
 const y1 = await until(async () => { const x = await payment('Y1'); return x?.payout_status === 'failed' ? x : null })
-check(/Utility account/.test(y1?.payout_error ?? '') && /charge/.test(y1?.payout_error ?? ''), 'a short payout explains Utility and the charge', y1?.payout_error)
+check(/paybill held/.test(y1?.payout_error ?? '') && /charge/.test(y1?.payout_error ?? '') && /5970/.test(y1?.payout_error ?? ''), 'a short payout is explained with its own figures and the charge', y1?.payout_error)
 st = await state()
 check(!st.sent.b2b.some(x => x.channel === 'move'), 'nothing is moved to the Working account')
 await call('POST', `/api/admin/platform/payouts/${y1.id}/resend`, { token: admin })
@@ -457,6 +459,30 @@ await gw('POST', '/__test/marketsync-down', { down: false })
 await paymentEngine.reconcilePayouts()
 const la4 = await payment('LA1')
 check(la4?.payout_status === 'sent' && la4?.payout_done === la4?.agent_amount, 'paid at FPESA Markets, answer lost: marked paid, never sent twice', { s: la4?.payout_status, e: la4?.payout_error })
+await call('PUT', '/api/admin/platform/payout-charges', { token: admin, body: { bank: [], mpesa: [] } })
+
+// ── 28. Daily settlement: three payments, one transfer, one charge ───────
+await call('PUT', '/api/admin/platform/payout-charges', { token: admin, body: { bank: [{ upTo: 250000, charge: 50 }], mpesa: [{ upTo: 250000, charge: 50 }] } })
+await call('PUT', '/api/admin/platform/settlements/schedule', { token: admin, body: { mode: 'daily', hour: 23 } })
+const sentBefore = (await state()).sent.b2b.length
+for (const [id, amt] of [['Q1', 3000], ['Q2', 4000], ['Q3', 5000]]) await paybill(id, amt, acct)
+const qs = await until(async () => { const r = await Promise.all(['Q1', 'Q2', 'Q3'].map(payment)); return r.every(x => x?.payout_status === 'queued') ? r : null })
+check(!!qs && (await state()).sent.b2b.length === sentBefore, 'with daily settlements, each rent payment waits: nothing is sent yet', qs?.map(x => x?.payout_status))
+const ov = await call('GET', '/api/admin/platform/settlements', { token: admin })
+check(ov?.waiting?.amount >= 2985 + 3980 + 4975 && ov?.schedule?.mode === 'daily', 'the admin page shows what is waiting', ov?.waiting)
+const ran = await call('POST', '/api/admin/platform/settlements/run', { token: admin })
+check(ran?.made >= 1, 'send now: the settlement is made', ran)
+const batch = await M.PayoutBatch.findOne({ where: { id: (await payment('Q1')).payout_batch_id } })
+const out = (await state()).sent.b2b.find(b => b.ConversationID === batch?.ref)
+check(batch?.amount === 2985 + 3980 + 4975 && batch?.payments_count === 3 && out?.amount === batch.amount - 50, 'one transfer for the three shares, less one charge', { amount: batch?.amount, n: batch?.payments_count, sent: out?.amount })
+check((await state()).sent.b2b.length === sentBefore + 1, 'exactly one request went to Safaricom')
+await gw('POST', '/__test/payout-result', { conv: batch.ref })
+const settled = await until(async () => { const r = await Promise.all(['Q1', 'Q2', 'Q3'].map(payment)); return r.every(x => x?.payout_status === 'sent') ? r : null })
+check(!!settled && settled.reduce((n, x) => n + x.payout_charge, 0) === 50, 'confirmed: all three paid out, the one charge shared between them', settled?.map(x => [x.payout_status, x.payout_charge]))
+check((await batch.reload()).status === 'sent', 'the settlement is marked paid')
+await gw('POST', '/__test/payout-result', { conv: batch.ref })
+check((await state()).sent.b2b.length === sentBefore + 1, 'a repeated result sends nothing more')
+await call('PUT', '/api/admin/platform/settlements/schedule', { token: admin, body: { mode: 'instant', hour: 18 } })
 await call('PUT', '/api/admin/platform/payout-charges', { token: admin, body: { bank: [], mpesa: [] } })
 
 // ── 16. Sign-up emails ────────────────────────────────────────────────────

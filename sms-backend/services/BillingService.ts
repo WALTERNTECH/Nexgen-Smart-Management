@@ -618,7 +618,7 @@ export class BillingService {
         (SELECT COALESCE(sum(platform_fee), 0) FROM ${S}.payments x WHERE x.agent_id = :agentId AND x.year = :year AND x.month = :month AND x.is_voided IS NOT TRUE) AS fees,
         (SELECT count(*) FROM ${S}.payments x WHERE x.agent_id = :agentId AND x.year = :year AND x.month = :month AND x.is_voided IS NOT TRUE) AS payment_count,
         (SELECT COALESCE(sum(agent_amount), 0) FROM ${S}.payments x WHERE x.agent_id = :agentId AND x.payout_status = 'sent' AND x.year = :year AND x.month = :month) AS paid_out,
-        (SELECT COALESCE(sum(agent_amount), 0) FROM ${S}.payments x WHERE x.agent_id = :agentId AND x.payout_status IN ('pending', 'processing', 'failed', 'held') AND x.is_voided IS NOT TRUE) AS payout_pending,
+        (SELECT COALESCE(sum(agent_amount), 0) FROM ${S}.payments x WHERE x.agent_id = :agentId AND x.payout_status IN ('pending', 'processing', 'failed', 'held', 'queued', 'batched') AND x.is_voided IS NOT TRUE) AS payout_pending,
         (SELECT count(*) FROM ${S}.suspense_payments s WHERE s.agent_id = :agentId AND s.status = 'open') AS unmatched,
         (SELECT COALESCE(sum(m.amount), 0) FROM ${S}.maintenance_items m JOIN ${S}.properties p ON p.id = m.property_id WHERE p.agent_id = :agentId AND m.year = :year AND m.month = :month) AS expenses`,
     { replacements: { agentId, year, month }, type: QueryTypes.SELECT })

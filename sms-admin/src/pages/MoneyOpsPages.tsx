@@ -202,6 +202,119 @@ export function PayoutChargesCard() {
   )
 }
 
+// ── Daily settlements ─────────────────────────────────────────────────────
+
+interface Settlement {
+  id: string; agent_id: string; agent_name: string | null; amount: number; payments_count: number; status: string
+  done: number; charge: number; receipt: string | null; error: string | null; attempts: number; created_at: string; paybill: string | null; account: string | null
+}
+interface SettlementOverview {
+  schedule: { mode: 'instant' | 'daily'; hour: number }
+  lastRun: string | null
+  waiting: { amount: number; payments: number; agents: number }
+  batches: Settlement[]
+}
+const SETTLE: Record<string, [string, string]> = {
+  ready: ['bg-ink-100 text-ink-700', 'About to go'],
+  processing: ['bg-warn-50 text-warn-700', 'On the way'],
+  sent: ['bg-ok-50 text-ok-700', 'Paid'],
+  failed: ['bg-bad-50 text-bad-700', 'Failed — retried'],
+  held: ['bg-warn-50 text-warn-700', 'On hold'],
+  unconfirmed: ['bg-warn-50 text-warn-700', 'No answer — check'],
+}
+const hourLabel = (h: number) => `${String(h).padStart(2, '0')}:00`
+
+export function SettlementsPage() {
+  const qc = useQueryClient()
+  const canEdit = useAuth((s) => s.user?.role) === 'super_admin'
+  const q = useQuery({ queryKey: ['settlements'], queryFn: () => get<SettlementOverview>('/api/admin/platform/settlements'), refetchInterval: 30_000 })
+  const [mode, setMode] = useState<'instant' | 'daily'>('daily')
+  const [hour, setHour] = useState('18')
+  const [check, setCheck] = useState<Settlement | null>(null)
+  const [receipt, setReceipt] = useState('')
+  useEffect(() => { if (q.data) { setMode(q.data.schedule.mode); setHour(String(q.data.schedule.hour)) } }, [q.data])
+  const refresh = () => qc.invalidateQueries({ queryKey: ['settlements'] })
+  const save = useMutation({
+    mutationFn: () => api.put('/api/admin/platform/settlements/schedule', { mode, hour: Number(hour) }),
+    onSuccess: () => { toast.success(mode === 'daily' ? `Agents are now paid once a day at ${hourLabel(Number(hour))}` : 'Agents are now paid as each rent payment arrives'); refresh() },
+    onError: (e) => toast.error(errorMessage(e)),
+  })
+  const run = useMutation({
+    mutationFn: () => post<{ made: number }>('/api/admin/platform/settlements/run'),
+    onSuccess: (r) => { toast.success(r.made ? `${plural(r.made, 'settlement', 'settlements')} sent to Safaricom` : 'Nothing waiting to send'); refresh() },
+    onError: (e) => toast.error(errorMessage(e)),
+  })
+  const resolve = useMutation({
+    mutationFn: (outcome: 'sent' | 'failed') => post(`/api/admin/platform/settlements/${check!.id}/resolve`, { outcome, receipt }),
+    onSuccess: () => { toast.success('Updated'); setCheck(null); refresh() },
+    onError: (e) => toast.error(errorMessage(e)),
+  })
+  if (q.isLoading) return <Loading />
+  if (!q.data) return null
+  const { schedule: s, waiting, batches } = q.data
+  const changed = mode !== s.mode || Number(hour) !== s.hour
+  return (
+    <div className="space-y-5">
+      <PageHeader title="Settlements" subtitle="Each agent's rent shares, sent in one transfer a day, so Safaricom charges once instead of on every payment." />
+      <Card title="When agents are paid">
+        <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-2">
+              {([['daily', 'Once a day'], ['instant', 'As each payment arrives']] as const).map(([k, label]) => (
+                <button key={k} type="button" disabled={!canEdit} onClick={() => setMode(k)}
+                  className={cls('rounded-xl border px-3 py-2.5 text-[13.5px] font-semibold transition', mode === k ? 'border-ink-900 bg-ink-900 text-white' : 'border-ink-200 bg-white text-ink-700 hover:border-ink-400')}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            {mode === 'daily' && (
+              <Field label="Settlement time (Nairobi)" hint="Everything that came in before this time goes out together, one transfer per agent">
+                <Select value={hour} disabled={!canEdit} onChange={(e) => setHour(e.target.value)}>
+                  {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{hourLabel(h)}</option>)}
+                </Select>
+              </Field>
+            )}
+            {canEdit && <div className="flex gap-2"><Button disabled={!changed} loading={save.isPending} onClick={() => save.mutate()}>Save</Button></div>}
+          </div>
+          <div className="space-y-3">
+            <Stat label="Waiting for the next settlement" value={kes(waiting.amount)} hint={`${plural(waiting.payments, 'payment', 'payments')} · ${plural(waiting.agents, 'agent', 'agents')}`} />
+            <p className="text-[13px] text-ink-600">
+              Example: 20 rent payments of KES 5,000 paid one by one cost the agent 20 × KES 39 in Safaricom charges.
+              In one settlement of about KES 99,500 they cost KES 115 once. Your 0.5% is not touched: the charge comes out of the agent&apos;s total.
+            </p>
+            {canEdit && s.mode === 'daily' && <Button variant="secondary" icon={<Send className="h-4 w-4" />} disabled={waiting.amount < 1} loading={run.isPending} onClick={() => run.mutate()}>Send now</Button>}
+          </div>
+        </div>
+      </Card>
+
+      <Card title="Settlements">
+        {!batches.length ? <Empty title="None yet" text={s.mode === 'daily' ? `The first goes out at ${hourLabel(s.hour)} after rent comes in.` : 'Switch to once a day to settle in one transfer.'} /> : (
+          <ul className="divide-y divide-ink-100 text-[13.5px]">
+            {batches.map((b) => {
+              const [style, text] = SETTLE[b.status] ?? ['bg-ink-100 text-ink-700', b.status]
+              return (
+                <li key={b.id} className="flex items-center justify-between gap-3 py-2.5">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2"><span className="font-semibold">{b.agent_name ?? 'Agent'}</span><span className="num font-semibold">{kes(b.amount)}</span><span className={cls('chip', style)}>{text}</span></div>
+                    <div className="text-[12px] text-ink-500">{dateTime(b.created_at)} · {plural(b.payments_count, 'payment', 'payments')}{b.charge ? ` · Safaricom charge ${kes(b.charge)}` : ''}{b.receipt ? ` · ${b.receipt}` : ''}{b.account ? ` · to ${b.paybill === 'MPESA' ? 'M-Pesa' : b.paybill} ${b.account}` : ''}</div>
+                    {b.error && b.status !== 'sent' && <div className="text-[12px] text-warn-700">{b.error}</div>}
+                  </div>
+                  {canEdit && ['unconfirmed', 'processing'].includes(b.status) && <Button size="sm" variant="secondary" onClick={() => { setCheck(b); setReceipt('') }}>Check</Button>}
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </Card>
+      <Modal open={!!check} onClose={() => setCheck(null)} title="Did this settlement go through?" subtitle={check ? `${kes(check.amount)} to ${check.agent_name ?? 'the agent'} on ${dateTime(check.created_at)}` : ''}
+        footer={<><Button variant="secondary" loading={resolve.isPending && resolve.variables === 'failed'} onClick={() => resolve.mutate('failed')}>It did not — send again</Button><Button loading={resolve.isPending && resolve.variables === 'sent'} onClick={() => resolve.mutate('sent')}>It went through</Button></>}>
+        <p className="mb-4 text-[13.5px] text-ink-600">Safaricom did not answer. Look for this amount leaving the paybill on the M-Pesa statement before you choose.</p>
+        <Field label="M-Pesa receipt" optional><Input className="font-mono uppercase" value={receipt} onChange={(e) => setReceipt(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 20))} /></Field>
+      </Modal>
+    </div>
+  )
+}
+
 export function ChargesPage() {
   return (
     <div className="space-y-5">

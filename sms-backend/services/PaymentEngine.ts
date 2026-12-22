@@ -16,6 +16,7 @@ import { nairobiDate } from '../jobs/time'
 import { fees } from './FeeService'
 import { isMpesaPayout } from './banks'
 import { MAX_PAYOUT, chargeSettings, reportedCharge, splitCharge } from './payoutCharges'
+import { settlements } from './SettlementService'
 
 /** Platform fee on a payment, floored to whole shillings. */
 export function calculatePlatformFee(gross: number, percent: number | string = 0.5): number {
@@ -489,6 +490,15 @@ export class PaymentEngine {
     if (problem) return hold(problem)
     const ready = await mpesa.payoutsReady()
     if (!ready.ready) return hold(ready.reason ?? 'Payouts are not set up')
+    // Daily settlements: the share waits for the agent's one transfer of the day
+    // (one Safaricom charge instead of one per payment). A payout already part-sent finishes on its own.
+    if (!(payment.payout_done > 0) && (await settlements.schedule()).mode === 'daily') {
+      await Payment.update(
+        { payout_status: 'queued', payout_error: null },
+        { where: { id: payment.id, is_voided: false, payout_status: { [Op.in]: ['pending', 'failed', 'held'] } } },
+      )
+      return
+    }
     // What is left of the agent's share; sent in parts of at most 250,000
     const remaining = payment.agent_amount - (payment.payout_done ?? 0)
     if (remaining < 1) {
@@ -546,6 +556,7 @@ export class PaymentEngine {
       order: [['created_at', 'ASC']], limit: 40, attributes: ['id'],
     })
     for (const p of rows) await this.payout(p.id)
+    await settlements.retryAgent(agentId)
     return { tried: rows.length }
   }
 
@@ -585,6 +596,7 @@ export class PaymentEngine {
       where: { payout_ref: { [Op.in]: [r.ConversationID, r.OriginatorConversationID].filter(Boolean) as string[] } },
     })
     if (!payment) {
+      if (await settlements.handleResult(r)) return
       if (await fees.handleResult(r)) return
       logger.warn(`Payout result for unknown conversation ${r.ConversationID}`)
       return
@@ -673,6 +685,7 @@ export class PaymentEngine {
       await payment.update({ payout_status: 'failed', payout_error: 'Safaricom’s queue timed out before sending — it will be sent again' })
       return
     }
+    if (await settlements.handleTimeout(ids)) return
     await fees.handleTimeout(ids)
   }
 

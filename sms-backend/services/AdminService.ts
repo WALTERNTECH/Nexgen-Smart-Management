@@ -31,7 +31,7 @@ export class AdminService {
         COALESCE(sum(p.agent_amount) FILTER (WHERE p.payout_status = 'sent'), 0) AS paid_out,
         (SELECT COALESCE(sum(platform_fee), 0) FROM ${S}.payments WHERE NOT is_voided) AS all_time_fees,
         (SELECT count(*) FROM ${S}.payments WHERE NOT is_voided AND payout_status IN ('failed', 'held')) AS payouts_attention,
-        (SELECT count(*) FROM ${S}.payments WHERE NOT is_voided AND payout_status IN ('pending', 'processing')) AS payouts_in_flight,
+        (SELECT count(*) FROM ${S}.payments WHERE NOT is_voided AND payout_status IN ('pending', 'processing', 'queued', 'batched')) AS payouts_in_flight,
         (SELECT count(*) FROM ${S}.suspense_payments WHERE status = 'open') AS unmatched
       FROM ${S}.payments p
       WHERE NOT p.is_voided AND p.month = :mon AND p.year = :year`,

@@ -10,6 +10,7 @@ import { Payment, Agent, Property, Unit, SuspensePayment, Tenant } from '@models
 import { createHash } from 'crypto'
 import { fees } from '@services/FeeService'
 import { chargeSettings, saveChargeSettings } from '@services/payoutCharges'
+import { settlements } from '@services/SettlementService'
 import { reconcile } from '@services/ReconcileService'
 import { normalizeRef } from '@services/payCode'
 import { toMsisdn } from '@services/phone'
@@ -68,7 +69,7 @@ router.get('/money', handle(async req => {
     COALESCE(sum(${alias}.platform_fee), 0)::bigint AS fees,
     COALESCE(sum(${alias}.agent_amount) FILTER (WHERE ${viaPaybill}), 0)::bigint AS agents_share,
     COALESCE(sum(${alias}.agent_amount) FILTER (WHERE ${alias}.payout_status = 'sent'), 0)::bigint AS paid_out,
-    COALESCE(sum(${alias}.agent_amount) FILTER (WHERE ${alias}.payout_status IN ('pending', 'processing')), 0)::bigint AS on_the_way,
+    COALESCE(sum(${alias}.agent_amount) FILTER (WHERE ${alias}.payout_status IN ('pending', 'processing', 'queued', 'batched')), 0)::bigint AS on_the_way,
     COALESCE(sum(${alias}.agent_amount) FILTER (WHERE ${alias}.payout_status IN ('held', 'failed', 'unconfirmed')), 0)::bigint AS needs_attention,
     COALESCE(sum(${alias}.gross_amount) FILTER (WHERE NOT (${viaPaybill})), 0)::bigint AS recorded,
     count(*) FILTER (WHERE NOT (${viaPaybill}))::int AS recorded_count`
@@ -185,6 +186,16 @@ router.get('/payouts', handle(async req => {
 
 router.post('/payouts/:id/mark-sent', requireSuperAdmin, handle(req => paymentEngine.markPayoutSent(req.params.id, req.body?.receipt ? String(req.body.receipt) : null)))
 router.post('/payouts/:id/resend', requireSuperAdmin, handle(req => paymentEngine.resendPayout(req.params.id)))
+
+// ── Daily settlements: one transfer per agent a day ──────────────────────
+router.get('/settlements', handle(() => settlements.overview()))
+router.put('/settlements/schedule', requireSuperAdmin, handle(req => settlements.saveSchedule(req.body ?? {}, req.user!.id)))
+router.post('/settlements/run', requireSuperAdmin, handle(() => settlements.run(true)))
+router.post('/settlements/:id/resolve', requireSuperAdmin, handle(req => {
+  const outcome = req.body?.outcome === 'sent' ? 'sent' : req.body?.outcome === 'failed' ? 'failed' : null
+  if (!outcome) throw new AppError('Say whether it went through', 400)
+  return settlements.resolve(req.params.id, outcome, req.body?.receipt ? String(req.body.receipt) : undefined)
+}))
 
 // ── Safaricom's charge on each payout (deducted from what is sent) ─────────
 router.get('/payout-charges', handle(() => chargeSettings()))
