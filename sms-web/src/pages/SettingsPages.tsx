@@ -273,13 +273,25 @@ export function SettingsPage() {
           <Card title={<span className="flex items-center gap-2"><Landmark className="h-4 w-4 text-gold-600" />Payout account</span>}>
             <div className="space-y-4">
               <p className="text-[13.5px] text-ink-600">Rent paid to the FPESA paybill is recorded, the {Number(p.agent.platform_fee_percent ?? 0.5)}% platform fee kept, and the rest sent here automatically.</p>
-              <Field label="Bank">
+              <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Where payouts go">
+                  {([['bank', 'Bank account'], ['mpesa', 'M-Pesa number']] as const).map(([k, label]) => {
+                    const on = k === 'mpesa' ? form.payout_bank === 'mpesa' : form.payout_bank !== 'mpesa'
+                    return (
+                      <button key={k} type="button" role="radio" aria-checked={on}
+                        onClick={() => set('payout_bank')(k === 'mpesa' ? 'mpesa' : form.payout_bank === 'mpesa' ? '' : form.payout_bank)}
+                        className={cls('rounded-xl border px-3 py-2.5 text-[13.5px] font-semibold transition', on ? 'border-ink-900 bg-ink-900 text-white' : 'border-ink-200 bg-white text-ink-700 hover:border-ink-400')}>
+                        {label}
+                      </button>
+                    )
+                  })}
+                </div>
+              {form.payout_bank !== 'mpesa' && <Field label="Bank">
                 <Select value={form.payout_bank} onChange={(e) => set('payout_bank')(e.target.value)}>
                   <option value="">Choose your bank</option>
-                  {banks.data?.map((b) => <option key={b.code} value={b.code}>{b.name}</option>)}
+                  {banks.data?.filter((b) => b.code !== 'mpesa').map((b) => <option key={b.code} value={b.code}>{b.name}</option>)}
                   <option value="other">Other bank (enter paybill)</option>
                 </Select>
-              </Field>
+              </Field>}
               {form.payout_bank === 'other' && <Field label="Bank paybill number"><Input inputMode="numeric" value={form.payout_paybill} onChange={(e) => set('payout_paybill')(e.target.value.replace(/\D/g, '').slice(0, 7))} /></Field>}
               {form.payout_bank === 'mpesa'
                 ? <Field label="M-Pesa number" hint="Rent payouts are sent straight to this number"><Input inputMode="tel" placeholder="0712 345 678" value={form.payout_account} onChange={(e) => set('payout_account')(e.target.value.replace(/\s/g, '').slice(0, 15))} /></Field>

@@ -335,7 +335,7 @@ export function RegisterPage() {
       ) : (
         <>
           <h1 className="mt-1 text-[22px] font-bold tracking-tight text-ink-900">Business & payout details</h1>
-          <p className="mt-1 text-[14px] text-ink-500">Rent your tenants pay is sent to this bank account automatically.</p>
+          <p className="mt-1 text-[14px] text-ink-500">Rent your tenants pay is sent to your bank account or M-Pesa number automatically.</p>
           <form onSubmit={submit} className="mt-6 space-y-4" noValidate>
             <Field label="Office location" error={errors.officeLocation}>
               <Input value={f.officeLocation} onChange={(e) => set('officeLocation')(e.target.value)} invalid={!!errors.officeLocation} autoFocus />
@@ -350,15 +350,27 @@ export function RegisterPage() {
             </div>
 
             <div className="rounded-2xl border border-ink-200 bg-ink-50/60 p-4">
-              <div className="mb-3 flex items-center gap-2 text-[14px] font-semibold text-ink-900"><Landmark className="h-4 w-4 text-gold-600" />Payout bank account</div>
+              <div className="mb-3 flex items-center gap-2 text-[14px] font-semibold text-ink-900"><Landmark className="h-4 w-4 text-gold-600" />Where your rent is paid out</div>
               <div className="space-y-4">
-                <Field label="Bank" error={errors.payoutBank}>
+                <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Where payouts go">
+                  {([['bank', 'Bank account'], ['mpesa', 'M-Pesa number']] as const).map(([k, label]) => {
+                    const on = k === 'mpesa' ? f.payoutBank === 'mpesa' : f.payoutBank !== 'mpesa'
+                    return (
+                      <button key={k} type="button" role="radio" aria-checked={on}
+                        onClick={() => set('payoutBank')(k === 'mpesa' ? 'mpesa' : f.payoutBank === 'mpesa' ? '' : f.payoutBank)}
+                        className={cls('rounded-xl border px-3 py-2.5 text-[13.5px] font-semibold transition', on ? 'border-ink-900 bg-ink-900 text-white' : 'border-ink-200 bg-white text-ink-700 hover:border-ink-400')}>
+                        {label}
+                      </button>
+                    )
+                  })}
+                </div>
+                {f.payoutBank !== 'mpesa' && <Field label="Bank" error={errors.payoutBank}>
                   <Select value={f.payoutBank} onChange={(e) => set('payoutBank')(e.target.value)} invalid={!!errors.payoutBank}>
                     <option value="">Choose your bank</option>
-                    {banks.data?.map((b) => <option key={b.code} value={b.code}>{b.name}</option>)}
+                    {banks.data?.filter((b) => b.code !== 'mpesa').map((b) => <option key={b.code} value={b.code}>{b.name}</option>)}
                     <option value="other">Other bank (enter paybill)</option>
                   </Select>
-                </Field>
+                </Field>}
                 {f.payoutBank === 'other' && (
                   <Field label="Bank paybill number" error={errors.payoutPaybill}>
                     <Input inputMode="numeric" value={f.payoutPaybill} onChange={(e) => set('payoutPaybill')(e.target.value.replace(/\D/g, '').slice(0, 7))} invalid={!!errors.payoutPaybill} />
