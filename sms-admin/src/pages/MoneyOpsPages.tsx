@@ -88,13 +88,28 @@ export function FeesCard() {
         {canEdit && (!set || edit) ? (
           <div className="space-y-4">
             <p className="text-[13px] text-ink-600">Each payment's 0.5% stays in the paybill when the agent is paid. Once a day they are sent together to this account, so you pay Safaricom's transfer charge once, not on every payment.</p>
-            <Field label="Bank">
+            <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Where your fees go">
+              {([['mpesa', 'M-Pesa number'], ['bank', 'Bank account']] as const).map(([k, label]) => {
+                const on = k === 'mpesa' ? f.bank === 'mpesa' : f.bank !== 'mpesa'
+                return (
+                  <button key={k} type="button" role="radio" aria-checked={on}
+                    onClick={() => setF({ ...f, bank: k === 'mpesa' ? 'mpesa' : f.bank === 'mpesa' ? '' : f.bank })}
+                    className={cls('rounded-xl border px-3 py-2.5 text-[13.5px] font-semibold transition', on ? 'border-ink-900 bg-ink-900 text-white' : 'border-ink-200 bg-white text-ink-700 hover:border-ink-400')}>
+                    {label}
+                  </button>
+                )
+              })}
+            </div>
+            {toPhone
+              ? <p className="text-[12.5px] text-ok-700">M-Pesa transfers are paid from the paybill&apos;s Utility account, where rent lands, so they work today.</p>
+              : <p className="text-[12.5px] text-warn-700">Bank transfers are paid from the paybill&apos;s Working account. Until Safaricom lets bank payments come from Utility (or allows the Utility → Working move), they will fail.</p>}
+            {!toPhone && <Field label="Bank">
               <Select value={f.bank} onChange={(e) => setF({ ...f, bank: e.target.value })}>
                 <option value="">Choose…</option>
-                {banks.data?.map((b) => <option key={b.code} value={b.code}>{b.name}</option>)}
+                {banks.data?.filter((b) => b.code !== 'mpesa').map((b) => <option key={b.code} value={b.code}>{b.name}</option>)}
                 <option value="other">Other (enter its paybill)</option>
               </Select>
-            </Field>
+            </Field>}
             {otherBank && <Field label="Bank paybill number"><Input inputMode="numeric" value={f.paybill} onChange={(e) => setF({ ...f, paybill: e.target.value.replace(/\D/g, '').slice(0, 7) })} /></Field>}
             <Field label={toPhone ? 'M-Pesa number' : 'Account number'} hint={toPhone ? 'Your 0.5% is sent straight to this number' : 'Up to 13 characters — the most M-Pesa can carry'} error={f.account && !okAccount ? (toPhone ? 'Enter a Safaricom number, e.g. 0712345678' : 'Use 5 to 13 letters or digits') : undefined}>
               <Input className="font-mono" value={f.account} onChange={(e) => setF({ ...f, account: e.target.value.replace(/\s/g, '').slice(0, 20) })} invalid={!!f.account && !okAccount} />
