@@ -29,8 +29,25 @@ interface MpesaStatus {
   gateway?: {
     url: string; connectedAt: string; checkedAt: string | null; lastError: string | null
     status: { shortcode?: string; environment?: string; prompts?: boolean; payouts?: boolean; enabled?: boolean; paybillRegisteredAt?: string | null; paybillResult?: string | null
+      lastNoticeAt?: string | null; pull?: { on: boolean; lastAt?: string | null; lastResult?: string | null }
       totals?: { received: number; available: number; paidOut: number; inFlight: number } } | null
   } | null
+}
+
+/** Safaricom has never sent a paybill notice, and the backup that asks for them is off. */
+const paybillSilent = (m?: MpesaStatus) => {
+  const s = m?.mode === 'gateway' ? m.gateway?.status : null
+  return !!s?.pull && !s.pull.on && !s.lastNoticeAt
+}
+
+function PaybillSilent() {
+  return (
+    <div className="mb-4 rounded-2xl border border-warn-600/25 bg-warn-50 p-4 text-[14px] text-warn-700">
+      <div className="font-bold">Paybill rent is not arriving by itself</div>
+      <p className="mt-1">Safaricom has not sent a single paybill notice. In the FPESA Markets console, open Payments → Real estate and turn on the backup (Pull): it asks Safaricom every minute. Until then, add each payment with its M-Pesa code.</p>
+      <Link to="/statement" className="mt-2 inline-flex items-center gap-1 font-semibold underline underline-offset-2">Add a payment by its code</Link>
+    </div>
+  )
 }
 
 /**
@@ -72,7 +89,7 @@ function GatewayCard({ m, canEdit }: { m?: MpesaStatus; canEdit: boolean }) {
             {row('Gateway', st?.enabled !== false && !!st, st?.enabled === false ? 'Switched off there' : 'No answer')}
             {row('Payment prompts', st?.prompts, 'Not set up there')}
             {row('Payouts to agents', st?.payouts, 'Not set up there')}
-            {row('Paybill payments reach FPESA', !!st?.paybillRegisteredAt, 'Not registered yet')}
+            {row('Paybill payments arrive by themselves', !paybillSilent(m), 'Not yet')}
           </ul>
           <div className="rounded-xl bg-ink-50 p-3.5 text-[13px]">
             <div className="mb-1 font-semibold text-ink-800">Rent ledger at FPESA Markets</div>
@@ -88,6 +105,7 @@ function GatewayCard({ m, canEdit }: { m?: MpesaStatus; canEdit: boolean }) {
         </div>
       )}
       {g?.lastError && <div className="mb-4 rounded-xl bg-bad-50 px-3.5 py-2.5 text-[13px] text-bad-700">{g.lastError}</div>}
+      {paybillSilent(m) && <PaybillSilent />}
       {st && !st.paybillRegisteredAt && <div className="mb-4 rounded-xl bg-warn-50 px-3.5 py-2.5 text-[13px] text-warn-700">{st.paybillResult ?? 'Payment prompts and payouts work now. For tenants paying through the paybill menu, register the paybill addresses in the FPESA Markets console; until then, add those payments with Statement check.'}</div>}
       {canEdit && (
         <div className="space-y-4">
@@ -266,6 +284,8 @@ export function DashboardPage() {
           <CheckCircle2 className="h-5 w-5" /><span>Live on paybill <b className="num">{m.shortcode}</b>{m.environment === 'sandbox' ? ' (sandbox)' : ''}. {m.payoutsReady ? 'Payouts to agents are on.' : 'Payouts to agents need the initiator details.'}</span>
         </div>
       )}
+
+      {paybillSilent(m) && <PaybillSilent />}
 
       {(s.payouts.attention > 0 || s.payouts.unmatched > 0) && (
         <div className="grid gap-3 sm:grid-cols-2">

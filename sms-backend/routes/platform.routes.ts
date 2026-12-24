@@ -36,6 +36,7 @@ router.put('/mpesa/forwarding', requireSuperAdmin, handle(req => mpesa.setForwar
 router.put('/mpesa/gateway', requireSuperAdmin, handle(req => mpesa.connectGateway(req.body ?? {}, req.user!.id)))
 router.post('/mpesa/gateway/disconnect', requireSuperAdmin, handle(req => mpesa.disconnectGateway(req.user!.id)))
 // A payment Safaricom never announced, recovered by its receipt (checked with Safaricom by FPESA Markets)
+router.get('/mpesa/claim/:receipt', requireSuperAdmin, handle(req => mpesa.claimStatus(req.params.receipt)))
 router.post('/mpesa/claim', requireSuperAdmin, handle(req => mpesa.claimReceipt(req.body ?? {})))
 
 // ── Email and SMS: set once here, used everywhere ──────────────────────────

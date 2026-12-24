@@ -490,9 +490,11 @@ export class PaymentEngine {
     if (problem) return hold(problem)
     const ready = await mpesa.payoutsReady()
     if (!ready.ready) return hold(ready.reason ?? 'Payouts are not set up')
+    const toPhone = isMpesaPayout(agent.payout_paybill)
+    // An M-Pesa number is paid as each rent payment arrives. Banks cost far more per transfer, so for them:
     // Daily settlements: the share waits for the agent's one transfer of the day
     // (one Safaricom charge instead of one per payment). A payout already part-sent finishes on its own.
-    if (!(payment.payout_done > 0) && (await settlements.schedule()).mode === 'daily') {
+    if (!toPhone && !(payment.payout_done > 0) && (await settlements.schedule()).mode === 'daily') {
       await Payment.update(
         { payout_status: 'queued', payout_error: null },
         { where: { id: payment.id, is_voided: false, payout_status: { [Op.in]: ['pending', 'failed', 'held'] } } },
@@ -505,7 +507,6 @@ export class PaymentEngine {
       await payment.update({ payout_status: 'sent', payout_error: null })
       return
     }
-    const toPhone = isMpesaPayout(agent.payout_paybill)
     const part = Math.min(remaining, MAX_PAYOUT)
     // Safaricom's charge comes out of the same Utility account: it is deducted from what is sent
     const { send, charge } = splitCharge((await chargeSettings())[toPhone ? 'mpesa' : 'bank'], part)
@@ -550,6 +551,11 @@ export class PaymentEngine {
 
   /** The agent saved a bank account: send everything that was waiting for one. */
   async releaseHeld(agentId: string): Promise<{ tried: number }> {
+    // Changed to an M-Pesa number: shares waiting for the bank's daily transfer go now
+    const agent = await Agent.findByPk(agentId, { attributes: ['id', 'payout_paybill'] })
+    if (agent?.payout_paybill && isMpesaPayout(agent.payout_paybill)) {
+      await Payment.update({ payout_status: 'pending' }, { where: { agent_id: agentId, payout_status: 'queued', is_voided: false, payout_batch_id: null } })
+    }
     const rows = await Payment.findAll({
       // failed too: a new account (say, M-Pesa after the bank route was refused) is tried at once
       where: { agent_id: agentId, is_voided: false, payout_status: { [Op.in]: ['held', 'pending', 'failed'] } },

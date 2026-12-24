@@ -48,6 +48,10 @@ export interface GatewayStatus {
   enabled?: boolean
   paybillRegisteredAt?: string | null
   paybillResult?: string | null
+  /** When Safaricom last sent a paybill notice by itself; null = never */
+  lastNoticeAt?: string | null
+  /** The backup that asks Safaricom for payments every minute */
+  pull?: { on: boolean; lastAt?: string | null; lastResult?: string | null }
   totals?: { received: number; relaying: number; paidOut: number; inFlight: number; available: number; unclaimed: number }
   /** The paybill's own accounts (Working, Utility, …) as Safaricom last reported them */
   balance?: { status: 'asked' | 'ok' | 'failed'; at: string; message?: string; accounts?: Array<{ name: string; available: number }> } | null
@@ -355,6 +359,23 @@ export class MpesaService {
       })
     } catch (err) {
       throw new AppError(this.gatewayReason(err), axios.isAxiosError(err) && err.response?.status && err.response.status < 500 ? 400 : 502)
+    }
+  }
+
+  /** How a receipt check ended: confirmed, refused (with Safaricom's reason), or still waiting. */
+  async claimStatus(receiptIn: unknown): Promise<{ status: 'waiting' | 'recorded' | 'unmatched' | 'refused'; amount?: number; note?: string | null }> {
+    const receipt = String(receiptIn ?? '').trim().toUpperCase()
+    if (!/^[A-Z0-9]{8,12}$/.test(receipt)) throw new AppError('Enter the M-Pesa receipt, e.g. SLK7Q2M4XP', 400)
+    const { Payment } = await import('@models/index')
+    const paid = await Payment.findOne({ where: { mpesa_receipt: receipt, is_voided: false, split_confirmed: true } })
+    if (paid) return { status: 'recorded', amount: paid.gross_amount }
+    try {
+      const r = await this.gatewayCall<{ status: string; amount?: number; note?: string | null }>('post', 'claim/status', { receipt }, 12_000)
+      if (r.status === 'rejected') return { status: 'refused', note: r.note }
+      if (r.status === 'claimed' || r.status === 'not_ours') return { status: 'unmatched', amount: r.amount }
+      return { status: 'waiting', note: r.note }
+    } catch (err) {
+      throw new AppError(this.gatewayReason(err), 502)
     }
   }
 

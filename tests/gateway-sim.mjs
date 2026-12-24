@@ -271,6 +271,8 @@ const r1 = await until(async () => { const p = await payment('R1'); return p?.pa
 check(r1?.gross_amount === 10 && r1?.unit_id === units.A1.id, 'Safaricom confirms: KES 10 recorded on A1 with Safaricom\'s amount', { amt: r1?.gross_amount, unit: r1?.unit_id })
 check(r1?.platform_fee === 0 && r1?.agent_amount === 10 && /^AG_GW_/.test(r1?.payout_ref ?? ''), 'fee on KES 10 rounds to 0; the agent\'s KES 10 payout went out', { fee: r1?.platform_fee, agent: r1?.agent_amount })
 check((await state()).rows.find(r => r.receipt === lost)?.status === 'claimed', 'ledger: confirmed and claimed')
+const okd = await call('GET', `/api/admin/platform/mpesa/claim/${lost}`, { token: admin })
+check(okd?.status === 'recorded' && okd?.amount === 10, 'the admin form is told it is on its unit', okd)
 const again = await call('POST', '/api/admin/platform/mpesa/claim', { token: admin, body: { receipt: lost, account: acct } })
 check(again?.status === 'already' || again?.status === 'claimed', 'asking again for the same receipt changes nothing', again)
 
@@ -282,6 +284,9 @@ st = await state()
 check(st.rows.find(r => r.receipt === wrong)?.status === 'rejected' && /not paid into paybill 4416792/.test(st.rows.find(r => r.receipt === wrong)?.note ?? ''), 'a receipt paid into another paybill is refused', st.rows.find(r => r.receipt === wrong))
 await sleep(500)
 check(!(await payment('R2')), 'and never recorded')
+const nod = await call('GET', `/api/admin/platform/mpesa/claim/${wrong}`, { token: admin })
+check(nod?.status === 'refused' && /not paid into paybill/.test(nod?.note ?? ''), 'the admin form is told why it was refused', nod)
+await call('GET', `/api/admin/platform/mpesa/claim/${wrong}`, { token: t, expect: 403 })
 // Safaricom cannot find it
 const ghost = rid('R3')
 await call('POST', '/api/admin/platform/mpesa/claim', { token: admin, body: { receipt: ghost, account: acct } })
@@ -404,7 +409,10 @@ const feePhone = st.sent.b2b.at(-1)
 check(feePhone?.channel === 'mpesa' && feePhone?.phone === '254722000000', 'the 0.5% fee transfer can go to your M-Pesa number', feePhone)
 
 // ── 24. No notice from Safaricom: the Pull backup finds the payment ─────
+const before24 = (await call('GET', '/api/admin/platform/mpesa', { token: admin }))?.gateway?.status
+check(before24?.pull?.on === false && !!before24?.lastNoticeAt, 'the admin page knows the backup is off and when Safaricom last sent a notice', { pull: before24?.pull, at: before24?.lastNoticeAt })
 const pr = await gw('POST', '/__test/pull-register')
+check(Date.now() - Date.parse(pr?.cursor ?? '') > 46 * 3600_000, 'the first look goes back 47 hours, so rent already paid is found', pr?.cursor)
 check(!!pr?.registeredAt, 'Pull is registered with Safaricom', pr)
 await gw('POST', '/__test/pull-add', { transactionId: rid('PL1'), trxDate: '2026-12-19T13:26:07+03:00', msisdn: '254700000071', sender: 'JANE TENANT', transactiontype: 'c2b-pay-bill-debit', billreference: acct, amount: '7000' })
 await gw('POST', '/__test/pull-add', { transactionId: 'TRADEPULL01', trxDate: '2026-12-19T13:27:00+03:00', msisdn: '254711111111', sender: 'A TRADER', transactiontype: 'c2b-pay-bill-debit', billreference: 'D3FA9B0C12E', amount: '500' })
@@ -491,6 +499,7 @@ await call('PUT', '/api/admin/platform/payout-charges', { token: admin, body: { 
 await call('PUT', '/api/admin/platform/payout-charges', { token: admin, body: { bank: [{ upTo: 250000, charge: 50 }], mpesa: [{ upTo: 250000, charge: 50 }] } })
 await call('PUT', '/api/admin/platform/settlements/schedule', { token: admin, body: { mode: 'daily', hour: 23 } })
 const sentBefore = (await state()).sent.b2b.length
+await M.Agent.update({ payout_paybill: '247247', payout_account: '0123456789012' }, { where: { id: ag.id } })
 for (const [id, amt] of [['Q1', 3000], ['Q2', 4000], ['Q3', 5000]]) await paybill(id, amt, acct)
 const qs = await until(async () => { const r = await Promise.all(['Q1', 'Q2', 'Q3'].map(payment)); return r.every(x => x?.payout_status === 'queued') ? r : null })
 check(!!qs && (await state()).sent.b2b.length === sentBefore, 'with daily settlements, each rent payment waits: nothing is sent yet', qs?.map(x => x?.payout_status))
@@ -508,6 +517,21 @@ check(!!settled && settled.reduce((n, x) => n + x.payout_charge, 0) === 50, 'con
 check((await batch.reload()).status === 'sent', 'the settlement is marked paid')
 await gw('POST', '/__test/payout-result', { conv: batch.ref })
 check((await state()).sent.b2b.length === sentBefore + 1, 'a repeated result sends nothing more')
+
+// ── 28b. Same daily setting, agent on M-Pesa: KES 200 goes to the phone at once ──
+await paybill('Q4', 1000, acct)
+check((await until(async () => { const x = await payment('Q4'); return x?.payout_status === 'queued' ? x : null }))?.payout_status === 'queued', 'a bank share waits for the daily transfer')
+await call('PUT', '/api/admin/platform/payout-charges', { token: admin, body: { bank: [{ upTo: 250000, charge: 50 }], mpesa: [{ upTo: 100, charge: 0 }, { upTo: 1500, charge: 5 }, { upTo: 250000, charge: 13 }] } })
+await call('PATCH', '/api/agents/profile', { token: t, body: { payout_bank: 'mpesa', payout_account: '0712345678', payout_account_name: 'Gate Way', current_password: password } })
+const q4 = await until(async () => { const x = await payment('Q4'); return x?.payout_ref ? x : null })
+check(q4?.payout_status === 'processing', 'the agent changes to M-Pesa: the waiting share goes now', q4?.payout_status)
+await paybill('Q5', 200, acct)
+const q5 = await until(async () => { const x = await payment('Q5'); return x?.payout_ref ? x : null })
+const o5 = (await state()).sent.b2b.find(b => b.ConversationID === q5?.payout_ref)
+check(q5?.platform_fee === 1 && q5?.agent_amount === 199, 'KES 200: your fee is KES 1, the agent\'s share KES 199', { f: q5?.platform_fee, a: q5?.agent_amount })
+check(o5?.channel === 'mpesa' && o5?.amount === 194, 'sent to the phone at once: KES 199 less Safaricom\'s KES 5', o5)
+await gw('POST', '/__test/payout-result', { conv: q5.payout_ref })
+check((await until(async () => { const x = await payment('Q5'); return x?.payout_status === 'sent' ? x : null }))?.payout_status === 'sent', 'and confirmed')
 await call('PUT', '/api/admin/platform/settlements/schedule', { token: admin, body: { mode: 'instant', hour: 18 } })
 await call('PUT', '/api/admin/platform/payout-charges', { token: admin, body: { bank: [], mpesa: [] } })
 

@@ -251,7 +251,7 @@ export function SettlementsPage() {
   const refresh = () => qc.invalidateQueries({ queryKey: ['settlements'] })
   const save = useMutation({
     mutationFn: () => api.put('/api/admin/platform/settlements/schedule', { mode, hour: Number(hour) }),
-    onSuccess: () => { toast.success(mode === 'daily' ? `Agents are now paid once a day at ${hourLabel(Number(hour))}` : 'Agents are now paid as each rent payment arrives'); refresh() },
+    onSuccess: () => { toast.success(mode === 'daily' ? `Bank payouts now go once a day at ${hourLabel(Number(hour))}` : 'Bank payouts now go as each rent payment arrives'); refresh() },
     onError: (e) => toast.error(errorMessage(e)),
   })
   const run = useMutation({
@@ -270,7 +270,7 @@ export function SettlementsPage() {
   const changed = mode !== s.mode || Number(hour) !== s.hour
   return (
     <div className="space-y-5">
-      <PageHeader title="Settlements" subtitle="Each agent's rent shares, sent in one transfer a day, so Safaricom charges once instead of on every payment." />
+      <PageHeader title="Settlements" subtitle="Bank payouts, sent in one transfer a day, so Safaricom charges once instead of on every payment." />
       <Card title="When agents are paid">
         <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
           <div className="space-y-4">
@@ -282,6 +282,7 @@ export function SettlementsPage() {
                 </button>
               ))}
             </div>
+            <p className="text-[13px] text-ink-600">This is for agents paid to a bank. Agents paid to an M-Pesa number always get each payment as it arrives.</p>
             {mode === 'daily' && (
               <Field label="Settlement time (Nairobi)" hint="Everything that came in before this time goes out together, one transfer per agent">
                 <Select value={hour} disabled={!canEdit} onChange={(e) => setHour(e.target.value)}>
@@ -362,12 +363,21 @@ const RESULT: Record<string, [string, string]> = {
 /** One payment Safaricom never announced, by the receipt on the tenant's SMS (through FPESA Markets). */
 function ReceiptRecovery() {
   const [f, setF] = useState({ receipt: '', account: '' })
+  const qc = useQueryClient()
+  // Followed until Safaricom answers, so the result is seen here
+  const [asked, setAsked] = useState<string | null>(null)
+  const answer = useQuery({
+    queryKey: ['mpesa-claim', asked], enabled: !!asked, retry: 3,
+    queryFn: () => get<{ status: 'waiting' | 'recorded' | 'unmatched' | 'refused'; amount?: number; note?: string | null }>(`/api/admin/platform/mpesa/claim/${asked}`),
+    refetchInterval: (query) => (!query.state.data || query.state.data.status === 'waiting' ? 3000 : false),
+  })
+  const a = answer.data?.status
+  useEffect(() => {
+    if (a === 'recorded') ['money', 'payouts', 'admin-summary', 'admin-payments', 'fees', 'settlements'].forEach((k) => qc.invalidateQueries({ queryKey: [k] }))
+  }, [a, qc])
   const claim = useMutation({
     mutationFn: () => post<{ status: string; note?: string }>('/api/admin/platform/mpesa/claim', f),
-    onSuccess: (r) => {
-      toast.success(r.status === 'already' ? 'Already received. If it is not on its unit, assign it on Unmatched payments' : 'Asked Safaricom — it appears on its unit within a minute')
-      setF({ receipt: '', account: '' })
-    },
+    onSuccess: () => { qc.removeQueries({ queryKey: ['mpesa-claim', f.receipt] }); setAsked(f.receipt); setF({ receipt: '', account: '' }) },
     onError: (e) => toast.error(errorMessage(e)),
   })
   return (
@@ -378,6 +388,16 @@ function ReceiptRecovery() {
         <Field label="Account paid with"><Input value={f.account} onChange={(e) => setF((x) => ({ ...x, account: e.target.value.toUpperCase() }))} placeholder="e.g. KA27A20" autoComplete="off" /></Field>
         <Button loading={claim.isPending} disabled={f.receipt.length < 8 || !f.account.trim()} onClick={() => claim.mutate()}>Check & add</Button>
       </div>
+      {asked && (
+        <div role="status" className={cls('mt-4 rounded-xl px-3.5 py-2.5 text-[13.5px]', a === 'recorded' ? 'bg-ok-50 text-ok-700' : a === 'refused' ? 'bg-bad-50 text-bad-700' : a === 'unmatched' ? 'bg-warn-50 text-warn-700' : 'bg-ink-100 text-ink-700')}>
+          <b className="font-mono">{asked}</b>{' '}
+          {a === 'recorded' ? `is on its unit: ${kes(answer.data?.amount ?? 0)}. The agent's payout has been started.`
+            : a === 'refused' ? `was not added. ${answer.data?.note ?? 'Safaricom did not confirm it'}`
+            : a === 'unmatched' ? 'was received, but is not on a unit. Look in Unmatched payments.'
+            : answer.isError ? 'could not be checked just now. Try again in a minute.'
+            : 'is being checked with Safaricom…'}
+        </div>
+      )}
     </Card>
   )
 }
