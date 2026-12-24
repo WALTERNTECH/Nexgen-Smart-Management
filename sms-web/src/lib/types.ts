@@ -94,7 +94,7 @@ export interface AgentProfile {
   agent: {
     id: string; business_name: string; office_location: string | null; id_number: string | null; kra_pin: string | null
     payout_bank: string | null; payout_paybill: string | null; payout_account: string | null; payout_account_name: string | null
-    reminder_schedule: { day1: number; day2: number; day3: number; channels: string[] }
+    reminder_schedule: { day1: number; day2: number; day3: number; before?: number; channels: string[] }
     reminder_template_sms: string | null; reminder_template_partial: string | null; agent_fee_percent: number; platform_fee_percent: number; report_auto_send_day: number
   }
 }

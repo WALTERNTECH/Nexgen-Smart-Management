@@ -9,6 +9,8 @@ export interface ReminderSchedule {
   day1: number
   day2: number
   day3: number
+  /** Days before rent is due to send a first, friendly nudge; 0 is off */
+  before?: number
   channels: Array<'whatsapp' | 'sms'>
 }
 

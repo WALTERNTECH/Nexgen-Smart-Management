@@ -3,7 +3,7 @@
 // that wait for Safaricom. Emails are caught on this machine (nothing is sent),
 // test phone numbers are suppressed, and it runs on a *_test schema only:
 //   node .local/run-local.mjs sync nexgen_sms_signin_test
-//   node .local/run-local.mjs sim  nexgen_sms_signin_test tests/onboarding.mjs [signin|tokens|prices|texts]
+//   node .local/run-local.mjs sim  nexgen_sms_signin_test tests/onboarding.mjs [signin|tokens|prices|texts|links]
 // Each part stands alone, so they can run side by side; no part runs them all.
 import http from 'http'
 import path from 'path'
@@ -11,7 +11,7 @@ import { createRequire } from 'module'
 import { fileURLToPath } from 'url'
 
 if (!/_test$/.test(process.env.DB_SCHEMA ?? '')) throw new Error('Run on a *_test schema only')
-const PARTS = ['signin', 'tokens', 'prices', 'texts']
+const PARTS = ['signin', 'tokens', 'prices', 'texts', 'links']
 const only = process.argv[5]
 if (only && !PARTS.includes(only)) throw new Error('Part is one of ' + PARTS.join(', '))
 const part = (name) => !only || only === name
@@ -252,6 +252,79 @@ const { Op } = req('sequelize')
 const keep = await M.PayoutBatch.findAll({ where: { agent_id: agentId, [Op.or]: [{ status: 'failed', attempts: { [Op.lt]: 10 } }, { status: 'failed', [Op.or]: waitingOnSafaricom('error') }] } })
 check(keep.length === 1 && keep[0].error === short, 'after many tries only the ones waiting on Safaricom are still tried', keep.length)
 
+}
+// ── The payment link in a reminder, and the nudge before rent is due ───────
+if (part('links')) {
+const court = await tokenCourt()
+const a1 = (await tenant(court, 'A1', '+254700000045')).data
+const a3 = (await tenant(court, 'A3', '+254700000048')).data
+const { mpesa } = req('./services/MpesaService')
+const { NotificationService } = req('./services/NotificationService')
+const { ReminderService, renderReminder, DEFAULT_UNPAID_TEMPLATE } = req('./services/ReminderService')
+const { paymentEngine } = req('./services/PaymentEngine')
+const { nairobiDate } = req('./jobs/time')
+const conf = mpesa.config.bind(mpesa), stkPush = mpesa.stkPush, stkQuery = mpesa.stkQuery, sms = NotificationService.prototype.sendSms
+mpesa.config = async () => ({ ...(await conf()), source: 'console', shortcode: '4416792' })
+const prompts = [], texts = []
+mpesa.stkPush = async (i) => { prompts.push(i); return { checkoutRequestId: `ws_${run}_${prompts.length}`, msisdn: i.phone.replace('+', '') } }
+mpesa.stkQuery = async () => ({ resultCode: '', resultDesc: 'processing' })
+NotificationService.prototype.sendSms = async (to, m) => { texts.push({ to, m }); return { messageId: 'test', status: 'Success' } }
+
+const sentNow = await call('POST', '/api/reminders/send', { token, body: { tenantId: a1.id, channel: 'sms' } })
+const link = texts.at(-1)?.m.match(/https?:\S+\/pay\/(\S+)$/)?.[1]
+check(sentNow.status < 300 && !!link && link.startsWith(`${court.pay_code}A1-`), 'a reminder ends with the tenant\'s own payment link', [sentNow.json, texts.at(-1)?.m])
+check((texts.at(-1)?.m ?? '').length <= 306, 'and still fits in two SMS', texts.at(-1)?.m.length)
+const open = async (c) => { const r = await fetch(`${API}/pay/${c}`); return { status: r.status, html: await r.text() } }
+const p1 = await open(link)
+const owed = (await req('./services/BillingService').billing.tenantTotals({ tenantId: a1.id }, nairobiDate().year, nairobiDate().month)).get(a1.id).balance
+check(p1.status === 200 && p1.html.includes(`KES ${owed.toLocaleString('en-KE')}`) && p1.html.includes('4416792') && p1.html.includes(`${court.pay_code}A1`), 'the page shows what is owed, and the paybill as a second way', p1.status)
+check(!p1.html.includes('700000045') && !p1.html.includes(a1.full_name), 'without the full phone number or full name')
+check((await open(link + '.')).status === 200, 'a full stop caught at the end of the link does no harm')
+const flip = link.slice(0, -1) + (link.endsWith('a') ? 'b' : 'a')
+check((await open(flip)).status === 404 && (await open(link.replace('A1-', 'A3-'))).status === 404 && (await open('x')).status === 404, 'a guessed or swapped link opens nothing')
+const pay = await call('POST', `/pay/${link}/prompt`, { body: { amount: 1500 } })
+check(pay.status === 200 && prompts.at(-1)?.amount === 1500 && prompts.at(-1).account === `${court.pay_code}A1` && /700000045$/.test(prompts.at(-1).phone), 'one tap sends the M-Pesa prompt to the tenant\'s phone', [pay.json, prompts.at(-1)])
+const st = (id, c = link) => call('GET', `/pay/${c}/status/${id}`)
+check((await st(pay.data.id)).data?.status === 'pending', 'the page waits for M-Pesa')
+const { payLinkFor } = req('./services/payLink')
+const link3 = payLinkFor(a3.id, court.pay_code, 'A3').split('/').pop()
+check((await st(pay.data.id, link3)).status === 404, 'another tenant\'s link cannot look at this payment')
+await paymentEngine.handleStkCallback({ CheckoutRequestID: pay.data.id, ResultCode: 0, ResultDesc: 'ok', CallbackMetadata: { Item: [{ Name: 'Amount', Value: 1500 }, { Name: 'MpesaReceiptNumber', Value: `L${run.slice(-7)}`.toUpperCase() }, { Name: 'PhoneNumber', Value: 254700000045 }] } })
+const paid = (await st(pay.data.id)).data
+check(paid?.status === 'success' && !!paid.receipt, 'then shows the receipt', paid)
+check((await open(link)).html.includes(`KES ${(owed - 1500).toLocaleString('en-KE')}`), 'and the balance comes down')
+const bad = await call('POST', `/pay/${link}/prompt`, { body: { amount: 0 } })
+check(bad.status === 400 && /Amount/.test(bad.json.message), 'a zero amount is refused with a reason', bad.json)
+const other = await call('POST', `/pay/${link}/prompt`, { body: { amount: 10, phone: '0700000049' } })
+check(other.status === 200 && /700000049$/.test(prompts.at(-1).phone), 'someone else can pay for them from another number')
+const many = []; for (let i = 0; i < 4; i++) many.push((await call('POST', `/pay/${link}/prompt`, { body: { amount: 10 } })).status)
+check(many.at(-1) === 429, 'prompts cannot be sent over and over', many)
+mpesa.stkPush = async () => { throw new Error('secret detail') }
+const down = await call('POST', `/pay/${link3}/prompt`, { body: { amount: 10 } })
+check(down.status === 500 && /paybill/i.test(down.json.message) && !/secret/.test(down.json.message), 'if M-Pesa is down the page points to the paybill', down.json)
+check(renderReminder(DEFAULT_UNPAID_TEMPLATE, { tenantName: 'A B', unitNumber: 'A1', propertyName: 'X', month: 'May', paybill: '1', account: 'Z', amountDue: 1, amountPaid: 0, arrears: 0, monthCharge: 1 }).endsWith('Account Z'), 'with no link the sentence still reads right')
+
+// Before rent is due
+const now = nairobiDate(), svc = new ReminderService()
+const soon = new Date(Date.UTC(now.year, now.month, 3)) // the 3rd of next month
+const days = Math.round((soon - Date.UTC(now.year, now.month - 1, now.day)) / 86400_000)
+await M.Property.update({ rent_due_day: 3 }, { where: { id: court.id } })
+await M.ReminderLog.destroy({ where: { property_id: court.id } })
+texts.length = 0
+check((await svc.sendUpcoming(agentId, days - 1)).sent === 0 && !texts.length, 'nobody is nudged on another day')
+const early = await svc.sendUpcoming(agentId, days)
+check(early.sent === 2 && texts.every((x) => /is due on 3 /.test(x.m) && /\/pay\//.test(x.m)), 'tenants are nudged before rent is due, with the date and the link', [early, texts[0]?.m])
+check((await svc.sendUpcoming(agentId, days)).skipped === 2, 'once, not again the same day')
+await M.ReminderLog.destroy({ where: { property_id: court.id } })
+await call('POST', '/api/payments/manual', { token, body: { unit_id: unit(court, 'A3').id, tenant_id: a3.id, gross_amount: 900000, month: now.month, year: now.year, payment_method: 'cash' } })
+const ahead = (await req('./services/BillingService').billing.tenantTotals({ tenantId: a3.id }, now.year, now.month)).get(a3.id).balance
+const after = await svc.sendUpcoming(agentId, days)
+check(ahead < 0 && after.sent === 1, 'a tenant who has paid ahead is left alone', [ahead, after])
+const set = await call('PATCH', '/api/agents/profile', { token, body: { reminder_schedule: { day1: 1, day2: 7, day3: 15, before: 3, channels: ['sms'] } } })
+const old = await call('PATCH', '/api/agents/profile', { token, body: { reminder_schedule: { day1: 2, day2: 7, day3: 15, channels: ['sms'] } } })
+const kept = (await M.Agent.findByPk(agentId)).reminder_schedule
+check(set.status === 200 && old.status === 200 && kept.before === 3 && kept.day1 === 2, 'the setting is saved, and an older app does not wipe it', [set.json?.message, old.json?.message, kept])
+Object.assign(mpesa, { config: conf, stkPush, stkQuery }); NotificationService.prototype.sendSms = sms
 }
 console.log(`\n${only ?? 'all'}: ${passed} passed, ${failures} failed`)
 process.exit(failures ? 1 : 0)

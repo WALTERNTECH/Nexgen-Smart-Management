@@ -7,6 +7,7 @@ import { logger } from '@config/logger'
 import { billing, parseMonth, BillingService, TenantTotal } from './BillingService'
 import { mpesa } from './MpesaService'
 import { accountFor } from './payCode'
+import { payLinkFor } from './payLink'
 import { redisExists, redisSet } from '@config/redis'
 import { nairobiDate } from '../jobs/time'
 
@@ -32,12 +33,17 @@ export type ReminderGroup = 'unpaid' | 'partial' | 'owing'
 /** To tenants who have paid nothing towards what they owe */
 export const DEFAULT_UNPAID_TEMPLATE =
   'Dear [First Name], we have not received your rent for [Month] for [Unit Number], [Property Name]. ' +
-  'Amount due: [Amount Due][Arrears Note]. Pay via M-Pesa Paybill [Paybill], Account [Account]. Thank you.'
+  'Amount due: [Amount Due][Arrears Note]. Pay via M-Pesa Paybill [Paybill], Account [Account], or tap [Pay Link]'
 
 /** To tenants who have paid part of what they owe */
 export const DEFAULT_PARTIAL_TEMPLATE =
   'Dear [First Name], thank you for your payment of [Amount Paid] for [Unit Number], [Property Name]. ' +
-  'Your remaining balance is [Amount Due]. Pay via M-Pesa Paybill [Paybill], Account [Account]. Thank you.'
+  'Your remaining balance is [Amount Due]. Pay via M-Pesa Paybill [Paybill], Account [Account], or tap [Pay Link]'
+
+/** A few days before rent is due, for agents who switch it on */
+export const DEFAULT_UPCOMING_TEMPLATE =
+  'Dear [First Name], your rent for [Month] for [Unit Number], [Property Name] is due on [Due Date]. ' +
+  'Amount: [Amount Due]. Pay via M-Pesa Paybill [Paybill], Account [Account], or tap [Pay Link]'
 
 /** Kept for older imports */
 export const DEFAULT_SMS_TEMPLATE = DEFAULT_UNPAID_TEMPLATE
@@ -48,6 +54,7 @@ const kes = (n: number) => `KES ${Math.round(n).toLocaleString('en-KE')}`
 export interface ReminderVars {
   tenantName: string; unitNumber: string; propertyName: string; month: string; paybill: string; account: string
   amountDue: number; amountPaid: number; arrears: number; monthCharge: number
+  payLink?: string; dueDate?: string
 }
 
 /** Fills a template with one tenant's own figures. */
@@ -68,6 +75,8 @@ export function renderReminder(template: string, v: ReminderVars): string {
     .replace(/\[Month\]/gi, v.month)
     .replace(/\[Paybill\]/gi, v.paybill || 'the FPESA paybill')
     .replace(/\[Account\]/gi, v.account)
+    .replace(/\[Due Date\]/gi, v.dueDate ?? '')
+    .replace(v.payLink ? /\[Pay Link\]/gi : /,? (or tap:? )?\[Pay Link\]/gi, v.payLink ?? '')
   // Older templates wrote "KES [Amount Due]"
   return out.replace(/KES\s+KES/g, 'KES').replace(/\s{2,}/g, ' ').trim()
 }
@@ -127,6 +136,7 @@ export class ReminderService {
         tenantName: tenant.full_name, unitNumber: unit.unit_number, propertyName: property.name,
         month: `${MONTHS[month - 1]} ${year}`, paybill, account: accountFor(property.pay_code, unit.unit_number),
         amountDue: Math.max(t.balance, 0), amountPaid: amountPaidOf(t), arrears: Math.max(t.broughtForward, 0), monthCharge: t.chargedMonth,
+        payLink: payLinkFor(tenant.id, property.pay_code, unit.unit_number),
       }
       const message = renderReminder(opts.customMessage?.trim() || (status === 'partial' ? partialTpl : unpaidTpl), vars)
       return { tenant, unit, property, status, totals: t, message }
@@ -234,6 +244,56 @@ export class ReminderService {
     const result: ReminderResult = { sent: 0, failed: 0, skipped: list.length - due.length, remaining: due.length - batch.length, details: [] }
     await this.deliverAll(batch, opts.trigger ?? ReminderTrigger.MANUAL, result)
     logger.info(`Group reminders (${group}) — agent ${agentId}: sent ${result.sent}, failed ${result.failed}, skipped ${result.skipped}, remaining ${result.remaining}`)
+    return result
+  }
+
+  /**
+   * The nudge before rent is due: tenants whose due day is `daysBefore` days
+   * away and who have not covered that month yet. Money already paid ahead is
+   * taken off; older arrears are left to the other reminders.
+   */
+  async sendUpcoming(agentId: string, daysBefore: number, limit = 150): Promise<ReminderResult> {
+    const result: ReminderResult = { sent: 0, failed: 0, skipped: 0, remaining: 0, details: [] }
+    const now = nairobiDate()
+    const due = new Date(Date.UTC(now.year, now.month - 1, now.day + daysBefore))
+    const year = due.getUTCFullYear(), month = due.getUTCMonth() + 1, day = due.getUTCDate()
+    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate()
+    const properties = (await Property.findAll({ where: { agent_id: agentId, is_active: true }, attributes: ['id', 'name', 'pay_code', 'rent_due_day'] }))
+      .filter(p => Math.min(Number(p.rent_due_day) || 5, lastDay) === day)
+    if (!properties.length) return result
+    const config = await mpesa.config().catch(() => null)
+    const paybill = config?.source === 'console' ? config.shortcode : ''
+    const thisMonth = year === now.year && month === now.month
+    const iso = due.toISOString().slice(0, 10)
+    const list: Recipient[] = []
+    for (const property of properties) {
+      await billing.ensureCharges({ propertyId: property.id }, now.year, now.month)
+      const totals = await billing.tenantTotals({ propertyId: property.id }, now.year, now.month)
+      const tenants = await Tenant.findAll({
+        where: { is_active: true }, attributes: ['id', 'full_name', 'phone', 'unit_id', 'lease_start', 'lease_end'],
+        include: [{ model: Unit, as: 'unit', required: true, where: { property_id: property.id }, attributes: ['id', 'unit_number', 'property_id'] }],
+      })
+      for (const tenant of tenants) {
+        const t = totals.get(tenant.id)
+        if (!t || (tenant.lease_end && String(tenant.lease_end) < iso) || String(tenant.lease_start ?? '').slice(0, 7) > iso.slice(0, 7)) continue
+        const amount = thisMonth ? Math.min(t.balance, t.chargedMonth) : t.monthly + Math.min(t.balance, 0)
+        if (amount <= 0) continue
+        const unit = tenant.unit as Unit
+        const message = renderReminder(DEFAULT_UPCOMING_TEMPLATE, {
+          tenantName: tenant.full_name, unitNumber: unit.unit_number, propertyName: property.name,
+          month: `${MONTHS[month - 1]} ${year}`, dueDate: `${day} ${MONTHS[month - 1]}`, paybill,
+          account: accountFor(property.pay_code, unit.unit_number), payLink: payLinkFor(tenant.id, property.pay_code, unit.unit_number),
+          amountDue: amount, amountPaid: 0, arrears: 0, monthCharge: t.monthly,
+        })
+        list.push({ tenant, unit, property, status: 'unpaid', totals: t, message })
+      }
+    }
+    const recent = await this.remindedRecently(list.map(r => r.tenant.id))
+    const todo = list.filter(r => !recent.has(r.tenant.id))
+    result.skipped = list.length - todo.length
+    result.remaining = Math.max(todo.length - limit, 0)
+    await this.deliverAll(todo.slice(0, limit), ReminderTrigger.AUTO, result)
+    logger.info(`Before-due reminders — agent ${agentId}: sent ${result.sent}, failed ${result.failed}, skipped ${result.skipped}, remaining ${result.remaining}`)
     return result
   }
 

@@ -12,12 +12,12 @@ const router = Router()
 // every tenant can arrive from the same forwarding address.
 router.use(rateLimit({ windowMs: 5 * 60_000, max: 80, standardHeaders: true, legacyHeaders: false, keyGenerator: (req) => `lease:${req.path.split('/')[1] || 'root'}` }))
 
-function esc(v: unknown): string {
+export function esc(v: unknown): string {
   return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!))
 }
 const kes = (n: unknown) => `KES ${Math.round(Number(n ?? 0)).toLocaleString('en-KE')}`
 
-function page(title: string, body: string): string {
+export function page(title: string, body: string): string {
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
@@ -47,7 +47,7 @@ button[disabled]{opacity:.55;cursor:default}.err{color:#9B1C1C;font-size:13.5px;
 </style></head><body><main>${body}</main></body></html>`
 }
 
-function headers(res: Response) {
+export function headers(res: Response) {
   res.setHeader('Content-Type', 'text/html; charset=utf-8')
   res.setHeader('Cache-Control', 'private, no-store')
   res.setHeader('Referrer-Policy', 'no-referrer')

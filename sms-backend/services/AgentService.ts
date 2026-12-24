@@ -23,7 +23,7 @@ export interface UpdateAgentDto {
   payout_paybill?: string
   payout_account?: string
   payout_account_name?: string
-  reminder_schedule?: { day1: number; day2: number; day3: number; channels: Array<'whatsapp' | 'sms'> }
+  reminder_schedule?: { day1: number; day2: number; day3: number; before?: number; channels: Array<'whatsapp' | 'sms'> }
   reminder_template_sms?: string
   reminder_template_partial?: string
   agent_fee_percent?: number
@@ -103,7 +103,10 @@ export class AgentService {
       const r = dto.reminder_schedule
       const days = [r?.day1, r?.day2, r?.day3].map(Number)
       if (days.some(d => !Number.isInteger(d) || d < 1 || d > 28)) throw new AppError('Reminder days must be between 1 and 28', 400)
-      changes.reminder_schedule = { day1: days[0], day2: days[1], day3: days[2], channels: ['sms'] }
+      // An older app version does not send it: keep what was chosen
+      const before = Number(r?.before ?? (agent.reminder_schedule as { before?: number } | null)?.before ?? 0)
+      if (!Number.isInteger(before) || before < 0 || before > 7) throw new AppError('Choose up to 7 days before rent is due', 400)
+      changes.reminder_schedule = { day1: days[0], day2: days[1], day3: days[2], before, channels: ['sms'] }
     }
     if (dto.reminder_template_sms !== undefined) changes.reminder_template_sms = text(dto.reminder_template_sms, 480)
     if (dto.reminder_template_partial !== undefined) changes.reminder_template_partial = text(dto.reminder_template_partial, 480)

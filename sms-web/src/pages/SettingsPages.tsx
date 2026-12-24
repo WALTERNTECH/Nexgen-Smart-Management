@@ -11,12 +11,12 @@ import { Button, Card, Empty, Field, Input, Loading, Modal, PageHeader, PhoneInp
 import { InstallButton } from '../components/InstallButton'
 import { CodeStep, needsCode, type AuthResult, type CodeRequired } from '../components/CodeStep'
 
-const DEFAULT_TEMPLATE = 'Dear [First Name], we have not received your rent for [Month] for [Unit Number], [Property Name]. Amount due: [Amount Due][Arrears Note]. Pay via M-Pesa Paybill [Paybill], Account [Account]. Thank you.'
-const DEFAULT_PARTIAL = 'Dear [First Name], thank you for your payment of [Amount Paid] for [Unit Number], [Property Name]. Your remaining balance is [Amount Due]. Pay via M-Pesa Paybill [Paybill], Account [Account]. Thank you.'
+const DEFAULT_TEMPLATE = 'Dear [First Name], we have not received your rent for [Month] for [Unit Number], [Property Name]. Amount due: [Amount Due][Arrears Note]. Pay via M-Pesa Paybill [Paybill], Account [Account], or tap [Pay Link]'
+const DEFAULT_PARTIAL = 'Dear [First Name], thank you for your payment of [Amount Paid] for [Unit Number], [Property Name]. Your remaining balance is [Amount Due]. Pay via M-Pesa Paybill [Paybill], Account [Account], or tap [Pay Link]'
 const SAMPLE: Record<string, string> = {
   '[Tenant Name]': 'Jane Wanjiru', '[First Name]': 'Jane', '[Unit Number]': 'A4', '[Property Name]': 'Sunrise Court', '[Amount Due]': 'KES 12,500', '[Balance]': 'KES 12,500',
   '[Amount Paid]': 'KES 5,000', '[Arrears Note]': ' (including KES 2,000 from earlier months)', '[Arrears]': 'KES 2,000', '[Month Charge]': 'KES 10,500', '[Rent]': 'KES 10,500',
-  '[Month]': 'December 2026', '[Paybill]': '000000', '[Account]': 'SU42A4',
+  '[Month]': 'December 2026', '[Paybill]': '000000', '[Account]': 'SU42A4', '[Pay Link]': 'https://ineac.co/pay/SU42A4-k7mq2xhd',
 }
 const fillSample = (t: string) => t.replace(/\[[A-Za-z ]+\]/g, (m) => SAMPLE[m] ?? m).replace(/KES KES/g, 'KES')
 
@@ -40,7 +40,7 @@ export function RemindersPage() {
   const sched = profile.data?.agent.reminder_schedule
   return (
     <div>
-      <PageHeader title="Reminders" subtitle={sched ? `Tenants who owe get an SMS automatically on the ${sched.day1}, ${sched.day2} and ${sched.day3} of each month, each with their own figures.` : 'SMS reminders to tenants who owe.'}
+      <PageHeader title="Reminders" subtitle={sched ? `Tenants who owe get an SMS automatically on the ${sched.day1}, ${sched.day2} and ${sched.day3} of each month, each with their own figures and a link to pay.${sched.before ? ` The first nudge goes ${sched.before} day${sched.before === 1 ? '' : 's'} before rent is due.` : ''}` : 'SMS reminders to tenants who owe.'}
         actions={<Button icon={<Send className="h-4 w-4" />} onClick={() => setCompose(true)}>Send reminders</Button>} />
       <div className="mb-4"><Tabs value={status} onChange={setStatus} items={[{ value: '', label: 'All' }, { value: 'delivered', label: 'Sent' }, { value: 'failed', label: 'Failed' }]} /></div>
       {logs.isLoading ? <Loading /> : !logs.data?.length ? (
@@ -191,7 +191,7 @@ export function SettingsPage() {
   const [form, setForm] = useState({
     full_name: '', phone: '', business_name: '', office_location: '', id_number: '', kra_pin: '',
     payout_bank: '', payout_paybill: '', payout_account: '', payout_account_name: '',
-    day1: '1', day2: '5', day3: '10', template: '', partial: '', agent_fee_percent: '10', report_auto_send_day: '5',
+    before: '0', day1: '1', day2: '5', day3: '10', template: '', partial: '', agent_fee_percent: '10', report_auto_send_day: '5',
   })
   const [pw, setPw] = useState({ current: '', next: '', again: '' })
   const [mail, setMail] = useState({ email: '', password: '' })
@@ -207,7 +207,7 @@ export function SettingsPage() {
       full_name: p.full_name, phone: localDigits(p.phone), business_name: a.business_name ?? '', office_location: a.office_location ?? '',
       id_number: a.id_number ?? '', kra_pin: a.kra_pin ?? '',
       payout_bank: a.payout_bank ?? '', payout_paybill: a.payout_paybill ?? '', payout_account: a.payout_account ?? '', payout_account_name: a.payout_account_name ?? '',
-      day1: String(a.reminder_schedule?.day1 ?? 1), day2: String(a.reminder_schedule?.day2 ?? 7), day3: String(a.reminder_schedule?.day3 ?? 15),
+      before: String(a.reminder_schedule?.before ?? 0), day1: String(a.reminder_schedule?.day1 ?? 1), day2: String(a.reminder_schedule?.day2 ?? 7), day3: String(a.reminder_schedule?.day3 ?? 15),
       template: a.reminder_template_sms ?? '', partial: a.reminder_template_partial ?? '', agent_fee_percent: String(a.agent_fee_percent ?? 10), report_auto_send_day: String(a.report_auto_send_day ?? 5),
     })
   }, [p])
@@ -314,6 +314,9 @@ export function SettingsPage() {
 
         <Card title="Rent reminders (SMS)">
           <div className="space-y-4">
+            <Field label="Before rent is due" hint={form.before === '0' ? 'Off. No text goes out until rent is owed.' : 'Only tenants who have not paid for that month get it. The due day is set on each property.'}>
+              <Select value={form.before} onChange={(e) => set('before')(e.target.value)}><option value="0">Off</option>{[1, 2, 3, 5, 7].map((d) => <option key={d} value={d}>{d} day{d === 1 ? '' : 's'} before</option>)}</Select>
+            </Field>
             <p className="text-[13.5px] text-ink-600">Tenants with a balance are reminded automatically on these days.</p>
             <div className="grid grid-cols-3 gap-3">
               {(['day1', 'day2', 'day3'] as const).map((k, i) => (
@@ -330,9 +333,9 @@ export function SettingsPage() {
               <Textarea value={form.partial} onChange={(e) => set('partial')(e.target.value.slice(0, 480))} placeholder={DEFAULT_PARTIAL} />
             </Field>
             <div className="rounded-xl bg-ink-50 p-3 text-[13px] text-ink-700"><div className="mb-1 text-[11.5px] font-semibold uppercase tracking-wide text-ink-500">Example</div>{fillSample(form.partial || DEFAULT_PARTIAL)}</div>
-            <p className="text-[12.5px] text-ink-500">Fields filled in for each tenant: [First Name] [Tenant Name] [Unit Number] [Property Name] [Amount Due] [Amount Paid] [Arrears Note] [Month] [Month Charge] [Paybill] [Account]</p>
+            <p className="text-[12.5px] text-ink-500">Fields filled in for each tenant: [First Name] [Tenant Name] [Unit Number] [Property Name] [Amount Due] [Amount Paid] [Arrears Note] [Month] [Month Charge] [Paybill] [Account] [Pay Link]</p>
             <div className="flex justify-end">
-              <Button loading={save.isPending} onClick={() => save.mutate({ reminder_schedule: { day1: Number(form.day1), day2: Number(form.day2), day3: Number(form.day3), channels: ['sms'] }, reminder_template_sms: form.template || null, reminder_template_partial: form.partial || null })}>Save reminders</Button>
+              <Button loading={save.isPending} onClick={() => save.mutate({ reminder_schedule: { day1: Number(form.day1), day2: Number(form.day2), day3: Number(form.day3), before: Number(form.before), channels: ['sms'] }, reminder_template_sms: form.template || null, reminder_template_partial: form.partial || null })}>Save reminders</Button>
             </div>
           </div>
         </Card>

@@ -1,6 +1,7 @@
 User-agent: *
 Allow: /
 Disallow: /lease/
+Disallow: /pay/
 Disallow: /owner/
 
 Sitemap: https://ineac.co/sitemap.xml

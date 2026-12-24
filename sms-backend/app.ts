@@ -34,6 +34,7 @@ import healthRoutes from '@routes/health'
 import cronRoutes from '@routes/cron.routes'
 import leaseRoutes from '@routes/lease.routes'
 import leasePublicRoutes from '@routes/leasePublic'
+import payPublicRoutes from '@routes/payPublic'
 import { ownerStatementPage } from '@routes/ownerStatement'
 import { getOwnerPortal } from '@controllers/ReportController'
 import { mpesa } from '@services/MpesaService'
@@ -61,9 +62,9 @@ const corsCheck = cors({
   },
   credentials: true,
 })
-// The lease signing page is served by this API and posts back to itself, so
+// The lease signing and rent payment pages are served by this API and post back to it, so
 // its requests carry this API's own origin: no cross-site check applies there.
-app.use((req, res, next) => (req.path.startsWith('/lease/') ? next() : corsCheck(req, res, next)))
+app.use((req, res, next) => (/^\/(lease|pay)\//.test(req.path) ? next() : corsCheck(req, res, next)))
 
 // ── Body parsing ─────────────────────────────────────────────────────────────
 // Uploads (lease PDFs, tenant documents) are sent as base64 JSON: up to 3 MB files
@@ -183,6 +184,7 @@ app.use('/api/reminders', authenticate, requireAgentAccount, reminderRoutes)
 app.use('/api/leases', authenticate, requireAgentAccount, leaseRoutes)
 // The page tenants open from the lease SMS (public, secret link)
 app.use('/lease', leasePublicRoutes)
+app.use('/pay', payPublicRoutes) // the link in a rent reminder
 app.get('/api/reports/owner/:token', getOwnerPortal) // public, signed link
 app.use('/api/reports', authenticate, requireAgentAccount, reportRoutes)
 

@@ -3,6 +3,7 @@
   "framework": "vite",
   "rewrites": [
     { "source": "/lease/:path*", "destination": "https://nexgen-sms-api.vercel.app/lease/:path*" },
+    { "source": "/pay/:path*", "destination": "https://nexgen-sms-api.vercel.app/pay/:path*" },
     { "source": "/owner/report/:path*", "destination": "https://nexgen-sms-api.vercel.app/owner/report/:path*" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]

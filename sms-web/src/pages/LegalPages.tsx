@@ -1,6 +1,6 @@
 import { useEffect, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import '@fontsource-variable/hanken-grotesk'
+import '@fontsource-variable/plus-jakarta-sans'
 import './landing.css'
 import { Brand } from '../components/Brand'
 
@@ -9,15 +9,15 @@ const Mail = () => <a className="font-semibold text-ink-900 underline decoration
 
 export function SiteFooter() {
   return (
-    <footer className="ld border-t border-white/10 bg-ink-950 text-ink-400">
+    <footer className="ld text-ink-700">
       <div className="mx-auto flex max-w-[1240px] flex-col gap-8 px-5 py-10 sm:px-8 lg:flex-row lg:items-center lg:justify-between">
-        <Link to="/" aria-label="FPESA MarketSync home"><Brand dark /></Link>
+        <Link to="/" aria-label="FPESA MarketSync home"><Brand /></Link>
         <nav aria-label="Footer" className="flex flex-wrap gap-x-7 gap-y-3 text-[14.5px] font-medium">
-          <Link className="hover:text-white" to="/login">Sign in</Link>
-          <Link className="hover:text-white" to="/register">Create account</Link>
-          <Link className="hover:text-white" to="/privacy">Privacy</Link>
-          <Link className="hover:text-white" to="/terms">Terms</Link>
-          <a className="hover:text-white" href={`mailto:${SUPPORT}`}>{SUPPORT}</a>
+          <Link className="hover:underline underline-offset-4" to="/login">Sign in</Link>
+          <Link className="hover:underline underline-offset-4" to="/register">Create account</Link>
+          <Link className="hover:underline underline-offset-4" to="/privacy">Privacy</Link>
+          <Link className="hover:underline underline-offset-4" to="/terms">Terms</Link>
+          <a className="hover:underline underline-offset-4" href={`mailto:${SUPPORT}`}>{SUPPORT}</a>
         </nav>
         <p className="text-[13px] text-ink-500">© {new Date().getFullYear()} FPESA MarketSync Solutions</p>
       </div>
@@ -50,6 +50,7 @@ export function PrivacyPage() {
         <p><b className="text-ink-900">Agents.</b> Name, business, email, phone, office location, national ID number, KRA PIN if you give one, and where your payouts go.</p>
         <p><b className="text-ink-900">Tenants and landlords.</b> The details their agent enters: names, phone numbers, email, tenant ID numbers, unit, lease, rent, deposit, and payments. A tenant who signs a lease online also leaves a signature.</p>
         <p><b className="text-ink-900">Payments.</b> What Safaricom sends with each payment: amount, time, receipt number, account number, and the payer’s name and number, which may be masked.</p>
+        <p><b className="text-ink-900">Payment links.</b> A rent reminder can carry a private link. Anyone holding it can see the tenant’s first name, unit and balance, and pay. It never shows the full phone number or any ID.</p>
       </Part>
       <Part title="What it is for">
         <p>Matching rent to the right unit, paying agents, sending reminders, leases and statements, keeping accounts secure, and meeting legal duties. Nothing else.</p>

@@ -10,7 +10,8 @@ const reminderSvc = new ReminderService()
 
 /**
  * Sends overdue-rent reminders for each agent whose reminder_schedule
- * (default days 1, 7 and 15) includes today (Nairobi time).
+ * (default days 1, 7 and 15) includes today (Nairobi time), and the nudge
+ * before rent is due for agents who switched it on.
  */
 export async function runReminders(budgetMs = 45_000): Promise<{ agents: number; sent: number; failed: number; skipped: number; leaseNotices: number }> {
   const started = Date.now()
@@ -33,8 +34,15 @@ export async function runReminders(budgetMs = 45_000): Promise<{ agents: number;
     // Out of time: the next run (every 15 minutes) carries on, skipping tenants already reminded today
     if (Date.now() - started > budgetMs) break
     try {
-      const schedule = agent.reminder_schedule as { day1?: number; day2?: number; day3?: number }
+      const schedule = agent.reminder_schedule as { day1?: number; day2?: number; day3?: number; before?: number }
       const reminderDays = [schedule?.day1 ?? 1, schedule?.day2 ?? 7, schedule?.day3 ?? 15]
+      const before = Number(schedule?.before) || 0
+      const beforeKey = `reminders-before:${agent.id}:${stamp}`
+      if (before > 0 && !(await redisExists(beforeKey))) {
+        const early = await reminderSvc.sendUpcoming(agent.id, before)
+        totals.sent += early.sent; totals.failed += early.failed; totals.skipped += early.skipped
+        if (!early.remaining) await redisSet(beforeKey, '1', 20 * 3600)
+      }
       if (!reminderDays.includes(dayOfMonth)) continue
       // Agents finished earlier today are skipped, so later runs reach the rest
       const doneKey = `reminders-done:${agent.id}:${stamp}`

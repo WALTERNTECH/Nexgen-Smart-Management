@@ -2,7 +2,7 @@
  * Pages load from the network first (so a new version shows at once) and
  * fall back to the cached shell offline. Built assets are content-hashed,
  * so they are cached on first use. API calls are never cached. */
-const CACHE = 'fpesa-shell-v4'
+const CACHE = 'fpesa-shell-v5'
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/', '/manifest.webmanifest', '/favicon.svg'])))
@@ -21,6 +21,9 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return
   const url = new URL(req.url)
   if (url.origin !== self.location.origin) return
+
+  // Tenant and landlord pages come from the server: never kept as the app's own page
+  if (/^\/(lease|pay|owner)\//.test(url.pathname)) return
 
   if (req.mode === 'navigate') {
     event.respondWith(
