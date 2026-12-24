@@ -165,6 +165,9 @@ export async function syncDatabase(): Promise<void> {
       ['payments', 'payout_part_charge', 'INTEGER'],
       ['payments', 'payout_via', 'VARCHAR(10)'],
       ['payments', 'payout_batch_id', 'UUID'],
+      // Prepaid (token) electricity
+      ['units', 'electricity_meter', 'VARCHAR(20)'],
+      ['units', 'electricity_token', 'BOOLEAN DEFAULT false'],
     ]
     for (const [table, column, type] of columns) {
       await q(`ALTER TABLE IF EXISTS "${S}"."${table}" ADD COLUMN IF NOT EXISTS "${column}" ${type}`)

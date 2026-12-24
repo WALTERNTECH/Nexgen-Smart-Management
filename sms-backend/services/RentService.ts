@@ -3,6 +3,7 @@ import { unitKey } from './PaymentEngine'
 import { UnitStatus } from '@models/Unit'
 import { AppError } from '@middleware/errorHandler'
 import { logger } from '@config/logger'
+import { billing } from './BillingService'
 
 export interface CreateUnitTypeGroupDto {
   name: string
@@ -130,10 +131,12 @@ export class RentService {
 
     await this.assertCanManageRent(userId, group.property_id)
 
-    if (dto.rent_amount < 0) throw new AppError('Rent amount cannot be negative', 400)
-
     const oldRent = group.rent_amount
-    await group.update({ rent_amount: dto.rent_amount })
+    const amount = Math.round(Number(dto.rent_amount))
+    if (!Number.isFinite(amount) || amount < 1 || amount > 10_000_000) throw new AppError('Enter the new monthly rent', 400)
+    await group.update({ rent_amount: amount })
+    // This month's bills are already made: they take the new rent too
+    if (amount !== oldRent) await billing.refreshMonth(group.property_id)
 
     logger.info(
       `Rent updated — group: ${group.name} (${groupId}), ` +
@@ -205,7 +208,7 @@ export class RentService {
     })
 
     const payments = await Payment.findAll({
-      where: { property_id: propertyId, month: mon, year },
+      where: { property_id: propertyId, month: mon, year, is_voided: false },
     })
     const paidByUnit = new Map<string, number>()
     for (const p of payments) {

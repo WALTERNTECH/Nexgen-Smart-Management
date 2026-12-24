@@ -5,8 +5,8 @@ import { UserRole } from '@models/User'
 import { env } from '@config/env'
 import { logger } from '@config/logger'
 import { AppError } from '@middleware/errorHandler'
-import { redisSet, redisGet, redisDel } from '@config/redis'
-import { LoginResult, RegisterDto, JwtPayload } from '@shared-types/auth.types'
+import { redisSet, redisGet, redisDel, redisIncr, redisSetJson, redisGetJson } from '@config/redis'
+import { LoginResult, CodeRequired, RegisterDto, JwtPayload } from '@shared-types/auth.types'
 import { requireKePhone, toKePhone } from './phone'
 import crypto from 'crypto'
 import { NotificationService } from './NotificationService'
@@ -14,6 +14,7 @@ import { bankByCode, checkPayoutAccount } from './banks'
 import { sequelize } from '@config/db'
 import { email as mailer } from './EmailService'
 import { forgetActiveStatus } from '@middleware/authenticate'
+import { guideSections } from './guide'
 
 const SALT_ROUNDS = 12
 const REFRESH_TTL = 30 * 24 * 60 * 60 // 30 days in seconds
@@ -24,6 +25,36 @@ const MAX_FAILED = 6
 const LOCK_MINUTES = 15
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
 
+/** Sign-in and sign-up codes: how long one works, how often it can be tried and sent */
+const CODE_MINUTES = 10
+const TICKET_SECONDS = 60 * 60
+const CODE_TRIES = 5
+const RESEND_WAIT = 45
+const CODES_PER_HOUR = 10
+
+/** Checked sign-up details, waiting for the emailed code before the account exists */
+interface PendingSignup {
+  email: string; password_hash: string; full_name: string; phone: string
+  business_name: string; office_location: string | null; id_number: string | null; kra_pin: string | null
+  payout_bank: string; payout_paybill: string; payout_account: string; payout_account_name: string
+}
+
+interface CodeTicket {
+  kind: 'login' | 'register' | 'email'
+  /** Address the code goes to */
+  to: string
+  phone: string | null
+  hash: string
+  expires: number
+  userId?: string
+  /** The user's token_version when the password was checked: a password change since then cancels it */
+  tv?: number
+  signup?: PendingSignup
+}
+
+const hintEmail = (address: string) => { const [name, domain] = address.split('@'); return `${name.slice(0, 2)}•••@${domain}` }
+const testCodes = () => process.env.EXPOSE_RESET_CODE === '1' && /_test$/.test(process.env.DB_SCHEMA ?? '')
+
 function signAccess(payload: Omit<JwtPayload, 'iat' | 'exp'>): string {
   // Admin sessions are shorter: an admin can move platform money settings
   const expiresIn = ADMIN_ROLES.includes(String(payload.role)) ? '12h' : env.jwt.expiresIn
@@ -32,7 +63,7 @@ function signAccess(payload: Omit<JwtPayload, 'iat' | 'exp'>): string {
   })
 }
 
-function appUrl(role: string): string {
+export function appUrl(role: string): string {
   return (ADMIN_ROLES.includes(role) ? env.cors.adminUrl : env.cors.frontendUrl).split(',')[0].trim().replace(/\/+$/, '')
 }
 
@@ -48,7 +79,126 @@ function refreshKey(userId: string): string {
 
 export class AuthService {
 
-  async register(dto: RegisterDto): Promise<LoginResult> {
+  // ── One-time codes ─────────────────────────────────────────────────────
+
+  private ticketKey(ticket: unknown): string {
+    return `signin:${crypto.createHash('sha256').update(String(ticket ?? '')).digest('hex')}`
+  }
+
+  /** Sends a code by email, or by text when asked to or when the email cannot go out. */
+  private async deliverCode(t: Omit<CodeTicket, 'hash' | 'expires'>, code: string, preferText: boolean): Promise<'email' | 'sms' | null> {
+    const what = t.kind === 'login' ? 'sign-in' : t.kind === 'register' ? 'sign-up' : 'email confirmation'
+    if (!preferText && await mailer.send({
+      to: t.to,
+      subject: `${code} is your ${env.brand.name} ${what} code`,
+      preheader: `It works for ${CODE_MINUTES} minutes.`,
+      heading: t.kind === 'login' ? 'Your sign-in code' : 'Confirm your email',
+      lines: [t.kind === 'login' ? `Enter this code to finish signing in to ${env.brand.name}.`
+        : t.kind === 'register' ? 'Enter this code to finish creating your account.'
+        : 'Enter this code to make this your sign-in email.'],
+      code,
+      footnote: `The code works for ${CODE_MINUTES} minutes. Never share it: FPESA MarketSync staff will not ask you for it. ${t.kind === 'login'
+        ? 'If you are not signing in right now, someone knows your password, so change it.'
+        : 'If this was not you, ignore this email and nothing will change.'}`,
+    })) return 'email'
+    // A new sign-in address must prove itself: a text would not do that
+    if (!t.phone || t.kind === 'email') return null
+    try {
+      await new NotificationService().sendSms(t.phone, `${code} is your FPESA MarketSync ${what} code. It works for ${CODE_MINUTES} minutes. Do not share it with anyone.`)
+      return 'sms'
+    } catch (err) {
+      logger.warn(`Code by SMS not sent: ${(err as Error).message}`)
+      return null
+    }
+  }
+
+  /**
+   * Starts a code check. Returns null when the code could not be delivered by
+   * any route, and the caller decides what that means.
+   */
+  private async startCode(t: Omit<CodeTicket, 'hash' | 'expires'>, opts: { ticket?: string; text?: boolean } = {}): Promise<CodeRequired | null> {
+    const sent = await redisIncr(`signin-sent:${t.userId ?? t.to}`, 3600)
+    if (sent > CODES_PER_HOUR) throw new AppError('Too many codes were asked for. Wait an hour and try again.', 429)
+    const ticket = opts.ticket ?? crypto.randomBytes(24).toString('base64url')
+    const key = this.ticketKey(ticket)
+    const code = crypto.randomInt(0, 1_000_000).toString().padStart(6, '0')
+    const via = await this.deliverCode(t, code, !!opts.text)
+    if (!via && !testCodes()) return null
+    await redisSetJson<CodeTicket>(key, { ...t, hash: this.codeHash(key, code), expires: Date.now() + CODE_MINUTES * 60_000 }, TICKET_SECONDS)
+    await redisDel(`${key}:tries`)
+    await redisSet(`${key}:wait`, '1', RESEND_WAIT)
+    logger.info(`One-time code sent — ${t.kind}${t.userId ? `, userId: ${t.userId}` : ''}, by ${via ?? 'nothing (test)'}`)
+    return {
+      codeRequired: true, ticket, via: via ?? 'email',
+      sentTo: via === 'sms' ? `the phone ending ${String(t.phone).slice(-3)}` : hintEmail(t.to),
+      canText: t.kind === 'login' && !!t.phone && via !== 'sms',
+      expiresInMinutes: CODE_MINUTES,
+      ...(testCodes() ? { devCode: code } : {}),
+    }
+  }
+
+  private async openTicket(ticket: unknown): Promise<{ key: string; t: CodeTicket }> {
+    const key = this.ticketKey(ticket)
+    const t = await redisGetJson<CodeTicket>(key)
+    if (!t) throw new AppError('This took too long. Start again.', 400, 'CODE_RESTART')
+    return { key, t }
+  }
+
+  /** Another code for the same sign-in or sign-up; `text` sends it by SMS instead. */
+  async resendCode(ticket: unknown, text: unknown): Promise<CodeRequired> {
+    const { key, t } = await this.openTicket(ticket)
+    if (await redisGet(`${key}:wait`)) throw new AppError('A code was just sent. Wait a moment before asking for another.', 429)
+    const { hash: _h, expires: _e, ...rest } = t
+    const next = await this.startCode(rest, { ticket: String(ticket), text: text === true && t.kind === 'login' && !!t.phone })
+    if (!next) throw new AppError('The code could not be sent. Try again in a few minutes.', 503)
+    return next
+  }
+
+  /** The code itself: finishes the sign-in, creates the account, or switches the email. */
+  async verifyCode(ticket: unknown, code: unknown): Promise<LoginResult> {
+    const { key, t } = await this.openTicket(ticket)
+    if (t.expires < Date.now()) throw new AppError('That code has expired. Send a new one.', 400)
+    // Counted before checking, so parallel guesses cannot get extra tries
+    const tries = await redisIncr(`${key}:tries`, TICKET_SECONDS)
+    const given = Buffer.from(this.codeHash(key, String(code ?? '').replace(/\D/g, '')))
+    const ok = tries <= CODE_TRIES && crypto.timingSafeEqual(given, Buffer.from(t.hash))
+    if (!ok) {
+      const left = CODE_TRIES - tries
+      if (left > 0) throw new AppError(`That code is not right. ${left} ${left === 1 ? 'try' : 'tries'} left.`, 400)
+      await redisDel(key)
+      if (t.kind === 'login' && tries === CODE_TRIES) {
+        logger.warn(`Sign-in stopped after ${CODE_TRIES} wrong codes — userId: ${t.userId}`)
+        await mailer.send({
+          to: t.to, subject: `${env.brand.name}: someone tried to sign in to your account`,
+          lines: [`Someone entered your password correctly, then the wrong sign-in code ${CODE_TRIES} times. They were not let in.`, 'If this was not you, change your password now.'],
+          button: { label: 'Reset your password', url: `${appUrl('agent')}/forgot-password` },
+        })
+      }
+      throw new AppError('Too many wrong codes. Start again.', 400, 'CODE_RESTART')
+    }
+    await redisDel(key)
+    if (t.kind === 'register') return this.createAccount(t.signup!)
+
+    const user = await User.findByPk(t.userId, { include: [{ model: Agent, as: 'agent' }] })
+    if (!user || !user.is_active) throw new AppError('Account deactivated — contact support', 403, 'CODE_RESTART')
+    if ((user.token_version ?? 0) !== t.tv) throw new AppError('Your sign-in details changed. Sign in again.', 401, 'CODE_RESTART')
+    return t.kind === 'email' ? this.applyEmail(user, t.to) : this.finishLogin(user)
+  }
+
+  private async finishLogin(user: User): Promise<LoginResult> {
+    await user.update({ last_login_at: new Date() })
+    logger.info(`Login — userId: ${user.id}`)
+    return this._buildLoginResult(user, (user.agent as Agent | undefined)?.id)
+  }
+
+  // ── Sign-up ────────────────────────────────────────────────────────────
+
+  /**
+   * Checks the sign-up details and emails a code. The account is created only
+   * once the code is entered, so every account has an email that works. While
+   * email is switched off the account is created straight away.
+   */
+  async register(dto: RegisterDto): Promise<LoginResult | CodeRequired> {
     const email = dto.email.toLowerCase().trim()
     const phone = requireKePhone(dto.phone)
     const bank = bankByCode(dto.payoutBank)
@@ -60,31 +210,37 @@ export class AuthService {
     if (existing) throw new AppError('An account with this email already exists — sign in instead', 409)
 
     const password_hash = await bcrypt.hash(dto.password, SALT_ROUNDS)
+    const signup: PendingSignup = {
+      email, password_hash, phone,
+      full_name: `${dto.firstName.trim()} ${dto.lastName.trim()}`,
+      business_name: dto.businessName.trim(),
+      office_location: dto.officeLocation?.trim() || null,
+      id_number: dto.idNumber?.trim() || null,
+      kra_pin: dto.kraPin?.trim().toUpperCase() || null,
+      payout_bank: bank?.code ?? 'other',
+      payout_paybill: paybill,
+      payout_account: payoutAccount,
+      payout_account_name: dto.payoutAccountName.trim(),
+    }
+    if (!(await mailer.stored()).enabled) return this.createAccount(signup)
+    const step = await this.startCode({ kind: 'register', to: email, phone, signup })
+    if (!step) throw new AppError(`We could not send a code to ${email}. Check the address and try again.`, 503)
+    return step
+  }
+
+  private async createAccount(s: PendingSignup): Promise<LoginResult> {
+    const taken = () => new AppError('An account with this email already exists — sign in instead', 409, 'CODE_RESTART')
+    if (await User.findOne({ where: { email: s.email } })) throw taken()
     const { user, agent } = await sequelize.transaction(async (transaction) => {
-      const user = await User.create({
-        email,
-        password_hash,
-        full_name: `${dto.firstName.trim()} ${dto.lastName.trim()}`,
-        phone,
-        role: UserRole.AGENT,
-        is_active: true,
-      }, { transaction })
-      const agent = await Agent.create({
-        user_id: user.id,
-        business_name: dto.businessName.trim(),
-        office_location: dto.officeLocation?.trim() || null,
-        id_number: dto.idNumber?.trim() || null,
-        kra_pin: dto.kraPin?.trim().toUpperCase() || null,
-        payout_bank: bank?.code ?? 'other',
-        payout_paybill: paybill,
-        payout_account: payoutAccount,
-        payout_account_name: dto.payoutAccountName.trim(),
-      }, { transaction })
+      const { email, password_hash, full_name, phone, ...agency } = s
+      const user = await User.create({ email, password_hash, full_name, phone, role: UserRole.AGENT, is_active: true, last_login_at: new Date() }, { transaction })
+      const agent = await Agent.create({ user_id: user.id, ...agency }, { transaction })
       return { user, agent }
-    })
+    }).catch((err: Error) => { throw err.name === 'SequelizeUniqueConstraintError' ? taken() : err })
     logger.info(`New agent registered — userId: ${user.id}, agentId: ${agent.id}`)
-    const first = dto.firstName.trim()
-    const bankName = bank?.name ?? 'your bank'
+    const [first] = s.full_name.split(' ')
+    const { payout_paybill: paybill, payout_account: payoutAccount, phone } = s
+    const bankName = bankByCode(s.payout_bank)?.name ?? 'your bank'
     const appLink = appUrl('agent')
     const nairobi = new Intl.DateTimeFormat('en-KE', { timeZone: 'Africa/Nairobi', dateStyle: 'medium', timeStyle: 'short' }).format(new Date())
     // Both go out together; neither can stop the sign-up.
@@ -95,14 +251,10 @@ export class AuthService {
         preheader: `${agent.business_name} is set up. Every rent payment is now matched to its unit automatically.`,
         heading: `Welcome aboard, ${first}.`,
         lines: [
-          `${agent.business_name} is set up on ${env.brand.name}. From here, every rent payment that comes through the paybill is matched to the right unit, tenant and landlord, and marked paid, without anyone reconciling by hand.`,
-          'Three steps and your portfolio is live:',
+          `${agent.business_name} is set up on ${env.brand.name}. Every rent payment that comes through the paybill is matched to the right unit, tenant and landlord, and marked paid, without anyone reconciling by hand.`,
+          'Below is the full guide, from adding your first property to sending landlords their statements. Follow it in order and you will be collecting rent today. Keep this email: the same guide is in the app under Help.',
         ],
-        steps: [
-          { title: 'Add your properties and units', text: 'Each property gets its own pay code. You can add units one by one or import them from a spreadsheet.' },
-          { title: 'Add your tenants', text: 'Each tenant gets an account number: the pay code plus their unit, for example KA27A20.' },
-          { title: 'Share the account numbers', text: 'Tenants pay the paybill with their account number. Payments are matched and marked paid the moment they land.' },
-        ],
+        sections: await guideSections(),
         facts: [
           { label: 'Sign-in email', value: user.email },
           { label: 'Payouts go to', value: paybill === 'MPESA' ? `M-Pesa · number ending ${String(payoutAccount).slice(-3)}` : `${bankName} · account ending ${String(payoutAccount).slice(-4)}` },
@@ -111,7 +263,7 @@ export class AuthService {
         button: { label: 'Open your dashboard', url: appLink },
         footnote: 'You are receiving this because an account was created with this address. If it was not you, reply to this email and we will close it.',
       }),
-      this.signupAlert({ name: `${first} ${dto.lastName.trim()}`, business: agent.business_name, email: user.email, phone, office: agent.office_location, bank: bankName, account: String(payoutAccount), when: nairobi, kra: !!agent.kra_pin, idNumber: !!agent.id_number }),
+      this.signupAlert({ name: s.full_name, business: agent.business_name, email: user.email, phone, office: agent.office_location, bank: bankName, account: String(payoutAccount), when: nairobi, kra: !!agent.kra_pin, idNumber: !!agent.id_number }),
     ])
     return this._buildLoginResult(user, agent.id)
   }
@@ -141,7 +293,7 @@ export class AuthService {
     })))
   }
 
-  async login(rawEmail: string, password: string): Promise<LoginResult> {
+  async login(rawEmail: string, password: string): Promise<LoginResult | CodeRequired> {
     // PRD 3.10 fix: normalise email before any comparison
     const email = rawEmail.toLowerCase().trim()
     const user = await User.findOne({
@@ -173,11 +325,16 @@ export class AuthService {
     if (!user || !valid) throw new AppError('Invalid email or password', 401)
     if (!user.is_active) throw new AppError('Account deactivated — contact support', 403)
 
-    const agent = user.agent as Agent | undefined
-    // Track last login time
-    await user.update({ last_login_at: new Date(), failed_logins: 0, locked_until: null })
-    logger.info(`Login — userId: ${user.id}`)
-    return this._buildLoginResult(user, agent?.id)
+    if (user.failed_logins || user.locked_until) await user.update({ failed_logins: 0, locked_until: null })
+    if (!(await mailer.stored()).enabled) return this.finishLogin(user)
+    const step = await this.startCode({ kind: 'login', to: user.email, phone: user.phone ?? null, userId: user.id, tv: user.token_version ?? 0 })
+    if (step) return step
+    // Only a super admin can repair the email settings, so a broken mailbox must not lock them out
+    if (String(user.role) === UserRole.SUPER_ADMIN) {
+      logger.error(`Sign-in code could not be sent; super admin let in on the password alone — userId: ${user.id}`)
+      return this.finishLogin(user)
+    }
+    throw new AppError('Your password is right, but we could not send your sign-in code. Try again in a few minutes.', 503)
   }
 
   async refresh(refreshToken: string): Promise<{ accessToken: string }> {
@@ -254,8 +411,12 @@ export class AuthService {
     return this._buildLoginResult(user, (user.agent as Agent | undefined)?.id)
   }
 
-  /** Changes the sign-in email after checking the password. Both addresses are told. */
-  async changeEmail(userId: string, password: string, rawEmail: string): Promise<LoginResult> {
+  /**
+   * Changes the sign-in email after checking the password. The new address
+   * must first enter a code sent to it: sign-in codes go there from now on, so
+   * a typing mistake would lock the person out.
+   */
+  async changeEmail(userId: string, password: string, rawEmail: string): Promise<LoginResult | CodeRequired> {
     const next = String(rawEmail ?? '').trim().toLowerCase()
     if (!EMAIL_RE.test(next) || next.length > 160) throw new AppError('Enter a valid email address', 400)
     const user = await User.findByPk(userId, { include: [{ model: Agent, as: 'agent' }] })
@@ -263,6 +424,31 @@ export class AuthService {
     if (!(await bcrypt.compare(String(password ?? ''), user.password_hash))) throw new AppError('Your password is not right', 400)
     if (next === user.email) throw new AppError('That is already your email', 400)
     if (await User.findOne({ where: { email: next } })) throw new AppError('Another account already uses that email', 409)
+    if (!(await mailer.stored()).enabled) return this.applyEmail(user, next)
+    const step = await this.startCode({ kind: 'email', to: next, phone: null, userId: user.id, tv: user.token_version ?? 0 })
+    if (!step) throw new AppError(`We could not send a code to ${next}. Check the address and try again.`, 503)
+    return step
+  }
+
+  /** The phone that gets codes by text when an email does not arrive. */
+  async changePhone(userId: string, password: unknown, rawPhone: unknown): Promise<{ phone: string }> {
+    const phone = requireKePhone(String(rawPhone ?? ''))
+    const user = await this.confirmPassword(userId, password)
+    const old = user.phone
+    if (old === phone) return { phone }
+    await user.update({ phone })
+    logger.info(`Phone changed — userId: ${userId}`)
+    await mailer.send({
+      to: user.email, subject: `${env.brand.name}: your phone number was changed`,
+      lines: [`Sign-in and reset codes can now be sent to the phone ending ${phone.slice(-3)}.`, 'If you did not do this, change your password now.'],
+    })
+    return { phone }
+  }
+
+  /** Makes a confirmed address the sign-in email. Both addresses are told. */
+  private async applyEmail(user: User, next: string): Promise<LoginResult> {
+    const userId = user.id
+    if (await User.findOne({ where: { email: next } })) throw new AppError('Another account already uses that email', 409, 'CODE_RESTART')
     const old = user.email
     await user.update({ email: next, token_version: (user.token_version ?? 0) + 1 })
     forgetActiveStatus(user.id)
@@ -310,7 +496,8 @@ export class AuthService {
     if (!user.phone && !emailOn) throw new AppError('This account has no phone number. Ask the FPESA MarketSync administrator to reset your password.', 400)
     if (await redisGet(`pwreset-wait:${user.id}`)) throw new AppError('A code was just sent. Wait a minute before asking for another.', 429)
     const code = crypto.randomInt(0, 1_000_000).toString().padStart(6, '0')
-    await redisSet(`pwreset:${user.id}`, JSON.stringify({ hash: this.codeHash(user.id, code), tries: 0 }), 15 * 60)
+    await redisSet(`pwreset:${user.id}`, JSON.stringify({ hash: this.codeHash(user.id, code) }), 15 * 60)
+    await redisDel(`pwreset:${user.id}:tries`)
     await redisSet(`pwreset-wait:${user.id}`, '1', 60)
     let texted = false
     if (user.phone) {
@@ -347,16 +534,17 @@ export class AuthService {
     const key = user ? `pwreset:${user.id}` : ''
     const saved = user ? await redisGet(key) : null
     if (!user || !saved) throw new AppError('The code has expired. Ask for a new one.', 400)
-    const state = JSON.parse(saved) as { hash: string; tries: number }
-    if (state.tries >= 5) {
+    const state = JSON.parse(saved) as { hash: string }
+    // Counted before checking, so parallel guesses cannot get extra tries
+    const tries = await redisIncr(`${key}:tries`, 15 * 60)
+    if (tries > 5) {
       await redisDel(key)
       throw new AppError('Too many wrong codes. Ask for a new one.', 400)
     }
     const given = this.codeHash(user.id, String(code ?? '').replace(/\D/g, ''))
     const ok = given.length === state.hash.length && crypto.timingSafeEqual(Buffer.from(given), Buffer.from(state.hash))
     if (!ok) {
-      await redisSet(key, JSON.stringify({ ...state, tries: state.tries + 1 }), 15 * 60)
-      throw new AppError(`That code is not right. ${4 - state.tries > 0 ? `${4 - state.tries} tries left.` : 'Ask for a new one.'}`, 400)
+      throw new AppError(`That code is not right. ${tries < 5 ? `${5 - tries} ${tries === 4 ? 'try' : 'tries'} left.` : 'Ask for a new one.'}`, 400)
     }
     await redisDel(key)
     await user.update({

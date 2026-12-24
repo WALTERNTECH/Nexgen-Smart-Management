@@ -4,7 +4,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import { AlertTriangle, ArrowRight, CheckCircle2, ChevronDown, Copy, KeyRound, Lock, Power, RotateCcw, ShieldCheck, Smartphone, Trash2, UserX, Users } from 'lucide-react'
 import { api, errorMessage, get, post } from '../lib/api'
-import { useAuth, type SessionUser } from '../lib/auth'
+import { useAuth } from '../lib/auth'
+import { CodeStep, needsCode, type AuthResult, type CodeRequired } from '../components/CodeStep'
 import { cls, date, dateTime, kes, MONTHS, plural, prettyPhone } from '../lib/format'
 import { Brand } from '../components/Brand'
 import { Badge, Button, Card, Check, Confirm, Empty, ErrorBox, Field, Input, Loading, Modal, PageHeader, PhoneInput, SearchInput, Select, Stat, Tabs, phoneError } from '../components/ui'
@@ -142,18 +143,22 @@ export function LoginPage() {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [resetting, setResetting] = useState(false)
+  const [code, setCode] = useState<CodeRequired | null>(null)
   useEffect(() => { document.body.classList.add('auth-bg'); return () => document.body.classList.remove('auth-bg') }, [])
   if (token) return <Navigate to="/" replace />
+  const enter = ({ user, accessToken }: AuthResult) => {
+    if (user.role !== 'admin' && user.role !== 'super_admin') { setCode(null); setError('This account is not an admin.'); return }
+    setAuth(user, accessToken)
+    nav(user.mustChangePassword ? '/account' : '/', { replace: true })
+  }
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     setError(null)
     setBusy(true)
     try {
-      const res = await api.post<{ data: { accessToken: string; user: SessionUser } }>('/api/auth/login', { email: email.trim(), password })
-      const { user, accessToken } = res.data.data
-      if (user.role !== 'admin' && user.role !== 'super_admin') { setError('This account is not an admin.'); return }
-      setAuth(user, accessToken)
-      nav(user.mustChangePassword ? '/account' : '/', { replace: true })
+      const res = await api.post<{ data: AuthResult | CodeRequired }>('/api/auth/login', { email: email.trim(), password })
+      if (needsCode(res.data.data)) setCode(res.data.data)
+      else enter(res.data.data)
     } catch (err) {
       setError(errorMessage(err, 'Could not sign in'))
     } finally { setBusy(false) }
@@ -163,7 +168,11 @@ export function LoginPage() {
       <div className="w-full max-w-[400px]">
         <div className="mb-7 flex justify-center"><Brand /></div>
         <div className="rounded-2xl border border-ink-200 bg-white p-6 shadow-[0_1px_3px_rgba(17,20,24,.06),0_12px_32px_-16px_rgba(17,20,24,.18)] sm:p-8">
-          {resetting ? <ResetPassword email={email} onDone={(e) => { setResetting(false); setEmail(e); setPassword('') }} /> : <>
+          {code ? <>
+            <h1 className="mb-1 text-[22px] font-bold tracking-tight">Check your {code.via === 'sms' ? 'phone' : 'email'}</h1>
+            <CodeStep key={code.ticket} start={code} action="Sign in" onDone={enter} backLabel="Use another account"
+              onBack={() => { setCode(null); setPassword('') }} onRestart={(m) => { setCode(null); setPassword(''); setError(m) }} />
+          </> : resetting ? <ResetPassword email={email} onDone={(e) => { setResetting(false); setEmail(e); setPassword('') }} /> : <>
           <h1 className="text-[22px] font-bold tracking-tight">Admin sign in</h1>
           <p className="mt-1 text-[14px] text-ink-500">Platform administration.</p>
           <form onSubmit={submit} className="mt-6 space-y-4">

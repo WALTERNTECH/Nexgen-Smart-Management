@@ -6,6 +6,7 @@
 //
 //   node .local/run-local.mjs sim nexgen_sms_test tests/payments-sim.mjs
 //   (needs the API running on the same schema: run-local.mjs api nexgen_sms_test)
+//   (start from an empty schema: gateway-sim leaves a fee transfer open on purpose)
 //   env: ADMIN_EMAIL, ADMIN_PASSWORD (a test admin on that schema)
 import { createRequire } from 'module'
 import path from 'path'

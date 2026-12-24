@@ -4,6 +4,7 @@ import { UnitStatus } from '@models/Unit'
 import { AppError } from '@middleware/errorHandler'
 import { logger } from '@config/logger'
 import { newPayCode } from './payCode'
+import { billing } from './BillingService'
 
 const BILLING_FIELDS = ['rent_due_day', 'late_fee', 'water_billing', 'water_rate', 'electricity_billing', 'electricity_rate', 'service_charge'] as const
 
@@ -34,7 +35,8 @@ function cleanSettings(dto: Record<string, unknown>): Record<string, unknown> {
   int('service_charge', 0, 1_000_000, 'Service charge')
   for (const k of ['water_billing', 'electricity_billing']) {
     if (dto[k] === undefined) continue
-    if (!['none', 'metered', 'flat'].includes(String(dto[k]))) throw new AppError('Billing must be none, metered or flat', 400)
+    // 'token': the tenant buys prepaid electricity, so nothing is billed
+    if (!['none', 'metered', 'flat', ...(k === 'electricity_billing' ? ['token'] : [])].includes(String(dto[k]))) throw new AppError(`Choose how ${k === 'water_billing' ? 'water' : 'electricity'} is paid`, 400)
     out[k] = dto[k]
   }
   if (dto.color_hex !== undefined && /^[0-9A-Fa-f]{6}$/.test(String(dto.color_hex))) out.color_hex = String(dto.color_hex)
@@ -66,7 +68,7 @@ export class PropertyService {
       where: { agent_id: agentId, is_active: true },
       include: [
         { model: Owner, as: 'owner', attributes: ['id', 'full_name', 'phone'] },
-        { model: Unit, as: 'units', attributes: ['id', 'unit_number', 'status', 'floor', 'unit_type_group_id'] },
+        { model: Unit, as: 'units', attributes: ['id', 'unit_number', 'status', 'floor', 'unit_type_group_id', 'electricity_meter', 'electricity_token'] },
         { model: UnitTypeGroup, as: 'unit_type_groups', attributes: ['id', 'name', 'rent_amount'] },
       ],
       order: [['created_at', 'DESC']],
@@ -109,7 +111,7 @@ export class PropertyService {
         },
         {
           model: Unit, as: 'units',
-          attributes: ['id', 'unit_number', 'status', 'floor', 'unit_type_group_id'],
+          attributes: ['id', 'unit_number', 'status', 'floor', 'unit_type_group_id', 'electricity_meter', 'electricity_token'],
         },
       ],
     })
@@ -127,7 +129,11 @@ export class PropertyService {
       if (!owner) throw new AppError('Owner not found', 404)
       changes.owner_id = ownerId
     }
+    const repriced = (['default_rent', 'water_billing', 'water_rate', 'electricity_billing', 'electricity_rate', 'service_charge'] as const)
+      .some((k) => k in changes && changes[k] !== property[k])
     await property.update(changes)
+    // A changed price is on this month's bills straight away
+    if (repriced) await billing.refreshMonth(id)
     return this.get(agentId, id)
   }
 
@@ -185,7 +191,7 @@ export class PropertyService {
     }, 0)
 
     const payments = await Payment.findAll({
-      where: { property_id: propertyId, month: mon, year },
+      where: { property_id: propertyId, month: mon, year, is_voided: false },
     })
     const totalCollected = payments.reduce((sum: number, p: Payment) => sum + p.gross_amount, 0)
     const platformFee = payments.reduce((sum: number, p: Payment) => sum + p.platform_fee, 0)

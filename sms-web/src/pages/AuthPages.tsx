@@ -5,11 +5,12 @@ import { useQueryClient } from '@tanstack/react-query'
 import { clearLocalData } from '../lib/offline'
 import toast from 'react-hot-toast'
 import { api, errorMessage } from '../lib/api'
-import { useAuth, type SessionUser } from '../lib/auth'
+import { useAuth } from '../lib/auth'
 import { useBanks } from '../lib/queries'
 import { Brand } from '../components/Brand'
 import { Button, Check, Field, Input, PhoneInput, Select, phoneError } from '../components/ui'
 import { cls } from '../lib/format'
+import { CodeStep, needsCode, type AuthResult, type CodeRequired } from '../components/CodeStep'
 
 function useWhitePage() {
   useEffect(() => {
@@ -49,8 +50,6 @@ function PasswordInput({ value, onChange, autoComplete, invalid, id }: {
   )
 }
 
-type AuthResult = { accessToken: string; user: SessionUser }
-
 export function LoginPage() {
   const nav = useNavigate()
   const [params] = useSearchParams()
@@ -60,7 +59,17 @@ export function LoginPage() {
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [code, setCode] = useState<CodeRequired | null>(null)
   if (token) return <Navigate to="/" replace />
+
+  const enter = async ({ accessToken, user }: AuthResult) => {
+    if (user.role !== 'agent' || !user.agentId) { setCode(null); setError('This sign-in is for agents. Admins use the admin console.'); return }
+    // Start clean: nothing saved on this device from an earlier session
+    qc.clear()
+    await clearLocalData()
+    setAuth(user, accessToken)
+    nav(user.mustChangePassword ? '/settings#password' : '/', { replace: true })
+  }
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
@@ -68,20 +77,23 @@ export function LoginPage() {
     if (!email.trim() || !password) { setError('Enter your email and password'); return }
     setBusy(true)
     try {
-      const res = await api.post<{ data: AuthResult }>('/api/auth/login', { email: email.trim(), password })
-      const { accessToken, user } = res.data.data
-      if (user.role !== 'agent' || !user.agentId) { setError('This sign-in is for agents. Admins use the admin console.'); return }
-      // Start clean: nothing saved on this device from an earlier session
-      qc.clear()
-      await clearLocalData()
-      setAuth(user, accessToken)
-      nav(user.mustChangePassword ? '/settings#password' : '/', { replace: true })
+      const res = await api.post<{ data: AuthResult | CodeRequired }>('/api/auth/login', { email: email.trim(), password })
+      if (needsCode(res.data.data)) setCode(res.data.data)
+      else await enter(res.data.data)
     } catch (err) {
       setError(errorMessage(err, 'Could not sign in'))
     } finally {
       setBusy(false)
     }
   }
+
+  if (code) return (
+    <AuthShell>
+      <h1 className="mb-1 text-[22px] font-bold tracking-tight text-ink-900">Check your {code.via === 'sms' ? 'phone' : 'email'}</h1>
+      <CodeStep key={code.ticket} start={code} action="Sign in" onDone={enter} backLabel="Use another account"
+        onBack={() => { setCode(null); setPassword('') }} onRestart={(m) => { setCode(null); setPassword(''); setError(m) }} />
+    </AuthShell>
+  )
 
   return (
     <AuthShell>
@@ -247,6 +259,7 @@ export function RegisterPage() {
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
+  const [code, setCode] = useState<CodeRequired | null>(null)
   if (token) return <Navigate to="/" replace />
 
   const set = <K extends keyof RegisterForm>(k: K) => (v: RegisterForm[K]) => {
@@ -265,6 +278,12 @@ export function RegisterPage() {
     }
   }
 
+  const enter = ({ accessToken, user }: AuthResult) => {
+    setAuth(user, accessToken)
+    toast.success('Your account is ready')
+    nav('/', { replace: true })
+  }
+
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     setFormError(null)
@@ -274,16 +293,15 @@ export function RegisterPage() {
     if (!confirm) { setFormError('Confirm that the payout account is yours and the details are correct'); return }
     setBusy(true)
     try {
-      const res = await api.post<{ data: AuthResult }>('/api/auth/register', {
+      const res = await api.post<{ data: AuthResult | CodeRequired }>('/api/auth/register', {
         firstName: f.firstName.trim(), lastName: f.lastName.trim(), businessName: f.businessName.trim(),
         email: f.email.trim(), phone: `+254${f.phone}`, password: f.password,
         officeLocation: f.officeLocation.trim(), idNumber: f.idNumber.trim(), kraPin: f.kraPin.trim().toUpperCase() || null,
         payoutBank: f.payoutBank, payoutPaybill: f.payoutBank === 'other' ? f.payoutPaybill.trim() : null,
         payoutAccount: f.payoutAccount.trim(), payoutAccountName: f.payoutAccountName.trim(),
       })
-      setAuth(res.data.data.user, res.data.data.accessToken)
-      toast.success('Your account is ready')
-      nav('/', { replace: true })
+      if (needsCode(res.data.data)) { setCode(res.data.data); window.scrollTo(0, 0) }
+      else enter(res.data.data)
     } catch (err) {
       const msg = errorMessage(err, 'Could not create your account')
       setFormError(msg)
@@ -294,6 +312,14 @@ export function RegisterPage() {
   }
 
   const bank = banks.data?.find((b) => b.code === f.payoutBank)
+
+  if (code) return (
+    <AuthShell>
+      <h1 className="mb-1 text-[22px] font-bold tracking-tight text-ink-900">Confirm your {code.via === 'sms' ? 'phone' : 'email'}</h1>
+      <CodeStep key={code.ticket} start={code} action="Create account" onDone={enter} backLabel="Change my details"
+        onBack={() => { setCode(null); setStep(1) }} onRestart={(m) => { setCode(null); setFormError(m); setStep(1) }} />
+    </AuthShell>
+  )
 
   return (
     <AuthShell wide>

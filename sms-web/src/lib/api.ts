@@ -41,7 +41,9 @@ export function errorMessage(err: unknown, fallback = 'Something went wrong. Try
   if (e?.code === 'ECONNABORTED') return 'The server took too long to respond. Try again.'
   if (e?.message === 'Network Error') return 'No connection. Check your internet and try again.'
   const data = e?.response?.data
-  if (data?.errors?.length) return data.errors[0].message
+  const first = data?.errors?.[0] as string | { message?: string } | undefined
+  const detail = typeof first === 'string' ? first : first?.message
+  if (detail) return detail
   if (data?.message) return data.message
   return fallback
 }

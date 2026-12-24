@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import { AlertTriangle, Banknote, ChevronLeft, ChevronRight, Download, Droplets, Plus, Trash2, Wallet, Wrench, Zap } from 'lucide-react'
@@ -9,6 +9,7 @@ import { useProperties, useProperty } from '../lib/queries'
 import { cls, date, dateTime, downloadCsv, kes, monthLabel, plural, thisMonth } from '../lib/format'
 import { Badge, Button, Card, Confirm, Empty, ErrorBox, Field, Input, Loading, Modal, MoneyInput, MonthPicker, PageHeader, SearchInput, Select, Stat, Tabs } from '../components/ui'
 import { RecordPaymentModal, useRefreshMoney } from '../components/forms'
+import { TokenMeters } from '../components/TokenMeters'
 
 const METHOD: Record<string, string> = { paybill: 'M-Pesa', mpesa_stk: 'M-Pesa prompt', cash: 'Cash', bank: 'Bank', kopokopo: 'M-Pesa' }
 
@@ -245,21 +246,23 @@ export function UtilitiesPage() {
     return v.cur !== '' && c >= p ? s + Math.round((c - p) * r) : s
   }, 0), [values, r])
   const mode = utility === 'water' ? property.data?.water_billing : property.data?.electricity_billing
+  const allTokens = utility === 'electricity' && sheet.data?.billing === 'token'
   const unitLabel = utility === 'water' ? 'm³' : 'kWh'
 
   return (
     <div>
-      <PageHeader title="Water & electricity" subtitle="Enter meter readings; each tenant is billed for what they used." />
+      <PageHeader title="Water & electricity" subtitle="Meter readings, and meter numbers for tenants who buy their own tokens." />
       {properties.data?.length === 0 ? <div className="card"><Empty title="No properties yet" /></div> : (
         <div className="space-y-4">
-          <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center">
+          <div className="flex flex-col gap-2.5 lg:flex-row lg:flex-wrap lg:items-center">
             <Select value={propertyId} onChange={(e) => setPropertyId(e.target.value)} className="lg:w-64">{properties.data?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select>
-            <Tabs value={utility} onChange={setUtility} items={[{ value: 'water', label: <span className="flex items-center gap-1.5"><Droplets className="h-4 w-4" />Water</span> }, { value: 'electricity', label: <span className="flex items-center gap-1.5"><Zap className="h-4 w-4" />Electricity</span> }]} />
+            <Tabs className="shrink-0 self-start lg:self-auto" value={utility} onChange={setUtility} items={[{ value: 'water', label: <span className="flex items-center gap-1.5"><Droplets className="h-4 w-4" />Water</span> }, { value: 'electricity', label: <span className="flex items-center gap-1.5"><Zap className="h-4 w-4" />Electricity</span> }]} />
             <MonthPicker value={month} onChange={setMonth} />
           </div>
           {mode === 'flat' && <div className="rounded-xl bg-ink-100 px-4 py-3 text-[13.5px] text-ink-700">This property bills {utility} at a fixed amount each month. Saving readings here switches it to billing by meter.</div>}
           {mode === 'none' && <div className="rounded-xl bg-ink-100 px-4 py-3 text-[13.5px] text-ink-700">{utility === 'water' ? 'Water' : 'Electricity'} is currently included in rent here. Saving readings switches this property to billing by meter.</div>}
-          {sheet.isLoading ? <Loading /> : !sheet.data ? <ErrorBox message="Could not load readings." onRetry={() => sheet.refetch()} /> : (
+          {allTokens && <div className="rounded-xl bg-ink-100 px-4 py-3 text-[13.5px] text-ink-700">Tenants here buy prepaid tokens. To bill electricity another way, change it under <Link className="font-semibold underline" to={`/properties/${propertyId}?tab=settings`}>Billing settings</Link>.</div>}
+          {sheet.isLoading ? <Loading /> : !sheet.data ? <ErrorBox message="Could not load readings." onRetry={() => sheet.refetch()} /> : allTokens ? null : (
             <Card pad={false} title={`${monthLabel(month)} readings`} action={
               <div className="flex items-center gap-2"><span className="hidden text-[13px] text-ink-500 sm:inline">Price per {unitLabel}</span><div className="w-36"><MoneyInput value={rate} onChange={setRate} /></div></div>}>
               <div className="divide-y divide-ink-100">
@@ -270,6 +273,13 @@ export function UtilitiesPage() {
                   const v = values[u.unit_id] ?? { prev: '', cur: '' }
                   const used = v.cur !== '' ? Number(v.cur) - Number(v.prev || 0) : null
                   const bad = used !== null && used < 0
+                  if (u.token) return (
+                    <div key={u.unit_id} className="grid grid-cols-2 items-center gap-3 px-4 py-3 md:grid-cols-[1fr_1.2fr_1fr_1fr_.8fr_1fr] md:px-5">
+                      <div className="font-semibold">{u.unit_number}</div>
+                      <div className="truncate text-right text-[13.5px] text-ink-600 md:text-left">{u.tenant?.name ?? <span className="text-ink-400">Vacant</span>}</div>
+                      <div className="col-span-2 text-[13.5px] text-ink-500 md:col-span-4">Buys tokens, nothing to bill</div>
+                    </div>
+                  )
                   return (
                     <div key={u.unit_id} className="grid grid-cols-2 items-center gap-3 px-4 py-3 md:grid-cols-[1fr_1.2fr_1fr_1fr_.8fr_1fr] md:px-5">
                       <div className="font-semibold">{u.unit_number}{u.saved && <span className="ml-2 text-[11px] font-semibold text-ok-700">saved</span>}</div>
@@ -288,6 +298,7 @@ export function UtilitiesPage() {
               </div>
             </Card>
           )}
+          {utility === 'electricity' && sheet.data?.utility === 'electricity' && sheet.data.units.length > 0 && <TokenMeters key={propertyId} sheet={sheet.data} propertyId={propertyId} />}
         </div>
       )}
     </div>

@@ -1,4 +1,7 @@
-export type Utility = 'none' | 'metered' | 'flat'
+/** 'token': the tenant buys prepaid electricity, so nothing is billed */
+export type Utility = 'none' | 'metered' | 'flat' | 'token'
+
+export interface GuideStep { id: string; title: string; text: string; points: string[]; link: { label: string; to: string } }
 
 export interface Owner {
   id: string; full_name: string; phone: string; email?: string | null; mpesa_number?: string | null
@@ -6,7 +9,7 @@ export interface Owner {
 }
 
 export interface RentTier { id: string; name: string; rent_amount: number; sort_order: number }
-export interface Unit { id: string; unit_number: string; status: 'occupied' | 'vacant'; floor: string | null; unit_type_group_id: string | null }
+export interface Unit { id: string; unit_number: string; status: 'occupied' | 'vacant'; floor: string | null; unit_type_group_id: string | null; electricity_meter?: string | null; electricity_token?: boolean }
 
 export interface Property {
   id: string; name: string; location: string; default_rent: number; is_active: boolean; pay_code: string | null
@@ -23,6 +26,7 @@ export interface BoardUnit {
   rent_due: number; brought_forward: number; amount_paid: number; balance: number; credit: number
   breakdown: Record<string, number> | null; last_paid_at: string | null; status: BoardStatus
   months_ahead: number; paid_through: string | null
+  power_token?: boolean; electricity_meter?: string | null
   tenant: { id: string; name: string; phone: string; move_in: string; moving_out: string | null } | null
 }
 export interface Board {
@@ -39,7 +43,7 @@ export interface Tenant {
   move_out_date: string | null; deposit_refunded: number | null; move_out_note: string | null
   notice_date: string | null; planned_move_out: string | null
   created_at: string; balance: number | null
-  unit?: { id: string; unit_number: string; property_id: string; property?: { id: string; name: string; pay_code: string | null } }
+  unit?: { id: string; unit_number: string; property_id: string; electricity_meter?: string | null; electricity_token?: boolean; property?: { id: string; name: string; pay_code: string | null; electricity_billing?: Utility } }
 }
 
 export interface Paged<T> { rows: T[]; meta: { page: number; pageSize: number; total: number } }
@@ -120,7 +124,7 @@ export interface ReminderLog {
 export interface ReadingSheet {
   property: { id: string; name: string }; utility: 'water' | 'electricity'; billing: Utility; rate: number
   period: { year: number; month: number }
-  units: Array<{ unit_id: string; unit_number: string; tenant: { id: string; name: string } | null; previous_reading: number | null; current_reading: number | null; amount: number | null; saved: boolean }>
+  units: Array<{ unit_id: string; unit_number: string; tenant: { id: string; name: string } | null; previous_reading: number | null; current_reading: number | null; amount: number | null; saved: boolean; token: boolean; meter: string | null }>
 }
 
 export type MonthStatus = 'paid' | 'partial' | 'unpaid' | 'ahead' | 'upcoming'

@@ -196,6 +196,9 @@ export class FeeService {
     const startOfDay = new Date(Date.UTC(now.year, now.month - 1, now.day) - 3 * 3600_000)
     const today = await FeeSweep.findOne({ where: { started_by: 'auto', created_at: { [Op.gte]: startOfDay }, status: { [Op.ne]: 'failed' } } })
     if (today) return { swept: 0 }
+    // One that failed is tried again hourly, not on every run
+    const failed = await FeeSweep.findOne({ where: { started_by: 'auto', status: 'failed', created_at: { [Op.gte]: new Date(Date.now() - 55 * 60_000) } } })
+    if (failed) return { swept: 0 }
     const sweep = await this.sweep('auto').catch((err) => { logger.error('Fee transfer failed to start', err); return null })
     return { swept: sweep ? sweep.amount : 0 }
   }

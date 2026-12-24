@@ -11,7 +11,7 @@ import DashboardPage from './pages/DashboardPage'
 
 const SCREENS = [
   () => import('./pages/PropertiesPage'), () => import('./pages/PeoplePages'), () => import('./pages/MoneyPages'), () => import('./pages/ReportPages'),
-  () => import('./pages/TenantDetailPage'), () => import('./pages/LeasesPage'), () => import('./pages/SettingsPages'),
+  () => import('./pages/TenantDetailPage'), () => import('./pages/LeasesPage'), () => import('./pages/SettingsPages'), () => import('./pages/GuidePage'),
 ]
 const Properties = lazy(() => import('./pages/PropertiesPage').then((m) => ({ default: m.PropertiesPage })))
 const PropertyDetail = lazy(() => import('./pages/PropertiesPage').then((m) => ({ default: m.PropertyDetailPage })))
@@ -27,6 +27,8 @@ const TenantDetail = lazy(() => import('./pages/TenantDetailPage').then((m) => (
 const Leases = lazy(() => import('./pages/LeasesPage').then((m) => ({ default: m.LeasesPage })))
 const Reminders = lazy(() => import('./pages/SettingsPages').then((m) => ({ default: m.RemindersPage })))
 const Settings = lazy(() => import('./pages/SettingsPages').then((m) => ({ default: m.SettingsPage })))
+
+const Guide = lazy(() => import('./pages/GuidePage').then((m) => ({ default: m.GuidePage })))
 
 const queryClient = new QueryClient({
   // A refresh that fails keeps the saved records on screen; say so once
@@ -88,6 +90,7 @@ export default function App() {
               <Route path="/reports" element={<Reports />} />
               <Route path="/records" element={<Records />} />
               <Route path="/settings" element={<Settings />} />
+              <Route path="/help" element={<Guide />} />
             </Route>
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import {
-  ArrowLeft, Bell, CalendarClock, CalendarDays, Download, FileSignature, FileText, FileUp, LogOut, Pencil, Phone, Printer, Send, Trash2,
+  ArrowLeft, Bell, CalendarClock, CalendarDays, Download, FileSignature, FileText, FileUp, LogOut, Pencil, Phone, Printer, Send, Smartphone, Trash2,
 } from 'lucide-react'
 import { del, errorMessage, fetchBlob, get, patch, post, printBlob, saveBlob } from '../lib/api'
 import type { MonthStatus, Tenant, TenantDocs, TenantFile, TenantMonths } from '../lib/types'
@@ -41,6 +41,11 @@ export function TenantDetailPage() {
   const remind = useMutation({
     mutationFn: () => post('/api/reminders/send', { tenantId: id, channel: 'sms' }),
     onSuccess: () => toast.success('Reminder sent by SMS'),
+    onError: (e) => toast.error(errorMessage(e)),
+  })
+  const howToPay = useMutation({
+    mutationFn: () => post('/api/tenants/pay-details', { tenantId: id }),
+    onSuccess: () => toast.success('Sent by SMS: the paybill and their account number'),
     onError: (e) => toast.error(errorMessage(e)),
   })
   const dropFile = useMutation({
@@ -85,6 +90,7 @@ export function TenantDetailPage() {
               <Button icon={<Send className="h-4 w-4" />} onClick={() => setSendLease(true)}>Send lease</Button>
               <Button variant="secondary" icon={<Bell className="h-4 w-4" />} loading={remind.isPending} onClick={() => remind.mutate()} disabled={!m || m.balance <= 0}>Remind</Button>
               <Button variant="secondary" icon={<FileText className="h-4 w-4" />} onClick={() => setStatement(true)}>Statement</Button>
+              <Button variant="secondary" icon={<Smartphone className="h-4 w-4" />} loading={howToPay.isPending} onClick={() => howToPay.mutate()}>Text how to pay</Button>
               <Button variant="ghost" icon={<Pencil className="h-4 w-4" />} onClick={() => setEdit(true)}>Edit</Button>
             </div>
           )}
@@ -95,6 +101,7 @@ export function TenantDetailPage() {
           <Info label="Monthly charge" value={m ? kes(m.monthly) : '…'} />
           <Info label="Deposit" value={t.deposit_amount ? `${kes(t.deposit_amount)}${t.deposit_paid ? '' : ' (not paid)'}` : '—'} />
           <Info label="Signed lease" value={signed ? `Signed ${date(signed.signed_at)}` : docs.data?.leases.length ? 'Waiting for signature' : 'None yet'} />
+          {(t.unit.electricity_token || t.unit.property?.electricity_billing === 'token') && <Info label="Electricity" value={t.unit.electricity_meter ? `Tokens, meter ${t.unit.electricity_meter}` : 'Buys own tokens'} />}
           <Info label={t.is_active ? 'Notice to vacate' : 'Moved out'} value={t.is_active ? (t.notice_date ? `Given ${date(t.notice_date)}` : '—') : date(t.move_out_date)} />
         </dl>
       </div>

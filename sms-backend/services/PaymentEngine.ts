@@ -707,17 +707,19 @@ export class PaymentEngine {
         [Op.or]: [
           { payout_status: 'pending', created_at: { [Op.lt]: new Date(Date.now() - 2 * 60_000) } },
           { payout_status: 'failed', payout_attempts: { [Op.lt]: 10 } },
+          // Waiting on Safaricom, not on us: no limit, so these go by themselves once it is fixed there
+          { payout_status: 'failed', [Op.or]: waitingOnSafaricom('payout_error') },
           { payout_status: 'held' },
         ],
       },
       order: [['created_at', 'ASC']],
       limit: limit * 3,
-      attributes: ['id', 'payout_status', 'payout_attempts', 'payout_last_attempt_at'],
+      attributes: ['id', 'payout_status', 'payout_attempts', 'payout_last_attempt_at', 'payout_error'],
     })
     const now = Date.now()
     const ready = due.filter(p => {
       if (p.payout_status !== 'failed' || !p.payout_last_attempt_at) return true
-      const wait = Math.min(10 * 60_000 * 2 ** Math.max(0, p.payout_attempts - 1), 6 * 3600_000)
+      const wait = retryPause(p.payout_attempts, p.payout_error)
       return now - new Date(p.payout_last_attempt_at).getTime() >= wait - 30_000
     }).slice(0, limit)
     for (const p of ready) await this.payout(p.id)
@@ -902,6 +904,18 @@ export function shortOfMoney(p: { payout_part: number | null; payout_part_charge
     ? `Safaricom needed KES ${sent} plus its charge of KES ${charge}, and the paybill held less than that. It will be retried; if it keeps failing, the charge entered may be lower than Safaricom's.`
     : `Safaricom needed KES ${sent} plus its own charge on top, but the paybill held only the rent. Enter the charges under Money → Safaricom charges so the charge comes out of the payout. Retried automatically.`
   return text.slice(0, 250)
+}
+
+/** How the two messages about something only Safaricom can fix begin (money in the wrong account, a role not given yet). */
+const SAFARICOM_FIRST = ['Safaricom needed KES', 'Safaricom does not let this paybill']
+
+/** SQL conditions for payouts that failed for one of those reasons. */
+export const waitingOnSafaricom = (column: string): Array<Record<string, object>> => SAFARICOM_FIRST.map((s) => ({ [column]: { [Op.like]: `${s}%` } }))
+
+/** Pause before the next try: 10 minutes, 20, 40… up to 6 hours, or at most 30 minutes while waiting on Safaricom. */
+export function retryPause(attempts: number, error: string | null | undefined): number {
+  const waiting = SAFARICOM_FIRST.some((s) => String(error ?? '').startsWith(s))
+  return Math.min(10 * 60_000 * 2 ** Math.min(20, Math.max(0, attempts - 1)), waiting ? 30 * 60_000 : 6 * 3600_000)
 }
 
 export function explainResult(code: unknown, desc: unknown): string {

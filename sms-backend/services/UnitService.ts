@@ -5,6 +5,7 @@ import { sequelize } from '@config/db'
 import { UnitStatus } from '@models/Unit'
 import { AppError } from '@middleware/errorHandler'
 import { logger } from '@config/logger'
+import { billing } from './BillingService'
 
 export interface GenerateUnitsDto {
   count: number
@@ -111,6 +112,39 @@ export class UnitService {
     }
     await unit.update(changes)
     return unit.reload()
+  }
+
+  /** Electricity meter numbers for a building, and which units buy tokens. */
+  async saveMeters(agentId: string, propertyId: string, rows: unknown): Promise<{ saved: number }> {
+    await this.assertAgentOwnsProperty(agentId, propertyId)
+    if (!Array.isArray(rows) || rows.length > 1000) throw new AppError('Nothing to save', 400)
+    const units = new Map((await Unit.findAll({ where: { property_id: propertyId } })).map(u => [u.id, u]))
+    const seen = new Map<string, string>()
+    const changes: Array<[Unit, Partial<Unit>]> = []
+    for (const r of rows as Array<{ unit_id?: string; electricity_meter?: string | null; electricity_token?: boolean }>) {
+      const unit = units.get(String(r?.unit_id))
+      if (!unit) throw new AppError('A meter refers to a unit outside this property', 400)
+      const change: Partial<Unit> = {}
+      if (r.electricity_meter !== undefined) {
+        const meter = String(r.electricity_meter ?? '').toUpperCase().replace(/[\s-]/g, '')
+        if (meter && !/^[0-9A-Z]{4,20}$/.test(meter)) throw new AppError(`Unit ${unit.unit_number}: enter the meter number as printed on the meter`, 400)
+        // Two tenants with one number would top up each other's lights
+        if (meter && seen.has(meter)) throw new AppError(`Units ${seen.get(meter)} and ${unit.unit_number} have the same meter number`, 400)
+        if (meter) seen.set(meter, unit.unit_number)
+        change.electricity_meter = meter || null
+      }
+      if (r.electricity_token !== undefined) change.electricity_token = r.electricity_token === true
+      changes.push([unit, change])
+    }
+    // Against units not in this save too
+    const saving = new Set(changes.map(([u]) => u.id))
+    for (const u of units.values()) {
+      if (u.electricity_meter && !saving.has(u.id) && seen.has(u.electricity_meter)) throw new AppError(`Units ${u.unit_number} and ${seen.get(u.electricity_meter)} have the same meter number`, 400)
+    }
+    const switched = changes.some(([u, c]) => c.electricity_token !== undefined && c.electricity_token !== !!u.electricity_token)
+    await sequelize.transaction(async (transaction) => { for (const [u, c] of changes) await u.update(c, { transaction }) })
+    if (switched) await billing.refreshMonth(propertyId)
+    return { saved: changes.length }
   }
 
   async remove(agentId: string, id: string): Promise<void> {

@@ -9,6 +9,7 @@ import { useAuth, type SessionUser } from '../lib/auth'
 import { cls, dateTime, kes, localDigits } from '../lib/format'
 import { Button, Card, Empty, Field, Input, Loading, Modal, PageHeader, PhoneInput, Select, Tabs, Textarea, phoneError } from '../components/ui'
 import { InstallButton } from '../components/InstallButton'
+import { CodeStep, needsCode, type AuthResult, type CodeRequired } from '../components/CodeStep'
 
 const DEFAULT_TEMPLATE = 'Dear [First Name], we have not received your rent for [Month] for [Unit Number], [Property Name]. Amount due: [Amount Due][Arrears Note]. Pay via M-Pesa Paybill [Paybill], Account [Account]. Thank you.'
 const DEFAULT_PARTIAL = 'Dear [First Name], thank you for your payment of [Amount Paid] for [Unit Number], [Property Name]. Your remaining balance is [Amount Due]. Pay via M-Pesa Paybill [Paybill], Account [Account]. Thank you.'
@@ -227,9 +228,11 @@ export function SettingsPage() {
     onSuccess: (r) => { setAuth(r.data.data.user, r.data.data.accessToken); toast.success('Password changed — other devices were signed out'); setPw({ current: '', next: '', again: '' }) },
     onError: (e) => toast.error(errorMessage(e)),
   })
+  const [mailCode, setMailCode] = useState<CodeRequired | null>(null)
+  const mailChanged = (d: AuthResult) => { setAuth(d.user, d.accessToken); setMailCode(null); toast.success('Email changed — use it to sign in from now on'); setMail({ email: '', password: '' }); qc.invalidateQueries({ queryKey: ['profile'] }) }
   const changeMail = useMutation({
-    mutationFn: () => api.patch<Session>('/api/auth/change-email', { email: mail.email.trim(), password: mail.password }),
-    onSuccess: (r) => { setAuth(r.data.data.user, r.data.data.accessToken); toast.success('Email changed — use it to sign in from now on'); setMail({ email: '', password: '' }); qc.invalidateQueries({ queryKey: ['profile'] }) },
+    mutationFn: () => api.patch<{ data: AuthResult | CodeRequired }>('/api/auth/change-email', { email: mail.email.trim(), password: mail.password }),
+    onSuccess: (r) => (needsCode(r.data.data) ? setMailCode(r.data.data) : mailChanged(r.data.data)),
     onError: (e) => toast.error(errorMessage(e)),
   })
   const pwProblem = !forced && !pw.current ? 'Enter your current password' : pw.next.length < 8 ? 'The new password needs at least 8 characters' : pw.next !== pw.again ? 'The two new passwords do not match' : null
@@ -350,12 +353,12 @@ export function SettingsPage() {
 
         <div id="account" className="scroll-mt-24">
           <Card title={<span className="flex items-center gap-2"><Mail className="h-4 w-4 text-gold-600" />Sign-in email</span>}>
-            <div className="space-y-4">
+            {mailCode ? <CodeStep key={mailCode.ticket} start={mailCode} action="Change email" onDone={mailChanged} backLabel="Cancel" onBack={() => setMailCode(null)} onRestart={(m) => { setMailCode(null); toast.error(m) }} /> : <div className="space-y-4">
               <p className="text-[13.5px] text-ink-600">You sign in with <b className="text-ink-900">{p.email}</b>. Account emails go here too.</p>
               <Field label="New email"><Input type="email" autoComplete="email" value={mail.email} onChange={(e) => setMail({ ...mail, email: e.target.value })} placeholder="you@agency.co.ke" /></Field>
               <Field label="Your password"><Input type="password" autoComplete="current-password" value={mail.password} onChange={(e) => setMail({ ...mail, password: e.target.value })} /></Field>
               <div className="flex justify-end"><Button variant="secondary" loading={changeMail.isPending} disabled={!/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(mail.email.trim()) || !mail.password} onClick={() => changeMail.mutate()}>Change email</Button></div>
-            </div>
+            </div>}
           </Card>
         </div>
 

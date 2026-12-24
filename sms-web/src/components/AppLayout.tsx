@@ -9,7 +9,7 @@ import { kes, plural, dateTime, thisMonth } from '../lib/format'
 import { useProperties } from '../lib/queries'
 import { Button, Confirm, Modal } from './ui'
 import {
-  BarChart3, Bell, Building2, ChevronDown, Droplets, FileSignature, FileText, Grid2x2, LayoutDashboard, LogOut, Menu, Receipt,
+  BarChart3, Bell, Building2, ChevronDown, CircleHelp, Droplets, FileSignature, FileText, Grid2x2, LayoutDashboard, LogOut, Menu, Receipt,
   Settings, UserRound, Users, Wallet, WifiOff, Wrench, X,
 } from 'lucide-react'
 import { useAuth } from '../lib/auth'
@@ -46,6 +46,7 @@ const GROUPS: Group[] = [
   ] },
 ]
 const SETTINGS: Item = { to: '/settings', label: 'Settings', icon: Settings }
+const HELP: Item = { to: '/help', label: 'Help', icon: CircleHelp }
 
 const BOTTOM: Item[] = [
   DASHBOARD,
@@ -110,7 +111,7 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
       <nav className="scroll-dark mt-3 flex-1 overflow-y-auto px-3 pb-4">
         <NavItem item={DASHBOARD} onClick={onNavigate} />
         {GROUPS.map((g) => <NavGroup key={g.label} group={g} onNavigate={onNavigate} />)}
-        <div className="mt-4 border-t border-white/[0.08] pt-4"><NavItem item={SETTINGS} onClick={onNavigate} /></div>
+        <div className="mt-4 space-y-0.5 border-t border-white/[0.08] pt-4"><NavItem item={SETTINGS} onClick={onNavigate} /><NavItem item={HELP} onClick={onNavigate} /></div>
       </nav>
       <div className="space-y-3 border-t border-white/[0.08] p-3">
         <InstallButton />

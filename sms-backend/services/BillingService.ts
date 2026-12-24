@@ -46,7 +46,7 @@ export function monthLabel(period: string): string {
 /** What a tenant is billed every month: rent, flat-rate utilities and the service charge. */
 const MONTHLY_SQL = `(COALESCE(g.rent_amount, p.default_rent, 0)
   + CASE WHEN p.water_billing = 'flat' THEN COALESCE(p.water_rate, 0) ELSE 0 END
-  + CASE WHEN p.electricity_billing = 'flat' THEN COALESCE(p.electricity_rate, 0) ELSE 0 END
+  + CASE WHEN p.electricity_billing = 'flat' AND u.electricity_token IS NOT TRUE THEN COALESCE(p.electricity_rate, 0) ELSE 0 END
   + COALESCE(p.service_charge, 0))`
 
 export interface TenantTotal {
@@ -101,7 +101,7 @@ export class BillingService {
         SELECT t.id AS tenant_id, u.id AS unit_id, p.id AS property_id, p.agent_id,
                COALESCE(g.rent_amount, p.default_rent, 0) AS rent,
                CASE WHEN p.water_billing = 'flat' THEN p.water_rate ELSE 0 END AS water_flat,
-               CASE WHEN p.electricity_billing = 'flat' THEN p.electricity_rate ELSE 0 END AS power_flat,
+               CASE WHEN p.electricity_billing = 'flat' AND u.electricity_token IS NOT TRUE THEN p.electricity_rate ELSE 0 END AS power_flat,
                COALESCE(p.service_charge, 0) AS service,
                GREATEST(date_trunc('month', t.lease_start::timestamp),
                         date_trunc('month', t.created_at AT TIME ZONE 'Africa/Nairobi')) AS start_month
@@ -124,7 +124,11 @@ export class BillingService {
         ('service', service, 'Service charge')
       ) AS v(kind, amt, label)
       WHERE v.amt > 0
-      ON CONFLICT DO NOTHING`, { replacements })
+        -- A service charge or fixed bill switched on today starts this month: months
+        -- already billed (they have their rent charge) are not billed again for it
+        AND (v.kind = 'rent' OR (y = :nowYear AND m = :nowMonth) OR NOT EXISTS (
+          SELECT 1 FROM ${S}.charges done WHERE done.tenant_id = months.tenant_id AND done.type = 'rent' AND done.year = y AND done.month = m))
+      ON CONFLICT DO NOTHING`, { replacements: { ...replacements, nowYear: now.year, nowMonth: now.month } })
 
     await sequelize.query(`
       INSERT INTO ${S}.charges (id, agent_id, property_id, unit_id, tenant_id, type, year, month, amount, description, created_at, updated_at)
@@ -137,6 +141,40 @@ export class BillingService {
                                           date_trunc('month', t.created_at AT TIME ZONE 'Africa/Nairobi')) AS s) x
       WHERE t.is_active = true AND t.opening_balance > 0 ${filter}
       ON CONFLICT DO NOTHING`, { replacements })
+  }
+
+  /**
+   * After a price change: this month's automatic bills take the new amounts,
+   * and a fixed bill that was switched off comes off. Waived bills, meter
+   * bills and earlier months stay as they are.
+   */
+  async refreshMonth(propertyId: string): Promise<void> {
+    const { year, month } = parseMonth()
+    const replacements = { propertyId, year, month }
+    await sequelize.query(`
+      WITH price AS (
+        SELECT t.id AS tenant_id, v.kind, v.label, v.amt
+        FROM ${S}.tenants t
+        JOIN ${S}.units u ON u.id = t.unit_id
+        JOIN ${S}.properties p ON p.id = u.property_id
+        LEFT JOIN ${S}.unit_type_groups g ON g.id = u.unit_type_group_id
+        CROSS JOIN LATERAL (VALUES
+          ('rent', 'Rent', COALESCE(g.rent_amount, p.default_rent, 0)),
+          ('water', 'Water (flat rate)', CASE WHEN p.water_billing = 'flat' THEN COALESCE(p.water_rate, 0) ELSE 0 END),
+          ('electricity', 'Electricity (flat rate)', CASE WHEN p.electricity_billing = 'flat' AND u.electricity_token IS NOT TRUE THEN COALESCE(p.electricity_rate, 0) ELSE 0 END),
+          ('service', 'Service charge', COALESCE(p.service_charge, 0))
+        ) AS v(kind, label, amt)
+        WHERE t.is_active = true AND p.id = :propertyId
+      ), gone AS (
+        DELETE FROM ${S}.charges c USING price
+        WHERE c.tenant_id = price.tenant_id AND c.type::text = price.kind AND c.description = price.label
+          AND c.year = :year AND c.month = :month AND price.amt <= 0 AND price.kind <> 'rent'
+      )
+      UPDATE ${S}.charges c SET amount = price.amt, updated_at = now()
+      FROM price
+      WHERE c.tenant_id = price.tenant_id AND c.type::text = price.kind AND c.description = price.label
+        AND c.year = :year AND c.month = :month AND price.amt > 0 AND c.amount <> price.amt`, { replacements })
+    await this.ensureCharges({ propertyId }, year, month)
   }
 
   /**
@@ -288,6 +326,8 @@ export class BillingService {
         account: `${property.pay_code ?? ''}${unit.unit_number.toUpperCase().replace(/[^A-Z0-9]/g, '')}`,
         floor: unit.floor,
         rent_type: group?.name ?? 'Standard',
+        power_token: property.electricity_billing === 'token' || !!unit.electricity_token,
+        electricity_meter: unit.electricity_meter ?? null,
         rent,
         rent_due: due,
         brought_forward: t?.broughtForward ?? 0,
@@ -526,6 +566,9 @@ export class BillingService {
         return {
           unit_id: u.id,
           unit_number: u.unit_number,
+          // On tokens the tenant pays the power company: there is nothing to read or bill
+          token: utility === 'electricity' && (billing === 'token' || !!u.electricity_token),
+          meter: utility === 'electricity' ? u.electricity_meter ?? null : null,
           tenant: tenant ? { id: tenant.id, name: tenant.full_name } : null,
           previous_reading: r?.cur_prev != null ? Number(r.cur_prev) : r?.prev != null ? Number(r.prev) : null,
           current_reading: r?.cur != null ? Number(r.cur) : null,
@@ -550,6 +593,9 @@ export class BillingService {
     const { year, month } = parseMonth(input.month)
     const rate = Math.round(Number(input.rate ?? (utility === 'water' ? property.water_rate : property.electricity_rate)))
     if (!Number.isFinite(rate) || rate < 0) throw new AppError('Enter a valid rate per unit', 400)
+    if (utility === 'electricity' && property.electricity_billing === 'token') {
+      throw new AppError('Tenants here buy their own tokens, so there are no readings to bill. To bill by meter, change Electricity under Billing settings on the property first.', 400)
+    }
     // Remember the rate and switch the property to metered billing
     await property.update(utility === 'water'
       ? { water_rate: rate, water_billing: 'metered' }
@@ -563,7 +609,7 @@ export class BillingService {
       for (const row of input.readings ?? []) {
         const unit = sheetByUnit.get(row.unit_id)
         if (!unit) throw new AppError('A reading refers to a unit outside this property', 400)
-        if (row.current_reading === null || row.current_reading === undefined || String(row.current_reading) === '') continue
+        if (row.current_reading === null || row.current_reading === undefined || String(row.current_reading) === '' || unit.token) continue
         const current = Number(row.current_reading)
         const previous = Number(row.previous_reading ?? unit.previous_reading ?? 0)
         if (!Number.isFinite(current) || !Number.isFinite(previous) || current < 0 || previous < 0) {

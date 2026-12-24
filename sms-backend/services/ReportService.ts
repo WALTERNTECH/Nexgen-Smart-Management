@@ -7,6 +7,7 @@ import { logger } from '@config/logger'
 import { env } from '@config/env'
 import { billing } from './BillingService'
 import { publicLinkUrl } from './MpesaService'
+import { email as mailer } from './EmailService'
 
 export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 const kes = (n: number) => `KES ${Math.round(n).toLocaleString('en-KE')}`
@@ -157,6 +158,26 @@ export class ReportService {
       `View: ${publicLinkUrl()}/owner/report/${fresh.owner_token}`
     await this.notif.sendSms(owner.phone, message)
     await fresh.update({ sent_at: new Date() })
+    // By email as well when the landlord has one on file; the SMS already did the job
+    if (owner.email) {
+      const agent = await Agent.findByPk(agentId, { attributes: ['business_name'] })
+      await mailer.send({
+        to: owner.email,
+        subject: `${label} statement: ${property!.name}`,
+        preheader: `Net to you ${kes(fresh.net_to_owner)}.`,
+        heading: `${property!.name}, ${label}`,
+        lines: [`Dear ${owner.full_name}, here is your statement from ${agent?.business_name ?? 'your agent'}.`],
+        facts: [
+          { label: 'Rent expected', value: kes(fresh.total_expected) },
+          { label: 'Collected', value: kes(fresh.total_collected) },
+          { label: 'Fees', value: kes(fresh.platform_fee_total + fresh.agent_fee_amount) },
+          { label: 'Expenses & repairs', value: kes(fresh.maintenance_total) },
+          { label: 'Net to you', value: kes(fresh.net_to_owner) },
+        ],
+        button: { label: 'View the full statement', url: `${publicLinkUrl()}/owner/report/${fresh.owner_token}` },
+        footnote: 'The link is private to you and works for 90 days.',
+      })
+    }
     logger.info(`Report ${reportId} sent to owner ${owner.id}`)
     return { sentTo: owner.phone }
   }

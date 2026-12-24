@@ -14,7 +14,7 @@ export function validate(schema: Joi.ObjectSchema, target: ValidationTarget = 'b
       const messages = error.details.map((d) => d.message.replace(/['"]/g, ''))
       res.status(400).json({
         success: false,
-        message: 'Validation failed',
+        message: messages[0] ?? 'Check the details and try again',
         errors: messages,
       })
       return

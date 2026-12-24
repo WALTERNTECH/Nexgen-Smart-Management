@@ -5,6 +5,7 @@ import toast from 'react-hot-toast'
 import { AlertTriangle, ArrowRight, CheckCircle2, Download, KeyRound, Mail, MessageSquare, Power, Send, ShieldCheck, Smartphone } from 'lucide-react'
 import { api, errorMessage, get, post } from '../lib/api'
 import { useAuth, type SessionUser } from '../lib/auth'
+import { CodeStep, needsCode, type AuthResult, type CodeRequired } from '../components/CodeStep'
 import { FeesCard } from './MoneyOpsPages'
 import { cls, dateTime, downloadCsv, kes, monthLabel, num, plural, thisMonth } from '../lib/format'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Input, Loading, Modal, MonthPicker, PageHeader, PhoneInput, Select, Stat, Tabs, phoneError } from '../components/ui'
@@ -345,14 +346,44 @@ export function MessagingPage() {
           </Card>
           <Card title="What gets sent">
             <ul className="space-y-2 text-[13.5px] text-ink-700">
-              <li><b>Email:</b> welcome on sign-up · password changed or reset · sign-in email changed (to both addresses) · payout bank changed · account locked · reset codes</li>
+              <li><b>Email:</b> sign-in and sign-up codes · welcome with the full guide · new agent alert to you · owner statements · password changed or reset · sign-in email changed (to both addresses) · payout bank changed · account locked · reset codes</li>
               <li><b>SMS:</b> payment receipts to tenants · rent reminders · reset codes · payout bank or phone changed</li>
-              <li className="text-ink-500">While email is off, nothing fails: messages are skipped and everything else goes ahead.</li>
+              <li className="text-ink-500">If a code cannot be emailed it is texted instead. While email is off, people sign in with the password alone and other messages are skipped.</li>
             </ul>
           </Card>
         </div>
       </div>
     </div>
+  )
+}
+
+/** Where sign-in and reset codes go when email cannot deliver them. */
+function PhoneCard() {
+  const qc = useQueryClient()
+  const me = useQuery({ queryKey: ['me'], queryFn: () => get<{ phone: string | null }>('/api/auth/me') })
+  const [phone, setPhone] = useState('')
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const save = useMutation({
+    mutationFn: () => api.patch('/api/auth/change-phone', { phone: `+254${phone}`, password }),
+    onSuccess: () => { toast.success('Phone saved'); setPhone(''); setPassword(''); setError(null); qc.invalidateQueries({ queryKey: ['me'] }) },
+    onError: (e) => setError(errorMessage(e)),
+  })
+  const current = me.data?.phone
+  return (
+    <Card title={<span className="flex items-center gap-2"><Smartphone className="h-4 w-4 text-gold-600" />Phone for codes</span>}>
+      <div className="space-y-4">
+        <p className="text-[13.5px] text-ink-600">{me.isLoading ? 'Loading…' : current ? `Codes can be texted to ${current}.` : 'No phone saved. Add one so you can still get sign-in and reset codes if email stops working.'}</p>
+        <Field label={current ? 'New phone number' : 'Phone number'}><PhoneInput value={phone} onChange={setPhone} /></Field>
+        <Field label="Your password"><Input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
+        {error && <Err text={error} />}
+        <div className="flex justify-end"><Button variant="secondary" loading={save.isPending} onClick={() => {
+          const pe = phoneError(phone); if (pe) return setError(pe)
+          if (!password) return setError('Enter your password to confirm')
+          save.mutate()
+        }}>Save phone</Button></div>
+      </div>
+    </Card>
   )
 }
 
@@ -366,6 +397,7 @@ export function AccountPage() {
   const [em, setEm] = useState({ email: '', password: '' })
   const [pwErr, setPwErr] = useState<string | null>(null)
   const [emErr, setEmErr] = useState<string | null>(null)
+  const [emCode, setEmCode] = useState<CodeRequired | null>(null)
   const signedIn = (d: { accessToken: string; user: SessionUser }) => setAuth(d.user, d.accessToken)
   const changePw = useMutation({
     mutationFn: () => api.patch<{ data: { accessToken: string; user: SessionUser } }>('/api/auth/change-password', { currentPassword: pw.current, newPassword: pw.next }),
@@ -373,10 +405,11 @@ export function AccountPage() {
     onError: (e) => setPwErr(errorMessage(e)),
   })
   const changeEm = useMutation({
-    mutationFn: () => api.patch<{ data: { accessToken: string; user: SessionUser } }>('/api/auth/change-email', { email: em.email.trim(), password: em.password }),
-    onSuccess: (r) => { signedIn(r.data.data); setEm({ email: '', password: '' }); toast.success('Email changed — sign in with the new one from now on') },
+    mutationFn: () => api.patch<{ data: AuthResult | CodeRequired }>('/api/auth/change-email', { email: em.email.trim(), password: em.password }),
+    onSuccess: (r) => (needsCode(r.data.data) ? setEmCode(r.data.data) : emailChanged(r.data.data)),
     onError: (e) => setEmErr(errorMessage(e)),
   })
+  const emailChanged = (d: AuthResult) => { signedIn(d); setEmCode(null); setEm({ email: '', password: '' }); toast.success('Email changed — sign in with the new one from now on') }
   const strong = (p: string) => p.length >= 10 && /[A-Za-z]/.test(p) && /\d/.test(p)
   const submitPw = () => {
     setPwErr(null)
@@ -411,13 +444,14 @@ export function AccountPage() {
           </div>
         </Card>
         <Card title={<span className="flex items-center gap-2"><Mail className="h-4 w-4 text-gold-600" />Sign-in email</span>}>
-          <div className="space-y-4">
+          {emCode ? <CodeStep key={emCode.ticket} start={emCode} action="Change email" onDone={emailChanged} backLabel="Cancel" onBack={() => setEmCode(null)} onRestart={(m) => { setEmCode(null); setEmErr(m) }} /> : <div className="space-y-4">
             <Field label="New email"><Input type="email" autoComplete="email" value={em.email} onChange={(e) => setEm({ ...em, email: e.target.value })} /></Field>
             <Field label="Your password"><Input type="password" autoComplete="current-password" value={em.password} onChange={(e) => setEm({ ...em, password: e.target.value })} /></Field>
             {emErr && <Err text={emErr} />}
             <div className="flex justify-end"><Button variant="secondary" loading={changeEm.isPending} onClick={submitEm}>Change email</Button></div>
-          </div>
+          </div>}
         </Card>
+        {!forced && <PhoneCard />}
       </div>
       {!forced && <Link to="/" className="inline-flex items-center gap-1.5 text-[13.5px] font-semibold text-ink-700">Back to the dashboard <ArrowRight className="h-4 w-4" /></Link>}
       <p className="text-[12.5px] text-ink-500">Admin sessions last 12 hours. Changing the password or email signs out every other device. {num(6)} wrong passwords in a row lock the account for 15 minutes.</p>

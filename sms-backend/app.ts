@@ -37,6 +37,7 @@ import leasePublicRoutes from '@routes/leasePublic'
 import { ownerStatementPage } from '@routes/ownerStatement'
 import { getOwnerPortal } from '@controllers/ReportController'
 import { mpesa } from '@services/MpesaService'
+import { guide } from '@services/guide'
 
 const app = express()
 app.set('trust proxy', 1) // Vercel puts the client address in X-Forwarded-For
@@ -101,6 +102,17 @@ app.use(['/api/auth/login', '/api/admin-auth/login'], rateLimit({
   windowMs: 15 * 60 * 1000, max: 60, skipSuccessfulRequests: true,
   message: { success: false, message: 'Too many failed sign-ins from this network — wait 15 minutes and try again' },
 }))
+// One-time codes: wrong guesses and re-sends, per address (each code also allows 5 tries only)
+app.use('/api/auth/verify-code', rateLimit({
+  ...shared('code'),
+  windowMs: 15 * 60 * 1000, max: 40, skipSuccessfulRequests: true,
+  message: { success: false, message: 'Too many wrong codes from this network — wait 15 minutes and try again' },
+}))
+app.use('/api/auth/resend-code', rateLimit({
+  ...shared('code-send'),
+  windowMs: 15 * 60 * 1000, max: 20,
+  message: { success: false, message: 'Too many codes asked for — wait 15 minutes and try again' },
+}))
 app.use(['/api/auth/forgot-password', '/api/auth/reset-password'], rateLimit({
   ...shared('reset'),
   windowMs: 15 * 60 * 1000, max: 10,
@@ -113,7 +125,7 @@ app.use('/api/auth/register', rateLimit({
   message: { success: false, message: 'Too many sign-ups from this network — try again later' },
 }))
 // Password, email and payout-account changes: a stolen session cannot guess the password
-app.use(['/api/auth/change-password', '/api/auth/change-email', '/api/agents/profile'], rateLimit({
+app.use(['/api/auth/change-password', '/api/auth/change-email', '/api/auth/change-phone', '/api/agents/profile'], rateLimit({
   ...shared('sensitive'),
   windowMs: 15 * 60 * 1000, max: 20,
   skip: (req) => req.method === 'GET',
@@ -152,6 +164,10 @@ app.get('/api/meta/payments', authenticate, async (_req, res, next) => {
     const c = await mpesa.config()
     res.json({ success: true, data: { paybill: c.source === 'console' ? c.shortcode : null, live: c.live, environment: c.environment, stk: !!c.passkey } })
   } catch (err) { next(err) }
+})
+// The agents' guide (the same one the welcome email carries)
+app.get('/api/meta/guide', authenticate, async (_req, res, next) => {
+  try { res.json({ success: true, data: await guide() }) } catch (err) { next(err) }
 })
 app.use('/api/auth', authRoutes)
 app.use('/api/agents', authenticate, requireAgentAccount, agentRoutes)

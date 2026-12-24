@@ -3,7 +3,7 @@ import { leases } from '@services/LeaseService'
 import { authenticate } from '@middleware/authenticate'
 import {
   listTenants, createTenant, getTenant,
-  updateTenant, deactivateTenant, importTenants
+  updateTenant, deactivateTenant, importTenants, sendPayDetails
 } from '@controllers/TenantController'
 
 const router = Router()
@@ -12,6 +12,7 @@ router.use(authenticate)
 router.get('/', listTenants)
 router.post('/', createTenant)
 router.post('/import', importTenants)
+router.post('/pay-details', sendPayDetails)
 router.get('/:id', getTenant)
 router.patch('/:id', updateTenant)
 router.delete('/:id', deactivateTenant)

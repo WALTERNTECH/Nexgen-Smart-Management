@@ -33,6 +33,14 @@ export async function getUnitStatus(req: Request, res: Response, next: NextFunct
   } catch (err) { next(err) }
 }
 
+/** PUT /api/units/property/:propertyId/meters — electricity meter numbers and token units */
+export async function saveMeters(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const data = await svc.saveMeters(req.user!.agentId!, req.params.propertyId, req.body?.units)
+    res.json({ success: true, data })
+  } catch (err) { next(err) }
+}
+
 /** PATCH /api/units/:id — update unit fields (rent amount, notes, floor) */
 export async function updateUnit(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {

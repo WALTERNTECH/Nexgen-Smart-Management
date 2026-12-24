@@ -10,6 +10,14 @@ import { AgentService } from '@services/AgentService'
 
 const svc = new AgentService()
 
+/** POST /api/agents/guide/email — the guide, to the signed-in agent's own address */
+export async function emailGuide(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const sentTo = await svc.emailGuide(req.user!.id)
+    res.json({ success: true, data: { sentTo } })
+  } catch (err) { next(err) }
+}
+
 /**
  * GET /api/agents/profile
  * Returns the authenticated agent's full profile.

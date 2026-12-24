@@ -172,7 +172,9 @@ export function OwnersPage() {
   const owners = useOwners()
   const [search, setSearch] = useState('')
   const [sort, setSort] = useState<'recent' | 'earliest' | 'name'>('recent')
-  const [edit, setEdit] = useState<Owner | null | 'new'>(null)
+  const [params, setParams] = useSearchParams()
+  const [edit, setEditing] = useState<Owner | null | 'new'>(params.get('add') === '1' ? 'new' : null)
+  const setEdit = (v: Owner | null | 'new') => { setEditing(v); if (params.get('add')) setParams({}, { replace: true }) }
   const list = useMemo(() => {
     const s = search.trim().toLowerCase()
     const rows = (owners.data ?? []).filter((o) => !s || `${o.full_name} ${o.phone} ${o.email ?? ''}`.toLowerCase().includes(s))

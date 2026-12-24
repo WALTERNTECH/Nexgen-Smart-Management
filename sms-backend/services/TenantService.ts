@@ -1,6 +1,9 @@
 import { Op, WhereOptions } from 'sequelize'
-import { Tenant, Unit, Property, Payment, Charge, ChargeType } from '@models/index'
-import { normalizeRef } from './payCode'
+import { Tenant, Unit, Property, Payment, Charge, ChargeType, Agent, UnitTypeGroup } from '@models/index'
+import { normalizeRef, accountFor } from './payCode'
+import { mpesa } from './MpesaService'
+import { NotificationService } from './NotificationService'
+import { redisGet, redisSet } from '@config/redis'
 import { nairobiDate } from '../jobs/time'
 import { pick } from './pick'
 import { UnitStatus } from '@models/Unit'
@@ -26,11 +29,15 @@ export interface CreateTenantDto {
   opening_balance?: number
   notice_date?: string | null
   planned_move_out?: string | null
+  /** Text the tenant the paybill and account number */
+  send_pay_details?: boolean
 }
 
 export interface TenantCreateResult {
   tenant: Tenant
   temporaryPassword: string
+  /** Whether the "how to pay" text went out (undefined: not asked for) */
+  payDetailsSent?: boolean
 }
 
 const isDate = (v: unknown) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v))
@@ -85,6 +92,8 @@ function cleanTenantInput(dto: Partial<CreateTenantDto>, creating: boolean): Rec
   }
   return out
 }
+
+const nairobiToday = () => { const d = nairobiDate(); return `${d.year}-${String(d.month).padStart(2, '0')}-${String(d.day).padStart(2, '0')}` }
 
 export class TenantService {
   private async assertAgentOwnsUnit(agentId: string, unitId: string): Promise<Unit> {
@@ -142,6 +151,58 @@ export class TenantService {
     return { rows: data, meta: { page, pageSize: paged ? pageSize : count, total: count } }
   }
 
+  /**
+   * Texts tenants the paybill, their own account number, the rent and due day
+   * (and their electricity meter when they buy tokens). One tenant, or a whole
+   * building: there, anyone texted in the last day is left out.
+   */
+  async sendPayDetails(agentId: string, target: { tenantId?: string; propertyId?: string }): Promise<{ sent: number; failed: number; skipped: number; remaining: number }> {
+    if (!target.tenantId && !target.propertyId) throw new AppError('Choose a tenant or a property', 400)
+    const config = await mpesa.config().catch(() => null)
+    const paybill = config?.source === 'console' ? config.shortcode : ''
+    if (!paybill) throw new AppError('The paybill is not switched on yet, so there is nothing to send', 400)
+    const list = await Tenant.findAll({
+      where: { is_active: true, ...(target.tenantId ? { id: target.tenantId } : {}) },
+      attributes: ['id', 'full_name', 'phone', 'unit_id'],
+      include: [{ model: Unit, as: 'unit', required: true, include: [
+        { model: UnitTypeGroup, as: 'unit_type_group', attributes: ['rent_amount'] },
+        { model: Property, as: 'property', required: true, where: { agent_id: agentId, ...(target.propertyId ? { id: target.propertyId } : {}) },
+          include: [{ model: Agent, as: 'agent', attributes: ['business_name'] }] },
+      ] }],
+      order: [['created_at', 'ASC']],
+    })
+    if (!list.length) throw new AppError(target.tenantId ? 'Tenant not found' : 'This property has no tenants yet', 404)
+    const due: Tenant[] = []
+    for (const t of list) if (!(await redisGet(`paydetails:${t.id}`))) due.push(t)
+    if (target.tenantId && !due.length) throw new AppError('These details were just sent to this tenant', 429)
+    const batch = due.slice(0, 120)
+    const sms = new NotificationService()
+    const result = { sent: 0, failed: 0, skipped: list.length - due.length, remaining: due.length - batch.length }
+    const queue = [...batch]
+    await Promise.all(Array.from({ length: Math.min(6, queue.length) }, async () => {
+      for (let t = queue.shift(); t; t = queue.shift()) {
+        const unit = t.unit as Unit
+        const p = unit.property as Property
+        const rent = (unit.unit_type_group as UnitTypeGroup | undefined)?.rent_amount ?? p.default_rent ?? 0
+        const token = p.electricity_billing === 'token' || unit.electricity_token
+        const text = `Dear ${t.full_name.trim().split(/\s+/)[0]}, pay your rent for ${unit.unit_number}, ${p.name} on M-Pesa: Paybill ${paybill}, Account ${accountFor(p.pay_code, unit.unit_number)}.`
+          + (rent > 0 ? ` Rent is KES ${rent.toLocaleString('en-KE')}, due by day ${p.rent_due_day ?? 5} of each month.` : '')
+          + (token && unit.electricity_meter ? ` Your electricity token meter is ${unit.electricity_meter}.` : '')
+          + ` ${(p.agent as Agent | undefined)?.business_name ?? ''}`.trimEnd()
+        try {
+          await sms.sendSms(t.phone, text)
+          await redisSet(`paydetails:${t.id}`, '1', target.tenantId ? 600 : 86400)
+          result.sent++
+        } catch (err) {
+          result.failed++
+          logger.warn(`Payment details not sent to tenant ${t.id}: ${(err as Error).message}`)
+        }
+      }
+    }))
+    if (target.tenantId && result.failed) throw new AppError('The SMS could not be sent. Check the phone number and try again.', 502)
+    return result
+  }
+
   async create(agentId: string, dto: CreateTenantDto): Promise<TenantCreateResult> {
     const unit = await this.assertAgentOwnsUnit(agentId, dto.unit_id)
     const values = cleanTenantInput(dto, true)
@@ -168,7 +229,12 @@ export class TenantService {
     const { year, month } = parseMonth()
     await billing.ensureCharges({ tenantId: tenant.id }, year, month).catch(err => logger.error('Initial billing failed', err))
     logger.info(`Tenant created — unit ${unit.id}, tenant ${tenant.id}`)
-    return { tenant, temporaryPassword }
+    // Asked for on the form; a failed text never undoes the move-in
+    let payDetailsSent: boolean | undefined
+    if (dto.send_pay_details === true) {
+      payDetailsSent = await this.sendPayDetails(agentId, { tenantId: tenant.id }).then(() => true, () => false)
+    }
+    return { tenant, temporaryPassword, payDetailsSent }
   }
 
   /**
@@ -275,7 +341,7 @@ export class TenantService {
     if (!tenant.is_active) throw new AppError('This tenant has already moved out', 400)
     const unit = tenant.unit as Unit
     const property = unit.property as Property
-    const moveOut = isDate(input.move_out_date) ? input.move_out_date! : new Date().toISOString().slice(0, 10)
+    const moveOut = isDate(input.move_out_date) ? input.move_out_date! : nairobiToday()
     const refund = Math.max(0, Math.round(Number(input.deposit_refunded ?? 0)) || 0)
     if (refund > (tenant.deposit_amount ?? 0) && tenant.deposit_amount > 0) throw new AppError('Refund is more than the deposit held', 400)
     await sequelize.transaction(async (transaction) => {

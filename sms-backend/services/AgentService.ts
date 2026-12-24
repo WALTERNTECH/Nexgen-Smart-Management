@@ -4,10 +4,13 @@ import { logger } from '@config/logger'
 import { requireKePhone } from './phone'
 import { bankByCode, checkPayoutAccount } from './banks'
 import { paymentEngine } from './PaymentEngine'
-import { AuthService } from './AuthService'
+import { AuthService, appUrl } from './AuthService'
 import { email } from './EmailService'
 import { NotificationService } from './NotificationService'
 import { env } from '@config/env'
+import { redisGet, redisSet } from '@config/redis'
+import { parseMonth } from './BillingService'
+import { guideSections } from './guide'
 
 export interface UpdateAgentDto {
   full_name?: string
@@ -139,11 +142,26 @@ export class AgentService {
     return agent.reload()
   }
 
+  /** The guide from the welcome email, sent again to the agent's own address. */
+  async emailGuide(userId: string): Promise<string> {
+    const user = await User.findByPk(userId, { attributes: ['id', 'email', 'full_name'] })
+    if (!user) throw new AppError('Account not found', 404)
+    if (await redisGet(`guide:${userId}`)) throw new AppError('The guide was just sent. Check your inbox and spam folder.', 429)
+    const sent = await email.send({
+      to: user.email, subject: `Your ${env.brand.name} guide`,
+      preheader: 'From your first property to the landlord’s statement.',
+      heading: `How to use ${env.brand.name}`,
+      lines: ['Follow the steps in order the first time. After that, use it to look things up.'],
+      sections: await guideSections(),
+      button: { label: 'Open your dashboard', url: appUrl('agent') },
+    })
+    if (!sent) throw new AppError('The email could not be sent right now. The guide is always here under Help.', 503)
+    await redisSet(`guide:${userId}`, '1', 120)
+    return user.email
+  }
+
   async stats(agentId: string, month?: string): Promise<object> {
-    const now = new Date()
-    const [year, mon] = month
-      ? month.split('-').map(Number)
-      : [now.getFullYear(), now.getMonth() + 1]
+    const { year, month: mon } = parseMonth(month)
 
     const [properties, payments] = await Promise.all([
       Property.findAll({
@@ -186,10 +204,7 @@ export class AgentService {
   }
 
   async commissionSummary(agentId: string, month?: string): Promise<object> {
-    const now = new Date()
-    const [year, mon] = month
-      ? month.split('-').map(Number)
-      : [now.getFullYear(), now.getMonth() + 1]
+    const { year, month: mon } = parseMonth(month)
 
     const payments = await Payment.findAll({
       where: { agent_id: agentId, month: mon, year, is_voided: false },

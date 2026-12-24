@@ -36,6 +36,8 @@ interface Stored {
 }
 
 const KEY = 'email'
+/** Tests on a *_test copy of the database can catch emails on this computer instead of sending them. */
+const RESEND = (/_test$/.test(process.env.DB_SCHEMA ?? '') && process.env.RESEND_API_URL) || 'https://api.resend.com'
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
 
 /** Addresses that must never get mail, e.g. the made-up ones tests use. */
@@ -56,6 +58,10 @@ export interface Mail {
   preheader?: string
   /** Large headline above the paragraphs */
   heading?: string
+  /** A one-time code, shown large under the paragraphs */
+  code?: string
+  /** Chapters of a guide: a numbered title, a sentence, then what to do */
+  sections?: Array<{ title: string; text: string; points: string[] }>
   /** Numbered steps after the paragraphs */
   steps?: Array<{ title: string; text: string }>
   /** Label / value rows, e.g. sign-up details */
@@ -154,7 +160,7 @@ export class EmailService {
 
   private async verify(s: Stored): Promise<void> {
     if (s.provider === 'resend') {
-      await axios.get('https://api.resend.com/domains', { headers: { Authorization: `Bearer ${open(s.apiKey)}` }, timeout: 10_000 })
+      await axios.get(`${RESEND}/domains`, { headers: { Authorization: `Bearer ${open(s.apiKey)}` }, timeout: 10_000 })
       return
     }
     await this.transport(s).verify()
@@ -190,6 +196,14 @@ export class EmailService {
       ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:6px 0 18px;border:1px solid #ecebe6;border-radius:12px;border-collapse:separate">${m.facts.map((fct, i) => `
 <tr><td style="padding:11px 14px;font-size:13px;color:#7a7d84;width:38%;${i ? 'border-top:1px solid #ecebe6;' : ''}">${escape(fct.label)}</td><td style="padding:11px 14px;font-size:14px;color:#0e1013;font-weight:600;${i ? 'border-top:1px solid #ecebe6;' : ''}">${escape(fct.value)}</td></tr>`).join('')}</table>`
       : ''
+    const code = m.code
+      ? `<div style="margin:6px 0 18px;padding:18px 12px;border-radius:14px;background:#f4f3ef;text-align:center;font-family:Consolas,Menlo,monospace;font-size:34px;font-weight:700;letter-spacing:.28em;color:#0e1013">${escape(m.code)}</div>`
+      : ''
+    const sections = (m.sections ?? []).map((sec, i) => `
+<div style="border-top:1px solid #ecebe6;margin:20px 0 0;padding:20px 0 0"><div style="font-size:12px;font-weight:700;letter-spacing:.08em;color:#b8912a">STEP ${i + 1}</div>
+<div style="font-size:18px;font-weight:700;color:#0e1013;margin:3px 0 6px">${escape(sec.title)}</div>
+<div style="font-size:14.5px;line-height:1.6;color:#3a3f47">${escape(sec.text)}</div>
+<ul style="margin:10px 0 0;padding:0 0 0 20px">${sec.points.map((pt) => `<li style="font-size:14px;line-height:1.55;color:#3a3f47;margin:0 0 6px">${escape(pt)}</li>`).join('')}</ul></div>`).join('')
     const btn = m.button
       ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:22px 0 8px"><tr><td style="border-radius:10px;background:#0e1013"><a href="${escape(m.button.url)}" style="display:inline-block;padding:13px 24px;font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;border-radius:10px">${escape(m.button.label)}</a></td></tr></table>`
       : ''
@@ -199,7 +213,7 @@ export class EmailService {
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f3ef"><tr><td align="center" style="padding:32px 14px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:580px">
 <tr><td style="padding:0 6px 18px;font-size:14px;font-weight:800;letter-spacing:.08em;color:#0e1013">FPESA <span style="color:#b8912a">MARKETSYNC</span></td></tr>
-<tr><td style="background:#ffffff;border-radius:18px;padding:34px 32px 28px;border:1px solid #ecebe6">${heading}${paras}${steps}${facts}${btn}${foot}</td></tr>
+<tr><td style="background:#ffffff;border-radius:18px;padding:34px 32px 28px;border:1px solid #ecebe6">${heading}${paras}${code}${steps}${facts}${btn}${sections}${foot}</td></tr>
 <tr><td style="padding:20px 6px 0;font-size:12px;line-height:1.6;color:#8a8d93">${escape(brand)} · Nairobi, Kenya<br>Property management, made seamless.</td></tr>
 </table></td></tr></table></body></html>`
   }
@@ -251,15 +265,17 @@ export class EmailService {
     const text = [
       ...(m.heading ? [m.heading] : []),
       ...m.lines,
+      ...(m.code ? [m.code] : []),
       ...(m.steps ?? []).map((st, i) => `${i + 1}. ${st.title} — ${st.text}`),
       ...(m.facts?.length ? [m.facts.map((f) => `${f.label}: ${f.value}`).join('\n')] : []),
       ...(m.button ? [`${m.button.label}: ${m.button.url}`] : []),
+      ...(m.sections ?? []).map((sec, i) => [`STEP ${i + 1}: ${sec.title.toUpperCase()}`, sec.text, ...sec.points.map((pt) => `- ${pt}`)].join('\n')),
       ...(m.footnote ? [m.footnote] : []),
       '', brand,
     ].join('\n\n')
     const html = this.html(m, brand)
     if (s.provider === 'resend') {
-      await axios.post('https://api.resend.com/emails', {
+      await axios.post(`${RESEND}/emails`, {
         from, to: [to], subject: m.subject, text, html, ...(s.replyTo ? { reply_to: s.replyTo } : {}),
       }, { headers: { Authorization: `Bearer ${open(s.apiKey)}` }, timeout: 15_000 })
       return

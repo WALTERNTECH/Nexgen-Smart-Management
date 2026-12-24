@@ -82,11 +82,16 @@ export class SettlementService {
       { status: 'unconfirmed', error: 'Safaricom has not answered for 3 hours — check the M-Pesa statement, then mark it paid or send it again' },
       { where: { status: 'processing', last_attempt_at: { [Op.lt]: new Date(Date.now() - 3 * 3600_000) } } },
     )
-    // Failed ones, with a growing pause (10 min, 20, 40 … up to 6 hours; 10 tries); held ones each run
-    const open = await PayoutBatch.findAll({ where: { [Op.or]: [{ status: 'failed', attempts: { [Op.lt]: 10 } }, { status: 'held' }, { status: 'ready' }] }, limit: 40 })
+    // Failed ones, with a growing pause, 10 tries; held ones each run. Those waiting on Safaricom
+    // (money in the wrong account, a role not given yet) have no limit: they go once it is fixed there
+    const { retryPause, waitingOnSafaricom } = await import('./PaymentEngine')
+    const open = await PayoutBatch.findAll({
+      where: { [Op.or]: [{ status: 'failed', attempts: { [Op.lt]: 10 } }, { status: 'failed', [Op.or]: waitingOnSafaricom('error') }, { status: 'held' }, { status: 'ready' }] },
+      order: [['last_attempt_at', 'ASC NULLS FIRST']], limit: 40,
+    })
     let retried = 0
     for (const b of open) {
-      const wait = b.status === 'failed' ? Math.min(10 * 60_000 * 2 ** Math.max(0, b.attempts - 1), 6 * 3600_000) : 0
+      const wait = b.status === 'failed' ? retryPause(b.attempts, b.error) : 0
       if (b.last_attempt_at && Date.now() - new Date(b.last_attempt_at).getTime() < wait - 30_000) continue
       await this.send(b.id)
       retried++

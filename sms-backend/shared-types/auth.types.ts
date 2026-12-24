@@ -32,6 +32,21 @@ export interface RegisterDto {
   payoutAccountName: string
 }
 
+/** The password was right (or the sign-up is complete): a code was sent and must be entered next. */
+export interface CodeRequired {
+  codeRequired: true
+  /** Stands for this attempt; sent back with the code */
+  ticket: string
+  /** Where the code went, partly hidden, e.g. "ja•••@agency.co.ke" */
+  sentTo: string
+  via: 'email' | 'sms'
+  /** A text can be sent instead when the email does not arrive */
+  canText: boolean
+  expiresInMinutes: number
+  /** Automated tests on a *_test database only */
+  devCode?: string
+}
+
 export interface LoginResult {
   accessToken: string
   refreshToken: string

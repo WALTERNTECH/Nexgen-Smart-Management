@@ -84,6 +84,29 @@ export async function redisGet(key: string): Promise<string | null> {
   return getRedis().get(key)
 }
 
+/**
+ * Adds one to a counter and returns the new count. The count starts over when
+ * it expires; `ttlSeconds` is set on the first hit only. One statement, so two
+ * requests at the same moment can never read the same count.
+ */
+export async function redisIncr(key: string, ttlSeconds: number): Promise<number> {
+  if (usePostgres) {
+    const rows = await sequelize.query<{ value: string }>(
+      `INSERT INTO ${KV} AS kv (key, value, expires_at)
+       VALUES (:key, '1', now() + make_interval(secs => :ttl))
+       ON CONFLICT (key) DO UPDATE SET
+         value = CASE WHEN kv.expires_at < now() THEN '1' ELSE (kv.value::int + 1)::text END,
+         expires_at = CASE WHEN kv.expires_at < now() THEN EXCLUDED.expires_at ELSE kv.expires_at END
+       RETURNING value`,
+      { replacements: { key, ttl: ttlSeconds }, type: QueryTypes.SELECT },
+    )
+    return Number(rows[0].value)
+  }
+  const n = await getRedis().incr(key)
+  if (n === 1) await getRedis().expire(key, ttlSeconds)
+  return n
+}
+
 export async function redisDel(key: string): Promise<void> {
   if (usePostgres) {
     await sequelize.query(`DELETE FROM ${KV} WHERE key = :key`, { replacements: { key } })

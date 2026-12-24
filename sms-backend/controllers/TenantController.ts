@@ -28,11 +28,12 @@ export async function listTenants(req: Request, res: Response, next: NextFunctio
  */
 export async function createTenant(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const { tenant, temporaryPassword } = await svc.create(req.user!.agentId!, req.body)
+    const { tenant, temporaryPassword, payDetailsSent } = await svc.create(req.user!.agentId!, req.body)
     res.status(201).json({
       success: true,
       data: tenant,
       temporaryPassword,
+      payDetailsSent,
       message: `Tenant created. Share this temporary password with them for mobile app login: ${temporaryPassword}`,
     })
   } catch (err) { next(err) }
@@ -43,6 +44,15 @@ export async function createTenant(req: Request, res: Response, next: NextFuncti
 export async function importTenants(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const data = await svc.importMany(req.user!.agentId!, req.body ?? {})
+    res.json({ success: true, data })
+  } catch (err) { next(err) }
+}
+
+/** POST /api/tenants/pay-details {tenantId | propertyId} — text the paybill and account number */
+export async function sendPayDetails(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const { tenantId, propertyId } = req.body ?? {}
+    const data = await svc.sendPayDetails(req.user!.agentId!, { tenantId: tenantId ? String(tenantId) : undefined, propertyId: propertyId ? String(propertyId) : undefined })
     res.json({ success: true, data })
   } catch (err) { next(err) }
 }

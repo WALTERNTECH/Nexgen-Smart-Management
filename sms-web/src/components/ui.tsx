@@ -250,9 +250,9 @@ export function MonthPicker({ value, onChange, max = thisMonth() }: { value: str
   )
 }
 
-export function Tabs<T extends string>({ value, onChange, items }: { value: T; onChange: (v: T) => void; items: Array<{ value: T; label: ReactNode }> }) {
+export function Tabs<T extends string>({ value, onChange, items, className }: { className?: string; value: T; onChange: (v: T) => void; items: Array<{ value: T; label: ReactNode }> }) {
   return (
-    <div className="inline-flex max-w-full gap-1 overflow-x-auto rounded-xl border border-ink-200 bg-white p-1 shadow-card">
+    <div className={cls('inline-flex max-w-full gap-1 overflow-x-auto rounded-xl border border-ink-200 bg-white p-1 shadow-card', className)}>
       {items.map((it) => (
         <button key={it.value} onClick={() => onChange(it.value)}
           className={cls('h-9 whitespace-nowrap rounded-lg px-3.5 text-[13.5px] font-semibold transition',

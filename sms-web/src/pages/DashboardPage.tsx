@@ -1,11 +1,11 @@
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { AlertTriangle, ArrowRight, Banknote, Building2, CalendarClock, CircleDollarSign, Landmark, LogOut, Plus, Smartphone, Users, Wallet } from 'lucide-react'
+import { AlertTriangle, ArrowRight, Banknote, Building2, CalendarClock, Check, CircleDollarSign, Landmark, LogOut, Plus, Smartphone, Users, Wallet } from 'lucide-react'
 import { errorMessage, get, getPaged } from '../lib/api'
 import type { Overview, Payment } from '../lib/types'
 import { usePayInfo, useProfile, useProperties } from '../lib/queries'
 import { useAuth } from '../lib/auth'
-import { date, dateTime, kes, MONTHS } from '../lib/format'
+import { cls, date, dateTime, kes, MONTHS } from '../lib/format'
 import { Badge, Button, Card, Empty, ErrorBox, Loading, Stat } from '../components/ui'
 import { InstallButton } from '../components/InstallButton'
 
@@ -30,6 +30,14 @@ export default function DashboardPage() {
   const rate = o.expected > 0 ? Math.min(100, Math.round((o.collected / o.expected) * 100)) : 0
   const needsPayout = profile.data && !profile.data.agent.payout_account
   const monthName = MONTHS[o.period.month - 1]
+  const setup = [
+    { title: 'Add the landlord', text: 'Name and phone', to: '/owners?add=1', done: o.owners > 0 },
+    { title: 'Add a property', text: 'Units, rent and billing', to: '/properties?add=1', done: o.units > 0 },
+    { title: 'Add your tenants', text: 'One by one or from a file', to: '/tenants', done: o.tenants > 0 },
+    { title: 'Collect the first rent', text: 'M-Pesa, cash or bank', to: '/rent', done: !!recent.data?.rows.length },
+  ]
+  const setupDone = recent.isLoading || setup.every((s) => s.done)
+  const nextStep = setup.findIndex((s) => !s.done)
 
   return (
     <div className="space-y-5 sm:space-y-6">
@@ -44,6 +52,20 @@ export default function DashboardPage() {
         </div>
       </div>
 
+      {!setupDone && (
+        <Card title="Get set up" action={<Link to="/help" className="text-[13px] font-semibold text-ink-700 hover:text-ink-900">Read the guide</Link>}>
+          <ol className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
+            {setup.map((s, i) => (
+              <li key={s.to}>
+                <Link to={s.to} className={cls('flex h-full items-start gap-3 rounded-xl border p-3.5 transition', s.done ? 'border-ink-100 bg-ink-50' : i === nextStep ? 'border-ink-900 bg-white' : 'border-ink-200 bg-white hover:border-ink-400')}>
+                  <span className={cls('num flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[12px] font-bold', s.done ? 'bg-ok-600 text-white' : i === nextStep ? 'bg-ink-900 text-white' : 'bg-ink-100 text-ink-600')}>{s.done ? <Check className="h-3.5 w-3.5" /> : i + 1}</span>
+                  <span className="min-w-0"><span className={cls('block text-[14px] font-semibold', s.done ? 'text-ink-500' : 'text-ink-900')}>{s.title}</span><span className="block text-[12.5px] text-ink-500">{s.done ? 'Done' : s.text}</span></span>
+                </Link>
+              </li>
+            ))}
+          </ol>
+        </Card>
+      )}
       {needsPayout && (
         <div className="flex flex-col gap-3 rounded-2xl border border-warn-600/25 bg-warn-50 p-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex gap-3 text-[14px] text-warn-700">

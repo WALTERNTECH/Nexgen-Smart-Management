@@ -43,6 +43,15 @@ export class Unit extends Model {
   @Column(DataType.ENUM(...Object.values(UnitStatus)))
   declare status: UnitStatus
 
+  /** The unit's electricity meter, as printed on it. Tenants on tokens buy against this number. */
+  @Column(DataType.STRING(20))
+  declare electricity_meter: string | null
+
+  /** This tenant buys tokens although the rest of the building is billed another way */
+  @Default(false)
+  @Column(DataType.BOOLEAN)
+  declare electricity_token: boolean
+
   @CreatedAt
   declare created_at: Date
 

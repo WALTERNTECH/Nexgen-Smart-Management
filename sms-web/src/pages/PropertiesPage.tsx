@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
-import { ArrowLeft, Building2, Copy, MapPin, Pencil, Plus, Trash2, UserRound } from 'lucide-react'
+import { ArrowLeft, Building2, Copy, MapPin, MessageSquareText, Pencil, Plus, Trash2, UserRound } from 'lucide-react'
 import { api, errorMessage, post } from '../lib/api'
 import type { Property, RentTier, Unit, Utility } from '../lib/types'
 import { useOwners, usePayInfo, useProperties, useProperty } from '../lib/queries'
@@ -92,15 +92,17 @@ const newTier = (i: number): TierRow => ({ name: i === 0 ? 'Bedsitter' : '', ren
 
 function BillingFields({ v, set }: { v: BillingValues; set: (k: keyof BillingValues, val: string) => void }) {
   const utility = (key: 'water' | 'electricity', label: string) => (
-    <div className="grid gap-3 rounded-xl border border-ink-200 p-3.5 sm:grid-cols-2">
+    <div className="grid gap-3 rounded-xl border border-ink-200 p-3.5 sm:grid-cols-[1.35fr_1fr]">
       <Field label={label}>
         <Select value={v[`${key}_billing`]} onChange={(e) => set(`${key}_billing`, e.target.value)}>
           <option value="none">Included in rent</option>
           <option value="flat">Fixed amount every month</option>
           <option value="metered">By meter reading</option>
+          {key === 'electricity' && <option value="token">Prepaid tokens, bought by the tenant</option>}
         </Select>
       </Field>
-      {v[`${key}_billing`] !== 'none' && (
+      {v[`${key}_billing`] === 'token' && <p className="self-center text-[13px] text-ink-600">Nothing is billed. Save each unit’s meter number under Water & electricity.</p>}
+      {['flat', 'metered'].includes(v[`${key}_billing`]) && (
         <Field label={v[`${key}_billing`] === 'flat' ? 'Monthly amount' : 'Price per unit'} hint={v[`${key}_billing`] === 'metered' ? (key === 'water' ? 'Per cubic metre (m³)' : 'Per kWh') : undefined}>
           <MoneyInput value={v[`${key}_rate`]} onChange={(val) => set(`${key}_rate`, val)} />
         </Field>
@@ -249,7 +251,18 @@ export function PropertyDetailPage() {
   const { id } = useParams()
   const q = useProperty(id)
   const pay = usePayInfo()
-  const [tab, setTab] = useState<'board' | 'units' | 'settings'>('board')
+  const [params] = useSearchParams()
+  const [tab, setTab] = useState<'board' | 'units' | 'settings'>(params.get('tab') === 'settings' ? 'settings' : 'board')
+  const [textAll, setTextAll] = useState(false)
+  const sendDetails = useMutation({
+    mutationFn: () => post<{ sent: number; failed: number; skipped: number; remaining: number }>('/api/tenants/pay-details', { propertyId: id }),
+    onSuccess: (r) => {
+      setTextAll(false)
+      const rest = [r.skipped && `${r.skipped} already told today`, r.failed && `${r.failed} failed`, r.remaining && `${r.remaining} left, press again to continue`].filter(Boolean).join(' · ')
+      toast.success(`Sent to ${plural(r.sent, 'tenant', 'tenants')}${rest ? ` · ${rest}` : ''}`, { duration: 7000 })
+    },
+    onError: (e) => { setTextAll(false); toast.error(errorMessage(e)) },
+  })
   if (q.isLoading) return <Loading />
   if (!q.data) {
     const notFound = (q.error as { response?: { status?: number } } | null)?.response?.status === 404
@@ -277,7 +290,12 @@ export function PropertyDetailPage() {
           <button onClick={copy} className="rounded-lg p-2 text-ink-300 hover:bg-white/10 hover:text-white" aria-label="Copy code"><Copy className="h-4 w-4" /></button>
         </div>
       </div>
-      <div className="mb-4"><Tabs value={tab} onChange={setTab} items={[{ value: 'board', label: 'Rent board' }, { value: 'units', label: 'Units & rent' }, { value: 'settings', label: 'Billing settings' }]} /></div>
+      <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <Tabs value={tab} onChange={setTab} items={[{ value: 'board', label: 'Rent board' }, { value: 'units', label: 'Units & rent' }, { value: 'settings', label: 'Billing settings' }]} />
+        {pay.data?.paybill && occupiedOf(p) > 0 && <Button size="sm" variant="secondary" icon={<MessageSquareText className="h-4 w-4" />} onClick={() => setTextAll(true)}>Text tenants how to pay</Button>}
+      </div>
+      <Confirm open={textAll} onClose={() => setTextAll(false)} onConfirm={() => sendDetails.mutate()} loading={sendDetails.isPending} confirmLabel="Send SMS"
+        title={`Text ${plural(occupiedOf(p), 'tenant', 'tenants')} how to pay?`} text="Each one gets an SMS with the paybill, their own account number, the rent and the day it is due. Anyone texted in the last day is left out." />
       {tab === 'board' && <RentBoard propertyId={p.id} />}
       {tab === 'units' && <UnitsTab property={p} />}
       {tab === 'settings' && <SettingsTab property={p} />}
@@ -287,7 +305,7 @@ export function PropertyDetailPage() {
 
 function UnitsTab({ property }: { property: Property }) {
   const qc = useQueryClient()
-  const refresh = () => { qc.invalidateQueries({ queryKey: ['property', property.id] }); qc.invalidateQueries({ queryKey: ['properties'] }); qc.invalidateQueries({ queryKey: ['board'] }) }
+  const refresh = () => { qc.invalidateQueries({ queryKey: ['property', property.id] }); for (const k of ['properties', 'board', 'overview', 'tenants', 'statement', 'tenant-months']) qc.invalidateQueries({ queryKey: [k] }) }
   const tiers = [...(property.unit_type_groups ?? [])].sort((a, b) => a.sort_order - b.sort_order)
   const units = property.units ?? []
   const [editRent, setEditRent] = useState<RentTier | null>(null)
@@ -393,7 +411,7 @@ function SettingsTab({ property }: { property: Property }) {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const save = useMutation({
     mutationFn: () => api.patch(`/api/properties/${property.id}`, { name: name.trim(), location: location.trim(), owner_id: ownerId, ...billingBody(billing) }),
-    onSuccess: () => { toast.success('Settings saved'); qc.invalidateQueries({ queryKey: ['property', property.id] }); qc.invalidateQueries({ queryKey: ['properties'] }); qc.invalidateQueries({ queryKey: ['board'] }) },
+    onSuccess: () => { for (const k of ['overview', 'tenants', 'statement', 'tenant-months', 'readings']) qc.invalidateQueries({ queryKey: [k] }); toast.success('Settings saved. This month’s bills use them too.'); qc.invalidateQueries({ queryKey: ['property', property.id] }); qc.invalidateQueries({ queryKey: ['properties'] }); qc.invalidateQueries({ queryKey: ['board'] }) },
     onError: (e) => toast.error(errorMessage(e)),
   })
   const remove = useMutation({

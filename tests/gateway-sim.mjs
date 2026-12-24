@@ -368,6 +368,32 @@ check(st.rows.find(r => r.conversation_id === x1b?.payout_ref)?.paybill === 'MPE
 await gw('POST', '/__test/payout-result', { conv: x1b?.payout_ref, code: 0 })
 check((await until(async () => { const x = await payment('X1'); return x?.payout_status === 'sent' ? x : null }))?.payout_status === 'sent', 'Safaricom confirms: paid to the phone')
 
+// ── 23b. Phone payout short in Utility: FPESA Markets moves it over and sends again ──
+await gw('POST', '/__test/mode', { move: 'ok' })
+await paybill('T1', 4000, acct)
+const tp0 = await until(async () => { const x = await payment('T1'); return x?.payout_status === 'processing' && x.payout_ref ? x : null })
+const sentB4 = (await state()).sent.b2b.length
+const refusal = { conv: tp0?.payout_ref, code: 1, desc: 'The balance is insufficient for the transaction.' }
+await gw('POST', '/__test/payout-result', refusal)
+st = await state()
+check(st.sent.moves.length === 1 && st.sent.moves[0].amount === tp0.agent_amount + 50, 'Working to Utility is asked for once, for the payout and its fee', st.sent.moves)
+check((await payment('T1')).payout_status === 'processing', 'meanwhile the payout is not failed')
+await gw('POST', '/__test/payout-result', refusal)
+check((await state()).sent.moves.length === 1, 'a repeated refusal moves nothing more')
+await gw('POST', '/__test/move-result', { code: 0 })
+await gw('POST', '/__test/move-result', { code: 0 })
+st = await until(async () => { const s = await state(); return s.sent.b2b.length > sentB4 ? s : null })
+check(st?.sent.b2b.length === sentB4 + 1 && st.sent.b2b.at(-1).phone === '254712345678', 'once moved, the payout is sent again by itself, one time', st?.sent.b2b.length)
+await gw('POST', '/__test/payout-result', { conv: st?.sent.b2b.at(-1).ConversationID, code: 0 })
+const tp1 = await until(async () => { const x = await payment('T1'); return x?.payout_status === 'sent' ? x : null })
+check(tp1?.payout_attempts === 1, 'and the agent is marked paid', { s: (await payment('T1')).payout_status, n: tp1?.payout_attempts })
+await gw('POST', '/__test/mode', { move: 'refuse' })
+await paybill('T2', 4100, acct)
+const tr0 = await until(async () => { const x = await payment('T2'); return x?.payout_status === 'processing' && x.payout_ref ? x : null })
+await gw('POST', '/__test/payout-result', { conv: tr0?.payout_ref, code: 1, desc: 'The balance is insufficient for the transaction.' })
+const tr1 = await until(async () => { const x = await payment('T2'); return x?.payout_status === 'failed' ? x : null })
+check(!!tr1, 'if the move is refused the payout fails as before, to be retried', (await payment('T2')).payout_status)
+
 // your 0.5% to your own phone
 await call('PUT', '/api/admin/platform/fees', { token: admin, body: { bank: 'mpesa', account: '0722000000', accountName: 'Owner', auto: false, minAmount: 10, currentPassword: adminPassword } })
 await M.FeeSweep.update({ status: 'sent' }, { where: { status: { [Op.in]: ['processing', 'unconfirmed'] } } })

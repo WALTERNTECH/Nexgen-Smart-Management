@@ -7,9 +7,9 @@ import { isNetworkFailure, newPaymentId, queuePayment, type PaymentBody } from '
 import { useAuth } from '../lib/auth'
 import { useOnline } from '../lib/offline'
 import type { Board, BoardUnit, Owner, Statement, Tenant } from '../lib/types'
-import { useProperties } from '../lib/queries'
+import { usePayInfo, useProperties } from '../lib/queries'
 import { cls, date, kes, localDigits, MONTHS, thisMonth, today } from '../lib/format'
-import { Button, Field, Input, Modal, MoneyInput, PhoneInput, Select, Textarea, phoneError, Loading } from './ui'
+import { Button, Check, Confirm, Field, Input, Modal, MoneyInput, PhoneInput, Select, Textarea, phoneError, Loading } from './ui'
 
 /** Invalidate everything that depends on payments or balances. */
 export function useRefreshMoney() {
@@ -231,10 +231,12 @@ export function TenantModal({ open, onClose, tenant, preset }: {
   const [f, setF] = useState<TenantForm>(blank)
   const [errors, setErrors] = useState<Partial<Record<keyof TenantForm, string>>>({})
   const [error, setError] = useState<string | null>(null)
+  const pay = usePayInfo()
+  const [textPay, setTextPay] = useState(true)
 
   useEffect(() => {
     if (!open) return
-    setErrors({}); setError(null)
+    setErrors({}); setError(null); setTextPay(true)
     if (tenant) {
       setF({
         propertyId: tenant.unit?.property?.id ?? '', unit_id: tenant.unit_id, full_name: tenant.full_name, phone: localDigits(tenant.phone),
@@ -260,10 +262,11 @@ export function TenantModal({ open, onClose, tenant, preset }: {
       }
       return editing
         ? api.patch(`/api/tenants/${tenant!.id}`, body)
-        : api.post('/api/tenants', { ...body, unit_id: f.unit_id, opening_balance: Number(f.opening_balance) || 0 })
+        : api.post<{ payDetailsSent?: boolean }>('/api/tenants', { ...body, unit_id: f.unit_id, opening_balance: Number(f.opening_balance) || 0, send_pay_details: !!pay.data?.paybill && textPay })
     },
-    onSuccess: () => {
+    onSuccess: (r) => {
       toast.success(editing ? 'Tenant updated' : 'Tenant added — rent is now billed monthly')
+      if (!editing && (r.data as { payDetailsSent?: boolean }).payDetailsSent === false) toast.error('The SMS with payment details did not go. Send it again from the tenant’s page.', { duration: 8000 })
       qc.invalidateQueries({ queryKey: ['properties'] }); qc.invalidateQueries({ queryKey: ['property'] })
       refresh(); onClose()
     },
@@ -338,6 +341,7 @@ export function TenantModal({ open, onClose, tenant, preset }: {
             <MoneyInput value={f.opening_balance} onChange={(v) => set('opening_balance', v)} />
           </Field>
         )}
+        {!editing && !!pay.data?.paybill && <Check checked={textPay} onChange={setTextPay} label="Text them how to pay: the paybill and their own account number." />}
         {error && <div className="rounded-xl bg-bad-50 px-3.5 py-2.5 text-[13.5px] text-bad-700">{error}</div>}
       </div>
     </Modal>
@@ -378,6 +382,7 @@ export function StatementModal({ open, onClose, tenantId }: { open: boolean; onC
   const refresh = useRefreshMoney()
   const q = useQuery({ queryKey: ['statement', tenantId], queryFn: () => get<Statement>(`/api/billing/statement/${tenantId}`), enabled: open && !!tenantId })
   const [adding, setAdding] = useState(false)
+  const [waiving, setWaiving] = useState<Statement['lines'][number] | null>(null)
   const [desc, setDesc] = useState('')
   const [amt, setAmt] = useState('')
   const add = useMutation({
@@ -387,8 +392,8 @@ export function StatementModal({ open, onClose, tenantId }: { open: boolean; onC
   })
   const waive = useMutation({
     mutationFn: (id: string) => post(`/api/billing/charges/${id}/waive`),
-    onSuccess: () => { toast.success('Charge waived'); refresh() },
-    onError: (e) => toast.error(errorMessage(e)),
+    onSuccess: () => { toast.success('Charge waived'); setWaiving(null); refresh() },
+    onError: (e) => { setWaiving(null); toast.error(errorMessage(e)) },
   })
   const s = q.data
   return (
@@ -421,7 +426,7 @@ export function StatementModal({ open, onClose, tenantId }: { open: boolean; onC
                     <td className="td num text-right">{l.debit ? kes(l.debit) : ''}</td>
                     <td className="td num text-right text-ok-700">{l.credit ? kes(l.credit) : ''}</td>
                     <td className="td num text-right font-semibold">{kes(l.balance)}</td>
-                    <td className="td w-10">{l.kind === 'charge' && l.debit > 0 && <button title="Waive" onClick={() => waive.mutate(l.id)} className="rounded-lg p-1.5 text-ink-400 hover:bg-ink-100 hover:text-bad-600"><Trash2 className="h-4 w-4" /></button>}</td>
+                    <td className="td w-10">{l.kind === 'charge' && l.debit > 0 && <button title="Waive" aria-label={`Waive ${l.description}`} onClick={() => setWaiving(l)} className="rounded-lg p-1.5 text-ink-400 hover:bg-ink-100 hover:text-bad-600"><Trash2 className="h-4 w-4" /></button>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -433,12 +438,15 @@ export function StatementModal({ open, onClose, tenantId }: { open: boolean; onC
                   <div className="shrink-0 text-right">
                     <div className={cls('num text-[13.5px] font-semibold', l.credit ? 'text-ok-700' : '')}>{l.credit ? `+${kes(l.credit)}` : kes(l.debit)}</div>
                     <div className="num text-[12px] text-ink-500">Bal {kes(l.balance)}</div>
+                    {l.kind === 'charge' && l.debit > 0 && <button onClick={() => setWaiving(l)} className="mt-1 py-1 text-[12.5px] font-semibold text-ink-600 underline underline-offset-2">Waive</button>}
                   </div>
                 </li>
               ))}
             </ul>
             {s.lines.length === 0 && <p className="p-6 text-center text-[14px] text-ink-500">No charges or payments yet.</p>}
           </div>
+          <Confirm open={!!waiving} onClose={() => setWaiving(null)} onConfirm={() => waiving && waive.mutate(waiving.id)} loading={waive.isPending} danger confirmLabel="Waive charge"
+            title={`Waive ${kes(waiving?.debit)}?`} text={`${waiving?.description ?? ''} comes off what ${s.tenant.full_name} owes. This cannot be undone.`} />
         </div>
       )}
     </Modal>

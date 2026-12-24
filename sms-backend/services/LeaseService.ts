@@ -170,7 +170,10 @@ export class LeaseService {
       term: end ? `for ${months} month${months === 1 ? '' : 's'}, until ${longDate(end)}` : 'month to month until ended by notice',
       notice: String(input.notice ?? '').trim().slice(0, 40) || 'one month’s',
       due_day: p.rent_due_day ?? 5, late_fee: p.late_fee ?? 0, service_charge: p.service_charge ?? 0,
-      water: utility(p.water_billing, p.water_rate, 'water'), electricity: utility(p.electricity_billing, p.electricity_rate, 'electricity'),
+      water: utility(p.water_billing, p.water_rate, 'water'),
+      electricity: p.electricity_billing === 'token' || c.unit.electricity_token
+        ? `prepaid: the Tenant buys their own tokens${c.unit.electricity_meter ? ` for meter number ${c.unit.electricity_meter}` : ''}`
+        : utility(p.electricity_billing, p.electricity_rate, 'electricity'),
       paybill: paybill || 'the FPESA paybill', account: accountFor(p.pay_code, c.unit.unit_number),
     }
   }

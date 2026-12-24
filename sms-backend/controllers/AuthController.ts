@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express'
 import { AuthService } from '@services/AuthService'
+import { LoginResult } from '@shared-types/auth.types'
 
 const svc = new AuthService()
 
@@ -7,7 +8,8 @@ export class AuthController {
   register = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const result = await svc.register(req.body)
-      res.status(201).json({ success: true, data: result })
+      if ('codeRequired' in result) { res.status(202).json({ success: true, data: result }); return }
+      this.signedIn(res, result, 201)
     } catch (err) { next(err) }
   }
 
@@ -15,12 +17,30 @@ export class AuthController {
     try {
       const { email, password } = req.body
       const result = await svc.login(email, password)
-      res.cookie('refreshToken', result.refreshToken, {
-        httpOnly: true, secure: process.env.NODE_ENV === 'production',
-        sameSite: 'strict', maxAge: 30 * 24 * 60 * 60 * 1000,
-      })
-      res.json({ success: true, data: { accessToken: result.accessToken, user: result.user } })
+      if ('codeRequired' in result) { res.json({ success: true, data: result }); return }
+      this.signedIn(res, result)
     } catch (err) { next(err) }
+  }
+
+  /** The emailed code: finishes a sign-in, a sign-up or an email change. */
+  verifyCode = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      this.signedIn(res, await svc.verifyCode(req.body?.ticket, req.body?.code))
+    } catch (err) { next(err) }
+  }
+
+  resendCode = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      res.json({ success: true, data: await svc.resendCode(req.body?.ticket, req.body?.text) })
+    } catch (err) { next(err) }
+  }
+
+  private signedIn(res: Response, result: LoginResult, status = 200): void {
+    res.cookie('refreshToken', result.refreshToken, {
+      httpOnly: true, secure: process.env.NODE_ENV === 'production',
+      sameSite: 'strict', maxAge: 30 * 24 * 60 * 60 * 1000,
+    })
+    res.status(status).json({ success: true, data: { accessToken: result.accessToken, user: result.user } })
   }
 
   refresh = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
@@ -72,7 +92,13 @@ export class AuthController {
   changeEmail = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const data = await svc.changeEmail(req.user!.id, req.body?.password, req.body?.email)
-      res.json({ success: true, message: 'Email changed', data })
+      res.json({ success: true, message: 'codeRequired' in data ? 'Enter the code we sent to the new address' : 'Email changed', data })
+    } catch (err) { next(err) }
+  }
+
+  changePhone = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      res.json({ success: true, data: await svc.changePhone(req.user!.id, req.body?.password, req.body?.phone) })
     } catch (err) { next(err) }
   }
 }
