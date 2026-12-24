@@ -19,7 +19,7 @@ function useWhitePage() {
   }, [])
 }
 
-function AuthShell({ children, wide }: { children: ReactNode; wide?: boolean }) {
+export function AuthShell({ children, wide }: { children: ReactNode; wide?: boolean }) {
   useWhitePage()
   return (
     <div className="flex min-h-dvh flex-col bg-white">
@@ -36,7 +36,7 @@ function AuthShell({ children, wide }: { children: ReactNode; wide?: boolean }) 
   )
 }
 
-function PasswordInput({ value, onChange, autoComplete, invalid, id }: {
+export function PasswordInput({ value, onChange, autoComplete, invalid, id }: {
   value: string; onChange: (v: string) => void; autoComplete: string; invalid?: boolean; id?: string
 }) {
   const [show, setShow] = useState(false)
@@ -117,6 +117,7 @@ export function LoginPage() {
       </form>
       <div className="mt-6 border-t border-ink-100 pt-5 text-center text-[14px] text-ink-600">
         New agent? <Link to="/register" className="font-semibold text-ink-900 underline decoration-gold-400 decoration-2 underline-offset-4">Create an account</Link>
+        <div className="mt-2.5">Own the building? <Link to="/owner/login" className="font-semibold text-ink-900 underline decoration-gold-400 decoration-2 underline-offset-4">Owner sign in</Link></div>
       </div>
     </AuthShell>
   )
@@ -414,7 +415,7 @@ export function RegisterPage() {
 
             <div className="flex gap-2.5 rounded-xl bg-gold-50 px-3.5 py-3 text-[13px] leading-relaxed text-gold-700">
               <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>Each payment is recorded against the tenant, a 0.5% platform fee is kept, and the rest is paid to this account.</span>
+              <span>Each payment is recorded against the tenant and paid to this account, less the charges in the terms.</span>
             </div>
             <Check checked={confirm} onChange={setConfirm} label="This account belongs to me or my business and the details are correct." />
             <p className="text-[13px] text-ink-500">By creating an account you accept the <a className="font-semibold text-ink-900 underline" href="/terms" target="_blank" rel="noreferrer">terms</a> and <a className="font-semibold text-ink-900 underline" href="/privacy" target="_blank" rel="noreferrer">privacy notice</a>.</p>

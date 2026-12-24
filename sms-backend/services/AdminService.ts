@@ -417,7 +417,7 @@ export class AdminService {
       propertyCount: o.properties?.length ?? 0,
       properties: o.properties?.map((p: any) => ({ id: p.id, name: p.name })) ?? [],
       joinedAt: o.created_at,
-      hasPortalAccess: !!o.password_hash,
+      hasPortalAccess: !!o.password_hash && !o.must_change_password,
     }))
   }
 

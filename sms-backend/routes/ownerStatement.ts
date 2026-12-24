@@ -82,8 +82,7 @@ export async function ownerStatementPage(req: Request, res: Response): Promise<v
       <h2>Summary</h2>
       <div><span>Expected this month</span><span>${kes(f.totalExpected)}</span></div>
       <div><span>Collected</span><span>${kes(f.totalCollected)}</span></div>
-      <div><span>Platform fee</span><span>− ${kes(f.platformFeeTotal)}</span></div>
-      <div><span>Management fee (${f.agentFeePercent}%)</span><span>− ${kes(f.agentFeeAmount)}</span></div>
+      <div><span>Fees and charges</span><span>− ${kes(f.platformFeeTotal + f.agentFeeAmount)}</span></div>
       <div><span>Expenses & repairs</span><span>− ${kes(f.maintenanceTotal)}</span></div>
       <div class="net"><span>Net to you</span><span>${kes(f.netToOwner)}</span></div>
       <div><span>Outstanding tenant balances</span><span>${kes(f.arrears)}</span></div>

@@ -64,7 +64,7 @@ export function Showcase() {
             <Phone className="sh-phone">{VIEWS.map((x, i) => (loaded || i === 0) && <Shot key={x.id} phone name={`${x.id}-m`} on={i === at} alt={`${x.tab} on a phone`} />)}</Phone>
           </div>
         </div>
-        <p className="mt-8 text-center text-[13px] text-white/85">Sample agency. Names and figures are made up.</p>
+        <p className="mt-8 text-center text-[13px] text-white/85">Sample agency</p>
       </div>
     </section>
   )

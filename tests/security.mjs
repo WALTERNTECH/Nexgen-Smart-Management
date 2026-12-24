@@ -70,7 +70,7 @@ await conf(wrongUnitId, 300, `${code}Z99`)
   const pays = (await call('GET', '/api/payments', { token: tA }))?.data ?? []
   const rent = pays.find((p) => p.mpesa_receipt === rentId)
   check(rent && rent.unit_id === a20?.id && rent.gross_amount === 20000, 'rent with the pay code + unit lands on A20')
-  check(rent && rent.platform_fee === 100 && rent.agent_amount === 19900, `0.5% kept, rest to the agent (${rent?.platform_fee}/${rent?.agent_amount})`)
+  check(rent?.agent_amount === 19900 && !('platform_fee' in rent), `0.5% kept, rest to the agent (${rent?.agent_amount})`)
   check(!pays.some((p) => p.mpesa_receipt === foreignId), 'another business’s payment is not the agent’s')
   const foreign = (await call('GET', '/api/admin/platform/foreign', { token: admin }))?.data ?? []
   const f = foreign.filter((r) => r.trans_id === foreignId)

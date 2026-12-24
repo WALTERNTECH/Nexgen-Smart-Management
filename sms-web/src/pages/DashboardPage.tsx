@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { AlertTriangle, ArrowRight, Banknote, Building2, CalendarClock, Check, CircleDollarSign, Landmark, LogOut, Plus, Smartphone, Users, Wallet } from 'lucide-react'
+import { AlertTriangle, ArrowRight, Banknote, Building2, CalendarClock, Check, DoorOpen, Landmark, LogOut, Plus, Smartphone, Users, Wallet } from 'lucide-react'
 import { errorMessage, get, getPaged } from '../lib/api'
 import type { Overview, Payment } from '../lib/types'
 import { usePayInfo, useProfile, useProperties } from '../lib/queries'
@@ -112,7 +112,7 @@ export default function DashboardPage() {
       <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
         <Stat label="Tenants paid" value={`${o.tenants_paid}/${o.tenants}`} hint={o.tenants_partial ? `${o.tenants_partial} part paid` : 'This month'} tone="ok" icon={<Users className="h-4 w-4" />} />
         <Stat label="Occupancy" value={`${o.units ? Math.round((o.occupied / o.units) * 100) : 0}%`} hint={`${o.occupied} of ${o.units} units`} icon={<Building2 className="h-4 w-4" />} />
-        <Stat label="Platform fee" value={kes(o.fees)} hint="0.5% of collections" icon={<CircleDollarSign className="h-4 w-4" />} />
+        <Stat label="Vacant units" value={String(Math.max(o.units - o.occupied, 0))} hint={o.units > o.occupied ? 'Ready to let' : 'Every unit is let'} icon={<DoorOpen className="h-4 w-4" />} />
         <Stat label="Expenses" value={kes(o.expenses)} hint="Repairs this month" icon={<Wallet className="h-4 w-4" />} />
       </div>
 

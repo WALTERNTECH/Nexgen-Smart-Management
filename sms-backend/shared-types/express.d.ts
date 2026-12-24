@@ -12,9 +12,7 @@ declare global {
       tenant?: {
         tenantId: string
       }
-      owner?: {
-        ownerId: string
-      }
+      owner?: import('../models/Owner').Owner
     }
   }
 }

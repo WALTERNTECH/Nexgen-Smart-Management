@@ -6,6 +6,8 @@ export interface GuideStep { id: string; title: string; text: string; points: st
 export interface Owner {
   id: string; full_name: string; phone: string; email?: string | null; mpesa_number?: string | null
   created_at: string; properties?: Array<{ id: string; name: string }>
+  /** True until the landlord has opened their portal link and chosen a password */
+  must_change_password?: boolean; last_login_at?: string | null
 }
 
 export interface RentTier { id: string; name: string; rent_amount: number; sort_order: number }
@@ -51,7 +53,7 @@ export interface Paged<T> { rows: T[]; meta: { page: number; pageSize: number; t
 export type PayoutStatus = 'none' | 'pending' | 'processing' | 'sent' | 'failed' | 'held'
 export interface Payment {
   id: string; unit_id: string; tenant_id: string | null; property_id: string
-  gross_amount: number; platform_fee: number; agent_amount: number; month: number; year: number
+  gross_amount: number; agent_amount: number; month: number; year: number
   payment_method: 'paybill' | 'mpesa_stk' | 'cash' | 'bank' | 'kopokopo'
   mpesa_receipt: string | null; payer_phone: string | null; payer_name: string | null; notes: string | null
   payout_status: PayoutStatus; payout_receipt: string | null; payout_error: string | null
@@ -95,7 +97,7 @@ export interface AgentProfile {
     id: string; business_name: string; office_location: string | null; id_number: string | null; kra_pin: string | null
     payout_bank: string | null; payout_paybill: string | null; payout_account: string | null; payout_account_name: string | null
     reminder_schedule: { day1: number; day2: number; day3: number; before?: number; channels: string[] }
-    reminder_template_sms: string | null; reminder_template_partial: string | null; agent_fee_percent: number; platform_fee_percent: number; report_auto_send_day: number
+    reminder_template_sms: string | null; reminder_template_partial: string | null; agent_fee_percent: number; report_auto_send_day: number
   }
 }
 
@@ -104,7 +106,7 @@ export interface PayInfo { paybill: string; live: boolean; environment: string; 
 
 export interface Report {
   id: string; property_id: string; month: number; year: number
-  total_expected: number; total_collected: number; platform_fee_total: number; agent_fee_amount: number
+  total_expected: number; total_collected: number; fees_total: number
   maintenance_total: number; net_to_owner: number; collection_rate: number
   owner_token: string | null; sent_at: string | null; created_at: string; updated_at: string
   property?: { id: string; name: string; location: string }

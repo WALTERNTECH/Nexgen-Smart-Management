@@ -112,11 +112,11 @@ const cash = (await call('POST', '/api/payments/manual', { token: t, body: { uni
   const v = await call('PATCH', `/api/payments/${first?.id}/void`, { token: t, body: { reason: 'test entry' } })
   check(v?.data?.is_voided === true, 'offline test payment voided')
 }
-check(cash?.platform_fee === 0 && cash?.agent_amount === 3000, `cash payment carries no platform fee (fee ${cash?.platform_fee})`)
+check(cash?.agent_amount === 3000, `cash payment carries no platform fee (${cash?.agent_amount})`)
 {
   const pays = (await call('GET', `/api/payments?month=${monthStr}`, { token: t }))?.data ?? []
   const pb = pays.find(p => p.mpesa_receipt === `FT${run}A`)
-  check(pb?.platform_fee === 300 && pb?.agent_amount === 59700, `paybill payment keeps 0.5% (fee ${pb?.platform_fee})`)
+  check(pb?.agent_amount === 59700 && !('platform_fee' in pb), `paybill payment keeps 0.5%, and the agent is not shown the fee (${pb?.agent_amount})`)
 }
 
 // ── Deposit billed to the tenant's account ──────────────────────────────────
@@ -233,7 +233,7 @@ await call('PATCH', `/api/tenants/${C?.id}`, { token: t, body: { notice_date: na
 {
   const o = (await call('GET', '/api/billing/overview', { token: t }))?.data
   check(o?.moving_out?.some(x => x.id === C?.id), 'dashboard lists tenants who gave notice')
-  check(o?.fees === 320 && o?.tenants_partial >= 1, `dashboard fees: 0.5% of the two paybill payments, none on cash (${o?.fees})`)
+  check(!!o && !('fees' in o) && o.tenants_partial >= 1, 'the dashboard shows the month without the platform fee')
 }
 
 // ── Import tenants from a spreadsheet ───────────────────────────────────────

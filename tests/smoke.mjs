@@ -73,7 +73,7 @@ await call('PATCH', '/api/agents/profile', { token: t, body: { business_name: 'S
 {
   const p = await call('GET', '/api/agents/profile', { token: t })
   const a = p?.data?.agent ?? p?.data
-  check(Number(a?.platform_fee_percent) > 0 && a?.business_name === 'Smoke Lettings Ltd', 'platform fee not editable by the agent')
+  check(!!a && !('platform_fee_percent' in a) && a.business_name === 'Smoke Lettings Ltd', 'the agent does not see the platform fee percent')
 }
 await call('PATCH', '/api/agents/profile', { token: t, body: { phone: 'not-a-phone' }, expect: 400 })
 await call('GET', '/api/meta/banks', { token: t })
@@ -139,7 +139,7 @@ const pays = await call('GET', `/api/payments?month=${monthStr}`, { token: t })
 const paid = (pays?.data ?? []).filter(p => p.mpesa_receipt === transId)
 check(paid.length === 1, 'duplicate confirmation recorded once')
 const p1 = paid[0]
-check(p1 && p1.platform_fee === Math.floor(16500 * 0.005) && p1.agent_amount === 16500 - p1.platform_fee, `0.5% fee split (fee ${p1?.platform_fee}, agent ${p1?.agent_amount})`)
+check(p1?.agent_amount === 16500 - Math.floor(16500 * 0.005) && !('platform_fee' in p1), `0.5% fee split, not editable by the agent (agent ${p1?.agent_amount})`)
 check(p1 && ['held', 'processing', 'pending', 'sent'].includes(p1.payout_status), `payout queued (${p1?.payout_status}${p1?.payout_error ? ': ' + p1.payout_error : ''})`)
 check(pays?.meta?.total >= 1, 'payments list has meta')
 await call('PATCH', `/api/payments/${p1?.id}/void`, { token: t, body: { reason: 'smoke' }, expect: 400 }) // paybill money can't be voided by the agent

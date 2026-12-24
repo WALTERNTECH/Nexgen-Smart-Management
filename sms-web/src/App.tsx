@@ -33,6 +33,7 @@ const Guide = lazy(() => import('./pages/GuidePage').then((m) => ({ default: m.G
 
 const Landing = lazy(() => import('./pages/LandingPage').then((m) => ({ default: m.LandingPage })))
 const Privacy = lazy(() => import('./pages/LegalPages').then((m) => ({ default: m.PrivacyPage })))
+const Owner = lazy(() => import('./pages/OwnerPortal').then((m) => ({ default: m.OwnerPortal })))
 const Terms = lazy(() => import('./pages/LegalPages').then((m) => ({ default: m.TermsPage })))
 
 /** Visitors get the website at the front door; agents, and anyone who installed
@@ -43,6 +44,8 @@ function Front() {
   useEffect(() => { if (signedIn) whenIdle(warm) }, [signedIn])
   const installed = window.matchMedia('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone === true
   if (pathname === '/' && !signedIn && !installed) return <Suspense fallback={<div className="min-h-dvh bg-ink-950" />}><Landing /></Suspense>
+  // A landlord who installed the app opens their own portal
+  if (!signedIn && installed && localStorage.getItem('sms_owner_token')) return <Navigate to="/owner" replace />
   return <AppLayout />
 }
 
@@ -61,7 +64,7 @@ const queryClient = new QueryClient({
   },
 })
 
-const NOT_SAVED = new Set(['lease-preview', 'tenant-pick', 'reminder-preview', 'lease-default'])
+const NOT_SAVED = new Set(['owner-portal', 'lease-preview', 'tenant-pick', 'reminder-preview', 'lease-default'])
 
 keepStorage()
 
@@ -89,6 +92,7 @@ export default function App() {
             <Route path="/forgot-password" element={<ForgotPasswordPage />} />
             <Route path="/privacy" element={<Privacy />} />
             <Route path="/terms" element={<Terms />} />
+            <Route path="/owner/*" element={<Owner />} />
             <Route element={<Front />}>
               <Route path="/" element={<DashboardPage />} />
               <Route path="/rent" element={<Rent />} />

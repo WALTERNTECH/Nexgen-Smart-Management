@@ -49,13 +49,13 @@ export class ReportService {
   }
 
   /** All figures for one property and month, from the live records. */
-  async build(agentId: string, propertyId: string, year: number, month: number): Promise<ReportData> {
+  async build(agentId: string, propertyId: string, year: number, month: number, ready?: Awaited<ReturnType<typeof billing.board>>): Promise<ReportData> {
     const agent = await Agent.findByPk(agentId, { include: [{ model: User, as: 'user', attributes: ['email', 'phone'] }] })
     if (!agent) throw new AppError('Agent not found', 404)
     const property = await Property.findOne({ where: { id: propertyId, agent_id: agentId }, include: [{ model: Owner, as: 'owner' }] })
     if (!property) throw new AppError('Property not found', 404)
 
-    const board = await billing.board(agentId, propertyId, `${year}-${month}`)
+    const board = ready ?? await billing.board(agentId, propertyId, `${year}-${month}`)
     const payments = await Payment.findAll({
       where: { property_id: propertyId, month, year, is_voided: false },
       include: [
@@ -170,7 +170,7 @@ export class ReportService {
         facts: [
           { label: 'Rent expected', value: kes(fresh.total_expected) },
           { label: 'Collected', value: kes(fresh.total_collected) },
-          { label: 'Fees', value: kes(fresh.platform_fee_total + fresh.agent_fee_amount) },
+          { label: 'Fees and charges', value: kes(fresh.platform_fee_total + fresh.agent_fee_amount) },
           { label: 'Expenses & repairs', value: kes(fresh.maintenance_total) },
           { label: 'Net to you', value: kes(fresh.net_to_owner) },
         ],
@@ -241,8 +241,7 @@ export function renderStatementPdf(d: ReportData): Promise<Buffer> {
       ['Expected this month', kes(f.totalExpected)],
       ['Collected', kes(f.totalCollected)],
       ['Collection rate', `${f.collectionRate}%`],
-      ['Platform fee (0.5%)', `− ${kes(f.platformFeeTotal)}`],
-      [`Management fee (${f.agentFeePercent}%)`, `− ${kes(f.agentFeeAmount)}`],
+      ['Fees and charges', `− ${kes(f.platformFeeTotal + f.agentFeeAmount)}`],
       ['Expenses & repairs', `− ${kes(f.maintenanceTotal)}`],
       ['Net to owner', kes(f.netToOwner), true],
       ['Outstanding tenant balances', kes(f.arrears)],

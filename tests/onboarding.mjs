@@ -3,15 +3,16 @@
 // that wait for Safaricom. Emails are caught on this machine (nothing is sent),
 // test phone numbers are suppressed, and it runs on a *_test schema only:
 //   node .local/run-local.mjs sync nexgen_sms_signin_test
-//   node .local/run-local.mjs sim  nexgen_sms_signin_test tests/onboarding.mjs [signin|tokens|prices|texts|links|mail]
+//   node .local/run-local.mjs sim  nexgen_sms_signin_test tests/onboarding.mjs [signin|tokens|prices|texts|links|mail|owner]
 // Each part stands alone, so they can run side by side; no part runs them all.
 import http from 'http'
+import crypto from 'crypto'
 import path from 'path'
 import { createRequire } from 'module'
 import { fileURLToPath } from 'url'
 
 if (!/_test$/.test(process.env.DB_SCHEMA ?? '')) throw new Error('Run on a *_test schema only')
-const PARTS = ['signin', 'tokens', 'prices', 'texts', 'links', 'mail']
+const PARTS = ['signin', 'tokens', 'prices', 'texts', 'links', 'mail', 'owner']
 const only = process.argv[5]
 if (only && !PARTS.includes(only)) throw new Error('Part is one of ' + PARTS.join(', '))
 const part = (name) => !only || only === name
@@ -158,6 +159,7 @@ const mk = async (name, extra) => {
 const unit = (p, n) => p.units.find((u) => u.unit_number === n)
 const tenant = (p, n, phone, x = {}) => call('POST', '/api/tenants', { token, body: { unit_id: unit(p, n).id, full_name: `Tenant ${n}`, phone, lease_start: new Date().toISOString().slice(0, 10), deposit_amount: 10000, deposit_paid: true, ...x } })
 const board = async (p) => (await call('GET', `/api/billing/board/${p.id}`, { token })).data
+const nairobi = () => { const [year, month] = new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Nairobi' }).split('-').map(Number); return { year, month } }
 const row = async (p, n) => (await board(p))?.units.find((u) => u.unit_number === n)
 const put = (p, units) => call('PUT', `/api/units/property/${p.id}/meters`, { token, body: { units } })
 const tokenCourt = async () => (await mk('Token Court', { water_billing: 'flat', water_rate: 300, electricity_billing: 'token' })).data
@@ -347,6 +349,79 @@ const old = await call('PATCH', '/api/agents/profile', { token, body: { reminder
 const kept = (await M.Agent.findByPk(agentId)).reminder_schedule
 check(set.status === 200 && old.status === 200 && kept.before === 3 && kept.day1 === 2, 'the setting is saved, and an older app does not wipe it', [set.json?.message, old.json?.message, kept])
 Object.assign(mpesa, { config: conf, stkPush, stkQuery }); NotificationService.prototype.sendSms = sms
+}
+
+// ── The owner portal: private link, isolation, and the agent's own figures ──
+if (part('owner')) {
+const { NotificationService } = req('./services/NotificationService')
+const sms = NotificationService.prototype.sendSms, sent = []
+NotificationService.prototype.sendSms = async (to, m) => { sent.push({ to, m }); return { messageId: 't', status: 'Success' } }
+const O = '/api/owner-auth', mail = owner.email, pw = 'Landlord!2345'
+const phone = `+25471${run.replace(/\D/g, '').slice(-7)}`
+await call('PATCH', `/api/owners/${owner.id}`, { token, body: { phone } })
+const home = (await mk('Owner Court')).data
+const second = (await call('POST', '/api/owners', { token, body: { full_name: 'Other Lord', phone: '+254700000048' } })).data
+const theirs = (await call('POST', '/api/properties', { token, body: { owner_id: second.id, name: 'Not Yours', location: 'Ruaka', rent_due_day: 5 } })).data
+const t1 = (await tenant(home, 'A1', '+254700000049')).data
+check(!!home && !!t1 && !('temporaryPassword' in (owner ?? {})), 'a building with a tenant; no password is ever shown to the agent')
+check((await call('POST', `${O}/login`, { body: { phone, password: 'anything1' } })).status === 401, 'nobody can sign in before they are invited')
+
+const inv = (await call('POST', `/api/owners/${owner.id}/invite`, { token })).data
+const jt = inv?.link.split('/owner/join/')[1]
+check(!!jt && inv.sent.email && inv.sent.sms && sent.at(-1).m.includes(inv.link) && mailTo(mail, /rent as it comes in/)?.html.includes('/owner/join/'), 'the invite goes by email and SMS, and to the agent', inv?.sent)
+const otherAgent = await call('POST', `/api/owners/${crypto.randomUUID()}/invite`, { token })
+check(otherAgent.status === 404, 'an agent can only invite their own landlords')
+const info = await call('POST', `${O}/link`, { body: { token: jt } })
+check(info.data?.fullName === 'Land Lord' && info.data.phone === phone, 'the link greets the landlord by name')
+check((await call('POST', `${O}/join`, { body: { token: jt, password: 'short' } })).status === 400 && (await call('POST', `${O}/join`, { body: { token: jt, password: '12345678' } })).status === 400, 'weak passwords are refused')
+const joined = await call('POST', `${O}/join`, { body: { token: jt, password: pw } })
+let ot = joined.data?.accessToken
+check(!!ot && !/password|hash/i.test(JSON.stringify(joined.data.owner)), 'they choose a password and are in', joined.json)
+check((await call('POST', `${O}/join`, { body: { token: jt, password: 'Another!234' } })).status === 410, 'the link works once')
+check((await call('GET', `${O}/live`, { token })).status === 401 && (await call('GET', '/api/properties', { token: ot })).status === 401, 'an agent session cannot open the portal, nor a landlord session the agent app')
+
+const live = async (since) => (await call('GET', `${O}/live${since ? `?since=${since}` : ''}`, { token: ot })).data
+const l0 = await live()
+check(l0?.properties.length === 1 && l0.properties[0].name === 'Owner Court' && !JSON.stringify(l0).includes('Not Yours'), 'they see their own building and nobody else’s', l0?.properties)
+const v1 = (await live(l0.version)); const at = v1.unchanged ? l0.version : v1.version
+check((await live(at)).unchanged === true, 'with nothing new the answer says only that')
+let paidAt = 0
+const pay = await call('POST', '/api/payments/manual', { token, body: { unit_id: unit(home, 'A1').id, tenant_id: t1.id, gross_amount: 6000, month: nairobi().month, year: nairobi().year, payment_method: 'cash' } })
+paidAt = Date.now(); const l1 = await live(at)
+check(pay.status === 201 && !l1.unchanged && l1.totals.collected === 6000 && l1.latest[0]?.amount === 6000 && l1.latest[0].unit === 'A1', `a payment is on the landlord’s screen at the next look (${Date.now() - paidAt} ms)`, l1.totals)
+await sequelize.query(`UPDATE "${DB_SCHEMA}".payments SET platform_fee = 30, agent_amount = 5970, updated_at = now() WHERE id = :id`, { replacements: { id: pay.data.id } })
+const same = async (label) => {
+  const b = await board(home), l = await live(), d = (await call('GET', `${O}/properties/${home.id}`, { token: ot })).data
+  const keys = Object.keys(b.summary)
+  check(keys.every((k) => l.properties[0][k] === b.summary[k] && d.summary[k] === b.summary[k]) && b.units.every((u, i) => d.units[i].paid === u.amount_paid && d.units[i].balance === u.balance && d.units[i].status === u.status), label, [b.summary, l.properties[0]])
+  return d
+}
+const d1 = await same('landlord and agent see the same figures, unit by unit')
+check(d1.money.net === d1.money.collected - d1.money.fees - d1.money.expenses && d1.money.fees === 630, 'the money adds up down to what is theirs', d1.money)
+check((await call('GET', `${O}/properties/${theirs.id}`, { token: ot })).status === 404 && (await call('GET', `${O}/properties/x`, { token: ot })).status === 404, 'another landlord’s building does not open')
+await call('PATCH', `/api/payments/${pay.data.id}/void`, { token, body: { reason: 'typed twice' } })
+const d2 = await same('and still the same after the agent voids it')
+check(d2.summary.total_collected === 0 && !d2.payments.length, 'the voided payment is gone from the landlord’s list')
+await call('POST', '/api/reports/generate', { token, body: { propertyId: home.id, monthYear: `${nairobi().year}-${nairobi().month}` } })
+const st = (await call('GET', `${O}/statements`, { token: ot })).data
+const pg = await fetch(API + new URL(st[0].url).pathname), html = await pg.text()
+check(st.length === 1 && pg.status === 200 && /Owner Court/.test(html), 'their statement opens')
+check(!/platform fee|0\.5%/i.test(html), 'the statement does not name the platform fee')
+const all = JSON.stringify([l1, d1, (await call('GET', `${O}/payments`, { token: ot })).data, (await call('GET', '/api/payments', { token })).json, (await call('GET', '/api/payments/summary', { token })).json, (await call('GET', '/api/agents/profile', { token })).json, (await call('GET', '/api/agents/stats', { token })).json, (await call('GET', '/api/reports', { token })).json])
+check(!/platform_?fee|platform_?commission/i.test(all), 'neither the landlord nor the agent is sent the platform fee', all.match(/.{30}platform_?(fee|commission).{30}/i)?.[0])
+check((await call('GET', '/api/agents/commission', { token })).status === 404, 'the old commission page is gone')
+
+const li = await call('POST', `${O}/login`, { body: { phone: `0${phone.slice(4)}`, password: pw } })
+check(!!li.data?.accessToken, 'they sign in with phone and password')
+const ch = await call('POST', `${O}/change-password`, { token: ot, body: { currentPassword: pw, newPassword: 'NewLandlord!9' } })
+check(!!ch.data?.accessToken && (await call('GET', `${O}/live`, { token: ot })).status === 401 && (await call('GET', `${O}/live`, { token: ch.data.accessToken })).status === 200, 'a new password ends every older session')
+sent.length = 0
+const f1 = await call('POST', `${O}/forgot`, { body: { phone } }), f2 = await call('POST', `${O}/forgot`, { body: { phone: '+254700000099' } })
+check(f1.status === 200 && JSON.stringify(f1.json) === JSON.stringify(f2.json) && sent.length === 1 && !!mailTo(mail, /new password/), 'forgot password sends a link, and does not say who has an account')
+const tries = []
+for (let i = 0; i < 14; i++) tries.push((await call('POST', `${O}/login`, { body: { phone, password: 'wrong-one-1' } })).status)
+check(tries[0] === 401 && tries.at(-1) === 429, 'guessing the password is stopped', tries)
+NotificationService.prototype.sendSms = sms
 }
 console.log(`\n${only ?? 'all'}: ${passed} passed, ${failures} failed`)
 process.exit(failures ? 1 : 0)

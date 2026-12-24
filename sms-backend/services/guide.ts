@@ -99,8 +99,7 @@ export async function guide(): Promise<GuideStep[]> {
       id: 'payout', title: 'Get your money',
       text: when,
       points: [
-        `${env.brand.name} keeps 0.5% of rent paid through the paybill. Everything else is free.`,
-        'Safaricom’s transfer charge comes out of the payout.',
+        'You receive the rent less charges. They are set out in the terms at ineac.co/terms.',
         'Change your bank account or M-Pesa number under Settings → Payout account. We text and email you whenever it changes.',
       ],
       link: { label: 'Open Settings', to: '/settings#payout' },

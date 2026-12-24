@@ -184,7 +184,6 @@ export class AgentService {
     )
     const grossCollected = payments.reduce((sum: number, p: Payment) => sum + p.gross_amount, 0)
     const agentEarnings = payments.reduce((sum: number, p: Payment) => sum + p.agent_amount, 0)
-    const platformFees = payments.reduce((sum: number, p: Payment) => sum + p.platform_fee, 0)
 
     return {
       period: { month: mon, year },
@@ -200,43 +199,8 @@ export class AgentService {
       financials: {
         gross_collected: grossCollected,
         agent_earnings: agentEarnings,
-        platform_fees: platformFees,
         payments_count: payments.length,
       },
-    }
-  }
-
-  async commissionSummary(agentId: string, month?: string): Promise<object> {
-    const { year, month: mon } = parseMonth(month)
-
-    const payments = await Payment.findAll({
-      where: { agent_id: agentId, month: mon, year, is_voided: false },
-      include: [
-        { model: Unit, as: 'unit', attributes: ['unit_number'] },
-        { model: Property, as: 'property', attributes: ['name'] },
-      ],
-      order: [['created_at', 'DESC']],
-    })
-
-    const totalGross = payments.reduce((sum: number, p: Payment) => sum + p.gross_amount, 0)
-    const totalPlatformFee = payments.reduce((sum: number, p: Payment) => sum + p.platform_fee, 0)
-
-    return {
-      period: { month: mon, year },
-      summary: {
-        total_gross: totalGross,
-        platform_commission: totalPlatformFee,
-        platform_rate: '0.5%',
-        payment_count: payments.length,
-      },
-      breakdown: payments.map(p => ({
-        id: p.id,
-        unit: (p.unit as Unit)?.unit_number,
-        property: (p.property as Property)?.name,
-        gross: p.gross_amount,
-        platform_fee: p.platform_fee,
-        date: p.created_at,
-      })),
     }
   }
 }

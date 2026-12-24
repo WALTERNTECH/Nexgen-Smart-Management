@@ -258,7 +258,6 @@ export class AuthService {
         facts: [
           { label: 'Sign-in email', value: user.email },
           { label: 'Payouts go to', value: paybill === 'MPESA' ? `M-Pesa · number ending ${String(payoutAccount).slice(-3)}` : `${bankName} · account ending ${String(payoutAccount).slice(-4)}` },
-          { label: 'Pricing', value: 'Manage everything for free. 0.5% only on rent paid through the paybill.' },
         ],
         button: { label: 'Open your dashboard', url: appLink },
         footnote: 'You are receiving this because an account was created with this address. If it was not you, reply to this email and we will close it.',

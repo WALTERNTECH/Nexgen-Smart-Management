@@ -50,7 +50,7 @@ function PaymentList() {
 
   const summary = useQuery({
     queryKey: ['payment-summary', month],
-    queryFn: () => get<{ financials: { gross_collected: number; platform_fee: number; agent_earnings: number; paid_out: number; payout_pending: number }; payments: { count: number } }>('/api/payments/summary', { month }),
+    queryFn: () => get<{ financials: { gross_collected: number; agent_earnings: number; paid_out: number; payout_pending: number }; payments: { count: number } }>('/api/payments/summary', { month }),
   })
   const list = useQuery({
     queryKey: ['payments', month, propertyId, method, search, page],
@@ -69,8 +69,8 @@ function PaymentList() {
   const f = summary.data?.financials
 
   const exportCsv = () => downloadCsv(`payments-${month}.csv`, [
-    ['Date', 'Tenant', 'Property', 'Unit', 'Method', 'Receipt', 'Amount', 'Platform fee', 'To agent', 'Payout', 'Voided'],
-    ...rows.map((p) => [dateTime(p.created_at), p.tenant?.full_name ?? p.payer_name, p.property?.name, p.unit?.unit_number, METHOD[p.payment_method], p.mpesa_receipt, p.gross_amount, p.platform_fee, p.agent_amount, p.payout_status, p.is_voided ? 'yes' : '']),
+    ['Date', 'Tenant', 'Property', 'Unit', 'Method', 'Receipt', 'Amount', 'To you', 'Payout', 'Voided'],
+    ...rows.map((p) => [dateTime(p.created_at), p.tenant?.full_name ?? p.payer_name, p.property?.name, p.unit?.unit_number, METHOD[p.payment_method], p.mpesa_receipt, p.gross_amount, p.agent_amount, p.payout_status, p.is_voided ? 'yes' : '']),
   ])
 
   return (
@@ -79,9 +79,8 @@ function PaymentList() {
         <MonthPicker value={month} onChange={setMonth} />
         <Button variant="secondary" icon={<Download className="h-4 w-4" />} onClick={exportCsv} disabled={!rows.length}>Export</Button>
       </div>
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 [&>*:first-child]:col-span-2 lg:[&>*:first-child]:col-span-1">
         <Stat label="Collected" value={kes(f?.gross_collected)} hint={plural(summary.data?.payments.count ?? 0, 'payment', 'payments')} />
-        <Stat label="Platform fee (0.5%)" value={kes(f?.platform_fee)} />
         <Stat label="Paid out to you" value={kes(f?.paid_out)} tone="ok" />
         <Stat label="Payout on the way" value={kes(f?.payout_pending)} tone={f?.payout_pending ? 'warn' : 'ink'} />
       </div>

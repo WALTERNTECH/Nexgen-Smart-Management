@@ -59,8 +59,8 @@ export function ReportsPage() {
   const totals = rows.reduce((s, r) => ({ collected: s.collected + r.total_collected, net: s.net + r.net_to_owner, expected: s.expected + r.total_expected }), { collected: 0, net: 0, expected: 0 })
 
   const exportCsv = () => downloadCsv(`owner-statements-${month}.csv`, [
-    ['Property', 'Month', 'Expected', 'Collected', 'Collection %', 'Platform fee', 'Management fee', 'Expenses', 'Net to owner', 'Sent'],
-    ...rows.map((r) => [r.property?.name, monthLabel(month), r.total_expected, r.total_collected, r.collection_rate, r.platform_fee_total, r.agent_fee_amount, r.maintenance_total, r.net_to_owner, r.sent_at ? dateTime(r.sent_at) : '']),
+    ['Property', 'Month', 'Expected', 'Collected', 'Collection %', 'Fees and charges', 'Expenses', 'Net to owner', 'Sent'],
+    ...rows.map((r) => [r.property?.name, monthLabel(month), r.total_expected, r.total_collected, r.collection_rate, r.fees_total, r.maintenance_total, r.net_to_owner, r.sent_at ? dateTime(r.sent_at) : '']),
   ])
 
   return (
@@ -99,7 +99,7 @@ export function ReportsPage() {
                 <div className="rounded-xl bg-ink-900 px-1 py-2.5 text-white sm:px-2.5"><div className="text-[11.5px] text-ink-400">Net to owner</div><div className="num whitespace-nowrap text-[12px] font-bold tracking-tight xs:text-[13px] sm:text-[14px]">{kes(r.net_to_owner)}</div></div>
               </div>
               <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[12.5px] text-ink-500">
-                <span>Fees {kes(r.platform_fee_total + r.agent_fee_amount)}</span><span>Expenses {kes(r.maintenance_total)}</span><span>Expected {kes(r.total_expected)}</span>
+                <span>Fees {kes(r.fees_total)}</span><span>Expenses {kes(r.maintenance_total)}</span><span>Expected {kes(r.total_expected)}</span>
               </div>
               <div className="mt-4 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
                 <Button size="sm" icon={<Download className="h-3.5 w-3.5" />} loading={busy === `${r.id}:download`} onClick={() => pdf(r, 'download')}>Download PDF</Button>

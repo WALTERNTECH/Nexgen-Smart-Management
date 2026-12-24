@@ -35,6 +35,7 @@ import cronRoutes from '@routes/cron.routes'
 import leaseRoutes from '@routes/lease.routes'
 import leasePublicRoutes from '@routes/leasePublic'
 import payPublicRoutes from '@routes/payPublic'
+import { agentView } from '@middleware/agentView'
 import { ownerStatementPage } from '@routes/ownerStatement'
 import { getOwnerPortal } from '@controllers/ReportController'
 import { mpesa } from '@services/MpesaService'
@@ -120,6 +121,23 @@ app.use(['/api/auth/forgot-password', '/api/auth/reset-password'], rateLimit({
   keyGenerator: (req) => `${req.ip}|${String(req.body?.identifier ?? '').toLowerCase()}`,
   message: { success: false, message: 'Too many attempts — wait 15 minutes and try again' },
 }))
+// The owner portal: wrong passwords, per number (from anywhere) and per network
+app.use('/api/owner-auth/login', rateLimit({
+  ...shared('owner-login'),
+  windowMs: 15 * 60 * 1000, max: 12, skipSuccessfulRequests: true,
+  keyGenerator: (req) => String(req.body?.phone ?? '').replace(/\D/g, '').slice(-9),
+  message: { success: false, message: 'Too many wrong passwords. Wait 15 minutes and try again' },
+}))
+app.use(['/api/owner-auth/login', '/api/owner-auth/join', '/api/owner-auth/link', '/api/owner-auth/change-password'], rateLimit({
+  ...shared('owner-ip'),
+  windowMs: 15 * 60 * 1000, max: 40, skipSuccessfulRequests: true,
+  message: { success: false, message: 'Too many attempts from this network. Wait 15 minutes and try again' },
+}))
+app.use('/api/owner-auth/forgot', rateLimit({
+  ...shared('owner-forgot'),
+  windowMs: 60 * 60 * 1000, max: 6,
+  message: { success: false, message: 'Too many requests. Wait an hour, or ask your agent for a link' },
+}))
 app.use('/api/auth/register', rateLimit({
   ...shared('register'),
   windowMs: 60 * 60 * 1000, max: 20,
@@ -158,6 +176,7 @@ app.use('/api/health', healthRoutes)
 app.use('/api/cron', cronRoutes)
 
 // ── API Routes ────────────────────────────────────────────────────────────────
+app.use('/api', agentView) // the platform's own fee is only for the admin console
 app.get('/api/meta/banks', (_req, res) => { res.json({ success: true, data: BANKS }) })
 // What tenants pay to: the platform paybill (agents show it to tenants)
 app.get('/api/meta/payments', authenticate, async (_req, res, next) => {

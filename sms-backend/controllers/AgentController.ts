@@ -1,7 +1,7 @@
 /**
  * AgentController
  *
- * Handles HTTP layer for agent profile, stats, and commission data.
+ * Handles HTTP layer for agent profile, and stats.
  * All business logic lives in AgentService.
  * Named function exports consumed directly by Express routes.
  */
@@ -51,13 +51,3 @@ export async function getStats(req: Request, res: Response, next: NextFunction):
   } catch (err) { next(err) }
 }
 
-/**
- * GET /api/agents/commission?month=YYYY-MM
- * Returns the platform fee breakdown for the month.
- */
-export async function getCommission(req: Request, res: Response, next: NextFunction): Promise<void> {
-  try {
-    const data = await svc.commissionSummary(req.user!.agentId!, req.query.month as string | undefined)
-    res.json({ success: true, data })
-  } catch (err) { next(err) }
-}

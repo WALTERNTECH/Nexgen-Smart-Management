@@ -4,6 +4,7 @@ import { Pause, Play } from 'lucide-react'
 import { Mark } from '../../components/Brand'
 import { CARDS, STRIP } from './cards'
 import { calm, Pill, useSeen } from './parts'
+import { Sky } from './Sky'
 
 const N = CARDS.length
 /** How far round the globe a card stays in view, in radians */
@@ -25,7 +26,7 @@ function Ring({ playing }: { playing: boolean }) {
       const a = d * step, on = Math.abs(a) < EDGE
       el.style.visibility = on ? 'visible' : 'hidden'
       if (!on) return
-      el.style.transform = `translate(-50%, 0) translate3d(${Math.sin(a) * R}px, ${(1 - Math.cos(a)) * R * 0.17}px, ${(Math.cos(a) - 1) * R * 0.72}px) rotateY(${a * 50}deg) rotateZ(${a * 5}deg)`
+      el.style.transform = `translate(-50%, 0) translate3d(${(a * 0.8 + Math.sin(a) * 0.2) * R}px, ${(1 - Math.cos(a)) * R * 0.17}px, ${(Math.cos(a) - 1) * R * 0.34}px) rotateY(${a * 24}deg) rotateZ(${a * 4}deg)`
       el.style.opacity = String(Math.min(1, (EDGE - Math.abs(a)) * 5))
       el.style.zIndex = String(100 - Math.round(Math.abs(d) * 10))
     })
@@ -86,29 +87,20 @@ function Ring({ playing }: { playing: boolean }) {
   )
 }
 
-const LINKS = [['Reminders', '#reminders'], ['The app', '#app'], ['Try it', '#try'], ['Price', '#price']]
+const LINKS = [['Reminders', '#reminders'], ['The app', '#app'], ['Try it', '#try'], ['Owners', '#owners']]
 
 export function Hero() {
   const [playing, setPlaying] = useState(() => !calm())
-  const [clip, setClip] = useState<string | null>(null)
-  const [ready, setReady] = useState(false)
-  const video = useRef<HTMLVideoElement>(null)
   const [box, seen] = useSeen<HTMLElement>()
-  useEffect(() => {
-    const save = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData
-    if (calm() || save) { if (save) setPlaying(false); return }
-    setClip(matchMedia('(max-width: 700px)').matches ? '/landing/hero-tall.mp4' : '/landing/hero-wide.mp4')
-  }, [])
-  useEffect(() => {
-    const v = video.current
-    if (!v) return
-    if (playing && seen) void v.play().catch(() => undefined); else v.pause()
-  }, [playing, seen, clip])
+  // The towers sit nearer than the sky: they shift a little with the pointer
+  const lean = (e: PointerEvent<HTMLElement>) => {
+    if (e.pointerType !== 'mouse' || !playing) return
+    e.currentTarget.querySelector<HTMLElement>('.sk')?.style.setProperty('--px', ((e.clientX / window.innerWidth - 0.5) * 2).toFixed(3))
+  }
   return (
     <>
-      <section ref={box} className="hr" aria-label="FPESA MarketSync">
-        <picture><source media="(max-width: 700px)" srcSet="/landing/hero-tall.webp" /><img className="hr-bg" src="/landing/hero-wide.webp" alt="" fetchPriority="high" /></picture>
-        {clip && <video ref={video} className="hr-bg" data-on={ready} src={clip} muted loop playsInline autoPlay preload="auto" aria-hidden onPlaying={() => setReady(true)} />}
+      <section ref={box} className="hr" aria-label="FPESA MarketSync" onPointerMove={lean}>
+        <Sky first playing={playing && seen} />
         <header className="hr-nav">
           <Link to="/" className="flex items-center gap-2.5" aria-label="FPESA MarketSync"><Mark className="h-9 w-9" /><span className="whitespace-nowrap text-[17px] font-semibold tracking-[-.02em] text-white">FPESA MarketSync</span></Link>
           <nav aria-label="Main" className="mono hidden items-center gap-9 lg:flex">{LINKS.map(([l, h]) => <a key={h} href={h}>{l}</a>)}</nav>
@@ -120,7 +112,7 @@ export function Hero() {
           <div className="mt-7 flex flex-wrap justify-center gap-2.5"><Pill tone="glass" href="#reminders">See it work</Pill><Pill to="/register">Get started</Pill></div>
         </div>
         <Ring playing={playing} />
-        <p className="hr-foot">Free to use. 0.5% only on rent paid through the paybill.</p>
+        <p className="hr-foot">Free to use. Payment charges are in the <Link to="/terms">terms</Link>.</p>
         <button type="button" className="hr-stop" onClick={() => setPlaying((p) => !p)} aria-label={playing ? 'Pause the moving background' : 'Play the moving background'}>{playing ? <Pause /> : <Play />}</button>
       </section>
       <div className="mq" aria-label="Rent reminders, payment links, digital leases, utility billing, owner statements, works offline" role="img"><div>{[0, 1, 2, 3].map((k) => STRIP.map(([I, t]) => <span key={k + t}><I />{t}</span>))}</div></div>

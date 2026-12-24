@@ -2,12 +2,12 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
-import { Bell, ChevronLeft, ChevronRight, Download, FileSignature, FileText, Upload, LogOut, Mail, Pencil, Phone, Plus, UserRound, Users } from 'lucide-react'
+import { Bell, ChevronLeft, Copy, KeyRound, MessageCircle, ChevronRight, Download, FileSignature, FileText, Upload, LogOut, Mail, Pencil, Phone, Plus, UserRound, Users } from 'lucide-react'
 import { errorMessage, getPaged, post } from '../lib/api'
 import type { Owner, Tenant } from '../lib/types'
 import { useOwners, useProperties } from '../lib/queries'
 import { cls, date, downloadCsv, kes, prettyPhone } from '../lib/format'
-import { Badge, Button, Empty, ErrorBox, Loading, PageHeader, SearchInput, Select, Tabs } from '../components/ui'
+import { Badge, Button, Empty, ErrorBox, Loading, Modal, PageHeader, SearchInput, Select, Tabs } from '../components/ui'
 import { MoveOutModal, OwnerModal, StatementModal, TenantModal } from '../components/forms'
 import { ImportTenantsModal } from '../components/importTenants'
 
@@ -168,6 +168,38 @@ function MobileAction({ onClick, icon, label }: { onClick: () => void; icon: Rea
 
 // ── Owners ────────────────────────────────────────────────────────────────
 
+/** The landlord's private link to their portal: sent for you, or shared by hand. */
+function OwnerInvite({ owner, onClose }: { owner: Owner | null; onClose: () => void }) {
+  const send = useMutation({ mutationFn: (id: string) => post<{ link: string; days: number; sent: { email: boolean; sms: boolean } }>(`/api/owners/${id}/invite`) })
+  const { reset } = send
+  useEffect(() => { reset() }, [owner?.id, reset])
+  if (!owner) return null
+  const active = owner.must_change_password === false, d = send.data, first = owner.full_name.split(' ')[0]
+  const text = d ? `Hello ${first}, this is your private link to see your buildings and rent as it comes in: ${d.link}` : ''
+  const went = d ? [d.sent.email && 'email', d.sent.sms && 'SMS'].filter(Boolean).join(' and ') : ''
+  return (
+    <Modal open onClose={onClose} title={active ? 'New portal link' : `Invite ${first} to the owner portal`} subtitle={`${owner.full_name} · ${prettyPhone(owner.phone)}`}
+      footer={d ? <Button onClick={onClose}>Done</Button> : <><Button variant="secondary" onClick={onClose}>Not now</Button><Button loading={send.isPending} onClick={() => send.mutate(owner.id)}>{active ? 'Send a new link' : 'Send the invite'}</Button></>}>
+      {!d ? (
+        <div className="space-y-3 text-[14.5px] leading-relaxed text-ink-700">
+          <p>{active ? `${first} already uses the portal. A new link lets them choose a new password.` : `${first} sees only their own buildings: rent as it comes in, who has paid, and their statements. They cannot change anything.`}</p>
+          {send.isError && <div className="rounded-xl bg-bad-50 px-3.5 py-2.5 text-[13.5px] text-bad-700">{errorMessage(send.error)}</div>}
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <p className="text-[14.5px] text-ink-700">{went ? `Sent by ${went}. You can also share it yourself.` : 'It could not be sent from here. Share the link yourself.'}</p>
+          <div className="break-all rounded-xl border border-ink-200 bg-ink-50 px-3.5 py-3 font-mono text-[12px] leading-relaxed text-ink-700 line-clamp-3">{d.link}</div>
+          <div className="grid grid-cols-2 gap-2.5">
+            <Button variant="secondary" icon={<Copy className="h-4 w-4" />} onClick={() => navigator.clipboard.writeText(d.link).then(() => toast.success('Link copied'), () => toast.error('Could not copy the link'))}>Copy link</Button>
+            <a href={`https://wa.me/${owner.phone.replace(/\D/g, '')}?text=${encodeURIComponent(text)}`} target="_blank" rel="noreferrer"><Button block variant="secondary" icon={<MessageCircle className="h-4 w-4" />}>WhatsApp</Button></a>
+          </div>
+          <p className="text-[12.5px] text-ink-500">Works once and expires in {d.days} days. Share it only with {first}.</p>
+        </div>
+      )}
+    </Modal>
+  )
+}
+
 export function OwnersPage() {
   const owners = useOwners()
   const [search, setSearch] = useState('')
@@ -175,6 +207,7 @@ export function OwnersPage() {
   const [params, setParams] = useSearchParams()
   const [edit, setEditing] = useState<Owner | null | 'new'>(params.get('add') === '1' ? 'new' : null)
   const setEdit = (v: Owner | null | 'new') => { setEditing(v); if (params.get('add')) setParams({}, { replace: true }) }
+  const [invite, setInvite] = useState<Owner | null>(null)
   const list = useMemo(() => {
     const s = search.trim().toLowerCase()
     const rows = (owners.data ?? []).filter((o) => !s || `${o.full_name} ${o.phone} ${o.email ?? ''}`.toLowerCase().includes(s))
@@ -214,11 +247,16 @@ export function OwnersPage() {
               <div className="mt-4 border-t border-ink-100 pt-3 text-[13px] text-ink-600">
                 {o.properties?.length ? o.properties.map((p) => p.name).join(', ') : 'No properties yet'}
               </div>
+              <div className="mt-3 flex items-center justify-between gap-3 border-t border-ink-100 pt-3">
+                <span className="text-[12.5px] text-ink-500">{o.must_change_password === false ? `Portal open${o.last_login_at ? ` · last in ${date(o.last_login_at)}` : ''}` : 'Not on the portal yet'}</span>
+                <Button size="sm" variant={o.must_change_password === false ? 'ghost' : 'secondary'} icon={<KeyRound className="h-3.5 w-3.5" />} onClick={() => setInvite(o)}>{o.must_change_password === false ? 'New link' : 'Invite'}</Button>
+              </div>
             </div>
           ))}
         </div>
       )}
-      <OwnerModal open={!!edit} onClose={() => setEdit(null)} owner={edit === 'new' ? null : edit} />
+      <OwnerModal open={!!edit} onClose={() => setEdit(null)} owner={edit === 'new' ? null : edit} onSaved={(o) => { if (edit === 'new') setInvite(o) }} />
+      <OwnerInvite owner={invite} onClose={() => setInvite(null)} />
     </div>
   )
 }

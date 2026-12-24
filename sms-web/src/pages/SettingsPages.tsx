@@ -275,7 +275,7 @@ export function SettingsPage() {
         <div id="payout" className="scroll-mt-24">
           <Card title={<span className="flex items-center gap-2"><Landmark className="h-4 w-4 text-gold-600" />Payout account</span>}>
             <div className="space-y-4">
-              <p className="text-[13.5px] text-ink-600">Rent paid to the FPESA paybill is recorded, the {Number(p.agent.platform_fee_percent ?? 0.5)}% platform fee kept, and the rest sent here automatically.</p>
+              <p className="text-[13.5px] text-ink-600">Rent paid to the FPESA paybill is recorded and sent here automatically, less the charges in the <a className="font-semibold text-ink-900 underline" href="/terms" target="_blank" rel="noreferrer">terms</a>.</p>
               <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Where payouts go">
                   {([['bank', 'Bank account'], ['mpesa', 'M-Pesa number']] as const).map(([k, label]) => {
                     const on = k === 'mpesa' ? form.payout_bank === 'mpesa' : form.payout_bank !== 'mpesa'

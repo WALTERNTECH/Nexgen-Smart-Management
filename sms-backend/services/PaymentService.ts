@@ -91,13 +91,13 @@ export class PaymentService {
     const { year, month } = parseMonth(monthParam)
     const payments = await Payment.findAll({
       where: { agent_id: agentId, month, year, is_voided: false },
-      attributes: ['unit_id', 'gross_amount', 'platform_fee', 'agent_amount', 'payout_status'],
+      attributes: ['unit_id', 'gross_amount', 'agent_amount', 'payout_status'],
     })
     const units = await Unit.count({
       include: [{ model: Property, as: 'property', where: { agent_id: agentId, is_active: true }, required: true }],
     })
     const paidUnits = new Set(payments.map(p => p.unit_id)).size
-    const sum = (k: 'gross_amount' | 'platform_fee' | 'agent_amount', pred: (p: Payment) => boolean = () => true) =>
+    const sum = (k: 'gross_amount' | 'agent_amount', pred: (p: Payment) => boolean = () => true) =>
       payments.filter(pred).reduce((s, p) => s + p[k], 0)
     return {
       period: { month, year },
@@ -105,7 +105,6 @@ export class PaymentService {
       units: { total: units, paid: paidUnits, outstanding: Math.max(units - paidUnits, 0) },
       financials: {
         gross_collected: sum('gross_amount'),
-        platform_fee: sum('platform_fee'),
         agent_earnings: sum('agent_amount'),
         paid_out: sum('agent_amount', p => p.payout_status === 'sent'),
         payout_pending: sum('agent_amount', p => ['pending', 'processing', 'failed', 'held', 'queued', 'batched'].includes(p.payout_status)),
