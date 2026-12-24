@@ -82,7 +82,7 @@ function PaymentList() {
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Collected" value={kes(f?.gross_collected)} hint={plural(summary.data?.payments.count ?? 0, 'payment', 'payments')} />
         <Stat label="Platform fee (0.5%)" value={kes(f?.platform_fee)} />
-        <Stat label="Paid to your bank" value={kes(f?.paid_out)} tone="ok" />
+        <Stat label="Paid out to you" value={kes(f?.paid_out)} tone="ok" />
         <Stat label="Payout on the way" value={kes(f?.payout_pending)} tone={f?.payout_pending ? 'warn' : 'ink'} />
       </div>
       <div className="grid gap-2.5 sm:grid-cols-[1fr_200px_180px]">

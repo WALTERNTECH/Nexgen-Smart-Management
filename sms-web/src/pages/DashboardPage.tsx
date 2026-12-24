@@ -70,9 +70,9 @@ export default function DashboardPage() {
         <div className="flex flex-col gap-3 rounded-2xl border border-warn-600/25 bg-warn-50 p-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex gap-3 text-[14px] text-warn-700">
             <Landmark className="mt-0.5 h-5 w-5 shrink-0" />
-            <span><b>Add your payout bank account.</b> Rent collected for you is held until it is set.</span>
+            <span><b>Add your payout account.</b> Rent collected for you is held until it is set.</span>
           </div>
-          <Link to="/settings#payout"><Button size="sm" variant="primary">Add bank account</Button></Link>
+          <Link to="/settings#payout"><Button size="sm" variant="primary">Add payout account</Button></Link>
         </div>
       )}
       {o.unmatched_payments > 0 && (
@@ -97,11 +97,11 @@ export default function DashboardPage() {
           <div className="grid grid-cols-2 gap-3 md:grid-cols-1 md:gap-2.5">
             {[
               ['Owing (all months)', kes(o.arrears), `${o.tenants_owing} tenant${o.tenants_owing === 1 ? '' : 's'}`],
-              ['Paid to your bank', kes(o.paid_out), o.payout_pending ? `${kes(o.payout_pending)} on the way` : 'Up to date'],
+              ['Paid out to you', kes(o.paid_out), o.payout_pending ? `${kes(o.payout_pending)} on the way` : 'Up to date'],
             ].map(([l, v, h]) => (
               <div key={l} className="rounded-xl bg-white/[0.06] p-3.5 ring-1 ring-white/[0.06]">
                 <div className="text-[12px] text-ink-400">{l}</div>
-                <div className="num mt-0.5 text-[18px] font-bold">{v}</div>
+                <div className="num mt-0.5 whitespace-nowrap text-[15px] font-bold xs:text-[16px] sm:text-[18px]">{v}</div>
                 <div className="text-[12px] text-ink-400">{h}</div>
               </div>
             ))}

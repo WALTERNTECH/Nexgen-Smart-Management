@@ -544,7 +544,6 @@ export class BillingService {
     const units = await Unit.findAll({
       where: { property_id: propertyId },
       include: [{ model: Tenant, as: 'tenants', where: { is_active: true }, required: false, attributes: ['id', 'full_name'] }],
-      order: [['unit_number', 'ASC']],
     })
     const readings = await sequelize.query<{ unit_id: string; prev: string | null; cur_id: string | null; cur_prev: string | null; cur: string | null; amount: number | null }>(`
       SELECT u.id AS unit_id,
@@ -556,6 +555,8 @@ export class BillingService {
       LEFT JOIN ${S}.meter_readings cur ON cur.unit_id = u.id AND cur.utility = :utility AND cur.year = :year AND cur.month = :month
       WHERE u.property_id = :propertyId`,
     { replacements: { utility, propertyId, year, month, ym: ym(year, month) }, type: QueryTypes.SELECT })
+    // A2 comes before A10
+    units.sort((a, b) => a.unit_number.localeCompare(b.unit_number, undefined, { numeric: true }))
     const byUnit = new Map(readings.map(r => [r.unit_id, r]))
     return {
       property: { id: property.id, name: property.name },

@@ -93,6 +93,8 @@ await M.PlatformSetting.upsert({ key: 'mpesa', value: {
   passkey: seal('sim-passkey'), initiatorName: 'simapi', securityCredential: seal('Q'.repeat(344)), live: true,
   registeredAt: new Date().toISOString(), forwardConfirmUrl: 'https://other.example.com/confirm', forwardValidateUrl: '',
 } })
+// These situations are about each payment's own payout; daily batches are in gateway-sim
+await M.PlatformSetting.upsert({ key: 'payout_schedule', value: { mode: 'instant', hour: 18 } })
 await req('./config/redis').redisDel?.('mpesa:token')
 
 // ── Two agents, ten buildings, each with an A20 ─────────────────────────────
@@ -117,8 +119,7 @@ async function makeAgent(tag, phone, account, nProps, phone0) {
   const agent = await M.Agent.findOne({ where: { user_id: user.id } })
   return { t, email, user, agent, props }
 }
-const A = await makeAgent('A', '0700000031', '0123456789', 6, 40)
-const B = await makeAgent('B', '0700000032', '0987654321', 4, 50)
+const [A, B] = await Promise.all([makeAgent('A', '0700000031', '0123456789', 6, 40), makeAgent('B', '0700000032', '0987654321', 4, 50)])
 const P = [...A.props, ...B.props]
 check(P.length === 10 && new Set(P.map(p => p.pay_code)).size === 10, `ten buildings, ten different pay codes (${P.map(p => p.pay_code).join(' ')})`)
 check(P.every(p => /^[A-HJKMNP-Z]{2}\d{2}$/.test(p.pay_code)), 'pay codes are 2 letters + 2 digits')
@@ -314,7 +315,7 @@ check((await fees.status()).waiting.amount === 100, '  admin: it did not go → 
 b2bMode = 'ok'
 const s4 = await fees.sweep(A.user.id)
 await engine.handlePayoutResult({ Result: { ResultCode: 1, ConversationID: s4.ref, ResultDesc: 'The balance is insufficient for the transaction.' } })
-check((await s4.reload()).status === 'failed' && /Working account/i.test(s4.error) && (await fees.status()).waiting.amount === 100, 'Safaricom: not enough in the paying account → explained, fees back in waiting', s4.error)
+check((await s4.reload()).status === 'failed' && /could not cover this payout/i.test(s4.error) && (await fees.status()).waiting.amount === 100, 'Safaricom: not enough in the paying account → explained, fees back in waiting', s4.error)
 const fs5 = await fees.sweep(A.user.id)
 await engine.handlePayoutTimeout({ Result: { ConversationID: fs5.ref } })
 check((await fs5.reload()).status === 'failed' && (await fees.status()).waiting.amount === 100, 'queue timeout on a fee transfer → back in waiting')
