@@ -115,9 +115,9 @@ export function RentBoard({ propertyId }: { propertyId: string }) {
 
       <div className="card grid grid-cols-3 divide-x divide-ink-100 p-0">
         {[['Billed', sm.total_expected], ['Collected', sm.total_collected], ['Outstanding', sm.total_arrears]].map(([l, v]) => (
-          <div key={String(l)} className="p-3 sm:p-4">
+          <div key={String(l)} className="p-2.5 xs:p-3 sm:p-4">
             <div className="text-[12px] text-ink-500">{l}</div>
-            <div className="num text-[15px] font-bold sm:text-[19px]">{kes(Number(v))}</div>
+            <div className="num whitespace-nowrap text-[12.5px] font-bold tracking-tight xs:text-[14px] sm:text-[19px]">{kes(Number(v))}</div>
           </div>
         ))}
         <div className="col-span-3 h-1.5 bg-ink-100"><div className="h-full bg-gold-500" style={{ width: `${Math.min(rate, 100)}%` }} /></div>

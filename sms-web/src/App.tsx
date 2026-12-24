@@ -1,11 +1,12 @@
-import { lazy, Suspense } from 'react'
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { lazy, Suspense, useEffect } from 'react'
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { QueryCache, QueryClient } from '@tanstack/react-query'
 import { PersistQueryClientProvider } from '@tanstack/react-query-persist-client'
 import { CACHE_BUSTER, CACHE_MAX_AGE, keepStorage, persister } from './lib/offline'
 import toast, { Toaster } from 'react-hot-toast'
 import { AppLayout } from './components/AppLayout'
 import { Loading } from './components/ui'
+import { useAuth } from './lib/auth'
 import { ForgotPasswordPage, LoginPage, RegisterPage } from './pages/AuthPages'
 import DashboardPage from './pages/DashboardPage'
 
@@ -30,6 +31,21 @@ const Settings = lazy(() => import('./pages/SettingsPages').then((m) => ({ defau
 
 const Guide = lazy(() => import('./pages/GuidePage').then((m) => ({ default: m.GuidePage })))
 
+const Landing = lazy(() => import('./pages/LandingPage').then((m) => ({ default: m.LandingPage })))
+const Privacy = lazy(() => import('./pages/LegalPages').then((m) => ({ default: m.PrivacyPage })))
+const Terms = lazy(() => import('./pages/LegalPages').then((m) => ({ default: m.TermsPage })))
+
+/** Visitors get the website at the front door; agents, and anyone who installed
+ *  the app, go straight to the app. */
+function Front() {
+  const signedIn = useAuth((s) => !!s.token)
+  const { pathname } = useLocation()
+  useEffect(() => { if (signedIn) whenIdle(warm) }, [signedIn])
+  const installed = window.matchMedia('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone === true
+  if (pathname === '/' && !signedIn && !installed) return <Suspense fallback={<div className="min-h-dvh bg-ink-950" />}><Landing /></Suspense>
+  return <AppLayout />
+}
+
 const queryClient = new QueryClient({
   // A refresh that fails keeps the saved records on screen; say so once
   queryCache: new QueryCache({
@@ -52,11 +68,9 @@ keepStorage()
 /** Once the app is idle, load every screen's code so the service worker keeps
  *  it on this device: later visits are instant and work without internet. */
 const warm = () => { for (const load of SCREENS) void load().catch(() => undefined) }
-if (typeof window !== 'undefined') {
-  window.addEventListener('load', () => {
-    const idle = (window as Window & { requestIdleCallback?: (cb: () => void) => void }).requestIdleCallback
-    if (idle) idle(warm); else setTimeout(warm, 3000)
-  }, { once: true })
+const whenIdle = (run: () => void) => {
+  const idle = (window as Window & { requestIdleCallback?: (cb: () => void) => void }).requestIdleCallback
+  if (idle) idle(run); else setTimeout(run, 3000)
 }
 
 export default function App() {
@@ -73,7 +87,9 @@ export default function App() {
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
             <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-            <Route element={<AppLayout />}>
+            <Route path="/privacy" element={<Privacy />} />
+            <Route path="/terms" element={<Terms />} />
+            <Route element={<Front />}>
               <Route path="/" element={<DashboardPage />} />
               <Route path="/rent" element={<Rent />} />
               <Route path="/payments" element={<Payments />} />

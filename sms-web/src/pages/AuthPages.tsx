@@ -417,6 +417,7 @@ export function RegisterPage() {
               <span>Each payment is recorded against the tenant, a 0.5% platform fee is kept, and the rest is paid to this account.</span>
             </div>
             <Check checked={confirm} onChange={setConfirm} label="This account belongs to me or my business and the details are correct." />
+            <p className="text-[13px] text-ink-500">By creating an account you accept the <a className="font-semibold text-ink-900 underline" href="/terms" target="_blank" rel="noreferrer">terms</a> and <a className="font-semibold text-ink-900 underline" href="/privacy" target="_blank" rel="noreferrer">privacy notice</a>.</p>
             {formError && <div className="rounded-xl bg-bad-50 px-3.5 py-2.5 text-[13.5px] text-bad-700">{formError}</div>}
             <div className="flex flex-col-reverse gap-2 sm:flex-row">
               <Button variant="secondary" icon={<ArrowLeft className="h-4 w-4" />} onClick={() => { setStep(1); setFormError(null) }}>Back</Button>

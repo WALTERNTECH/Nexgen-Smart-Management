@@ -73,9 +73,9 @@ export function ReportsPage() {
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <MonthPicker value={month} onChange={setMonth} />
         {rows.length > 0 && (
-          <div className="flex gap-5 text-[13.5px] text-ink-600">
-            <span>Collected <b className="num text-ink-900">{kes(totals.collected)}</b></span>
-            <span>Net to owners <b className="num text-ink-900">{kes(totals.net)}</b></span>
+          <div className="flex flex-wrap gap-x-5 gap-y-1 text-[13.5px] text-ink-600">
+            <span className="whitespace-nowrap">Collected <b className="num text-ink-900">{kes(totals.collected)}</b></span>
+            <span className="whitespace-nowrap">Net to owners <b className="num text-ink-900">{kes(totals.net)}</b></span>
           </div>
         )}
       </div>
@@ -94,9 +94,9 @@ export function ReportsPage() {
                 {r.sent_at ? <Badge status="delivered"><CheckCircle2 className="h-3 w-3" />Sent {date(r.sent_at, { day: 'numeric', month: 'short' })}</Badge> : <Badge status="vacant">Not sent</Badge>}
               </div>
               <div className="mt-4 grid grid-cols-3 gap-2 text-center">
-                <div className="rounded-xl bg-ink-50 p-2.5"><div className="text-[11.5px] text-ink-500">Collected</div><div className="num text-[14px] font-bold">{kes(r.total_collected)}</div></div>
-                <div className="rounded-xl bg-ink-50 p-2.5"><div className="text-[11.5px] text-ink-500">Rate</div><div className="num text-[14px] font-bold">{r.collection_rate}%</div></div>
-                <div className="rounded-xl bg-ink-900 p-2.5 text-white"><div className="text-[11.5px] text-ink-400">Net to owner</div><div className="num text-[14px] font-bold">{kes(r.net_to_owner)}</div></div>
+                <div className="rounded-xl bg-ink-50 px-1 py-2.5 sm:px-2.5"><div className="text-[11.5px] text-ink-500">Collected</div><div className="num whitespace-nowrap text-[12px] font-bold tracking-tight xs:text-[13px] sm:text-[14px]">{kes(r.total_collected)}</div></div>
+                <div className="rounded-xl bg-ink-50 px-1 py-2.5 sm:px-2.5"><div className="text-[11.5px] text-ink-500">Rate</div><div className="num text-[12px] font-bold xs:text-[13px] sm:text-[14px]">{r.collection_rate}%</div></div>
+                <div className="rounded-xl bg-ink-900 px-1 py-2.5 text-white sm:px-2.5"><div className="text-[11.5px] text-ink-400">Net to owner</div><div className="num whitespace-nowrap text-[12px] font-bold tracking-tight xs:text-[13px] sm:text-[14px]">{kes(r.net_to_owner)}</div></div>
               </div>
               <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[12.5px] text-ink-500">
                 <span>Fees {kes(r.platform_fee_total + r.agent_fee_amount)}</span><span>Expenses {kes(r.maintenance_total)}</span><span>Expected {kes(r.total_expected)}</span>

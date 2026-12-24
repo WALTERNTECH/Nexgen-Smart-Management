@@ -1,0 +1,43 @@
+.ld { font-family: 'Hanken Grotesk Variable', ui-sans-serif, system-ui, 'Segoe UI', sans-serif; font-feature-settings: normal; }
+.ld-h { font-weight: 620; letter-spacing: -0.042em; line-height: 0.96; text-wrap: balance; }
+
+/* The building: one window per unit, lit when its rent is in */
+.fc { display: grid; background: #12161b; border-inline: 1px solid #20252c; padding: 0 1.4%; }
+.fc-u { position: relative; aspect-ratio: 1 / 1.08; padding: 17% 14% 13%; display: grid; grid-template-columns: 1fr 1fr; gap: 5%; box-shadow: inset 0 -1px 0 #20252c; }
+.fc-u::after { content: ''; position: absolute; inset: auto 6% 0; height: 24%; background: linear-gradient(#0b0d10, #0b0d10) top / 100% 1px no-repeat, repeating-linear-gradient(90deg, rgba(11, 13, 16, .62) 0 1px, transparent 1px 4px); }
+.fc-roof { display: flex; align-items: flex-end; margin-inline: -1.2%; border-bottom: clamp(5px, .7vw, 10px) solid #20252c; padding-inline: 9% 14%; justify-content: space-between; }
+.fc-roof i { width: 17%; height: clamp(14px, 2.4vw, 34px); background: #181c22; }
+.fc-roof b { width: 26%; height: clamp(8px, 1.3vw, 18px); background: #181c22; }
+.fc-base { display: grid; grid-template-columns: 1fr 22% 1fr; height: clamp(26px, 4vw, 54px); background: #181c22; border-bottom: 2px solid #2a2f37; margin-inline: -1.2%; }
+.fc-base b { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; margin-top: clamp(8px, 1.3vw, 18px); padding-inline: 14%; }
+.fc-base u { background: linear-gradient(180deg, #f6e2a4, #c9a227); opacity: .9; }
+.fc-u i { position: relative; display: block; background: #171b21; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .045); }
+.fc-u i::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, #f6e2a4 0%, #dcb64a 46%, #a87d1c 100%); opacity: 0; transition: opacity .9s ease-out; }
+.fc-u[data-s='paid'] i::after, .fc-u[data-s='part'] i:first-child::after { opacity: var(--b, .95); }
+
+/* Device frames */
+.dv-desk { border-radius: clamp(8px, 1.1vw, 16px); background: #0b0d10; padding: clamp(4px, .55vw, 8px); box-shadow: 0 0 0 1px rgba(255, 255, 255, .13), 0 0 0 2px #0b0d10, 0 60px 90px -40px rgba(11, 13, 16, .55), 0 24px 40px -24px rgba(11, 13, 16, .4); }
+.dv-desk > div { position: relative; overflow: hidden; border-radius: clamp(5px, .75vw, 10px); aspect-ratio: 1440 / 900; background: #f4f4f1; }
+.dv-phone { display: flow-root; border-radius: 13.6% / 6.4%; background: #0b0d10; box-shadow: 0 0 0 1px rgba(255, 255, 255, .16), 0 0 0 2.5px #0b0d10, 0 40px 60px -24px rgba(11, 13, 16, .6); }
+.dv-phone > div { position: relative; margin: 2.9%; overflow: hidden; border-radius: 11.6% / 5.4%; aspect-ratio: 390 / 844; background: #f4f4f1; }
+.dv-shot { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; opacity: 0; transition: opacity .45s ease; }
+.dv-shot[data-on='true'] { opacity: 1; }
+
+.ld-range { -webkit-appearance: none; appearance: none; width: 100%; height: 28px; background: transparent; cursor: pointer; }
+.ld-range::-webkit-slider-runnable-track { height: 3px; border-radius: 2px; background: linear-gradient(90deg, #111418 var(--p), #d4d4cf var(--p)); }
+.ld-range::-moz-range-track { height: 3px; border-radius: 2px; background: linear-gradient(90deg, #111418 var(--p), #d4d4cf var(--p)); }
+.ld-range::-webkit-slider-thumb { -webkit-appearance: none; width: 26px; height: 26px; margin-top: -11.5px; border-radius: 50%; background: #c9a227; border: 4px solid #111418; }
+.ld-range::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%; background: #c9a227; border: 4px solid #111418; }
+.ld a:focus-visible, .ld button:focus-visible, .ld-range:focus-visible { outline: 2px solid #c9a227; outline-offset: 4px; border-radius: 10px; }
+.ld-tabs { scrollbar-width: none; }
+.ld-tabs::-webkit-scrollbar { display: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .fc-tag { animation: fc-tag 2.6s ease both; }
+  @keyframes fc-tag { 0% { opacity: 0; transform: translate(-50%, 6px); } 12%, 78% { opacity: 1; transform: translate(-50%, 0); } 100% { opacity: 0; transform: translate(-50%, -4px); } }
+  @supports (animation-timeline: view()) {
+    .ld-rise { animation: ld-rise linear both; animation-timeline: view(); animation-range: entry 0% entry 75%; }
+    @keyframes ld-rise { from { transform: translateY(14%); } to { transform: none; } }
+  }
+}
+@media (prefers-reduced-motion: reduce) { .fc-u i::after, .dv-shot { transition: none; } }
