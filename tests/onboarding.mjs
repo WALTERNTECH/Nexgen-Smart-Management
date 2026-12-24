@@ -3,7 +3,7 @@
 // that wait for Safaricom. Emails are caught on this machine (nothing is sent),
 // test phone numbers are suppressed, and it runs on a *_test schema only:
 //   node .local/run-local.mjs sync nexgen_sms_signin_test
-//   node .local/run-local.mjs sim  nexgen_sms_signin_test tests/onboarding.mjs [signin|tokens|prices|texts|links]
+//   node .local/run-local.mjs sim  nexgen_sms_signin_test tests/onboarding.mjs [signin|tokens|prices|texts|links|mail]
 // Each part stands alone, so they can run side by side; no part runs them all.
 import http from 'http'
 import path from 'path'
@@ -11,7 +11,7 @@ import { createRequire } from 'module'
 import { fileURLToPath } from 'url'
 
 if (!/_test$/.test(process.env.DB_SCHEMA ?? '')) throw new Error('Run on a *_test schema only')
-const PARTS = ['signin', 'tokens', 'prices', 'texts', 'links']
+const PARTS = ['signin', 'tokens', 'prices', 'texts', 'links', 'mail']
 const only = process.argv[5]
 if (only && !PARTS.includes(only)) throw new Error('Part is one of ' + PARTS.join(', '))
 const part = (name) => !only || only === name
@@ -253,6 +253,28 @@ const keep = await M.PayoutBatch.findAll({ where: { agent_id: agentId, [Op.or]: 
 check(keep.length === 1 && keep[0].error === short, 'after many tries only the ones waiting on Safaricom are still tried', keep.length)
 
 }
+// ── A mailbox that may only send as itself ─────────────────────────────────
+if (part('mail')) {
+const { email: mailer } = req('./services/EmailService')
+const { readSetting } = req('./services/settingsStore')
+const smtp = { provider: 'smtp', host: 'mail.marketsync-tests.org', port: 465, secure: true, username: 'info@marketsync-tests.org', password: seal('x'), fromAddress: 'no-reply@marketsync-tests.org', fromName: 'FPESA MarketSync', enabled: true, alertTo }
+await writeSetting('email', smtp, null)
+const tries = [], realTransport = mailer.transport
+let refuse = (from) => !from.includes('<info@') && Object.assign(new Error("Can't send mail - all recipients were rejected: 553 5.7.1 <no-reply@marketsync-tests.org>: Sender address rejected: not owned by user info@marketsync-tests.org"), { responseCode: 553, code: 'EENVELOPE' })
+mailer.transport = () => ({ sendMail: async (m) => { tries.push(m); const e = refuse(m.from); if (e) throw e } })
+const login = () => call('POST', '/api/auth/login', { body: { email: agentEmail, password: PW } })
+const l1 = await login()
+check(l1.status === 200 && l1.data?.codeRequired && l1.data.via === 'email', 'the sign-in code still goes out by email', l1.json)
+check(tries.length === 2 && tries[1].from === 'FPESA MarketSync <info@marketsync-tests.org>', 'sent from the mailbox itself when the chosen address is refused', tries.map((x) => x.from))
+const v1 = await call('POST', '/api/auth/verify-code', { body: { ticket: l1.data?.ticket, code: tries.at(-1).subject.match(/^\d{6}/)?.[0] } })
+check(!!v1.data?.accessToken, 'and the code in it signs the agent in', v1.json)
+tries.length = 0; await login()
+check(tries.length === 1 && (await readSetting('email')).sendAs === 'info@marketsync-tests.org', 'the next email goes out at the first try')
+await writeSetting('email', smtp, null); refuse = () => Object.assign(new Error('Invalid login: 535 refused'), { responseCode: 535, code: 'EAUTH' }); tries.length = 0
+check(await mailer.send({ to: agentEmail, subject: 'x', lines: ['x'] }) === false && tries.length === 1 && !(await readSetting('email')).sendAs, 'a wrong password is not mistaken for this')
+mailer.transport = realTransport
+}
+
 // ── The payment link in a reminder, and the nudge before rent is due ───────
 if (part('links')) {
 const court = await tokenCourt()

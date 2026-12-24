@@ -31,6 +31,8 @@ interface Stored {
   replyTo?: string
   /** Who hears about every new sign-up (comma separated). Empty: every super admin. */
   alertTo?: string
+  /** Set when the mail server refuses fromAddress: the mailbox's own address is used instead */
+  sendAs?: string
   enabled?: boolean
   lastCheck?: { ok: boolean; at: string; message: string } | null
 }
@@ -86,6 +88,7 @@ export class EmailService {
       username: s.username ?? '',
       fromName: s.fromName ?? env.brand.name,
       fromAddress: s.fromAddress ?? '',
+      sendAs: s.sendAs ?? '',
       replyTo: s.replyTo ?? '',
       alertTo: s.alertTo ?? '',
       enabled: !!s.enabled,
@@ -114,6 +117,7 @@ export class EmailService {
       fromAddress,
       replyTo: replyTo || undefined,
       enabled: false,
+      sendAs: undefined, // new settings: the chosen address gets another chance
     }
     if (provider === 'smtp') {
       const host = str('host').toLowerCase()
@@ -166,7 +170,15 @@ export class EmailService {
     await this.transport(s).verify()
   }
 
+  /** Many mailboxes may only send as themselves (or an alias they own). */
+  private senderRefused(err: unknown): boolean {
+    const e = err as { responseCode?: number; message?: string }
+    return (e?.responseCode ?? 0) >= 500 && /sender|not owned|not allowed to send|send as/i.test(e?.message ?? '')
+      || /sender address rejected|not owned by user/i.test(e?.message ?? '')
+  }
+
   private readable(err: unknown): string {
+    if (this.senderRefused(err)) return 'the mail server does not let this mailbox send from that address'
     if (axios.isAxiosError(err)) {
       const d = err.response?.data as { message?: string } | undefined
       if (err.response?.status === 401 || err.response?.status === 403) return 'the API key was refused'
@@ -261,7 +273,8 @@ export class EmailService {
 
   private async deliver(s: Stored, m: Mail, to: string): Promise<void> {
     const brand = `${env.brand.name} Solutions`
-    const from = `${(s.fromName || env.brand.name).replace(/["<>]/g, '')} <${s.fromAddress}>`
+    const name = (s.fromName || env.brand.name).replace(/["<>]/g, '')
+    const from = `${name} <${s.sendAs || s.fromAddress}>`
     const text = [
       ...(m.heading ? [m.heading] : []),
       ...m.lines,
@@ -280,7 +293,17 @@ export class EmailService {
       }, { headers: { Authorization: `Bearer ${open(s.apiKey)}` }, timeout: 15_000 })
       return
     }
-    await this.transport(s).sendMail({ from, to, subject: m.subject, text, html, ...(s.replyTo ? { replyTo: s.replyTo } : {}) })
+    const message = { from, to, subject: m.subject, text, html, ...(s.replyTo ? { replyTo: s.replyTo } : {}) }
+    try {
+      await this.transport(s).sendMail(message)
+    } catch (err) {
+      const own = (s.username ?? '').toLowerCase()
+      if (!this.senderRefused(err) || !EMAIL_RE.test(own) || own === (s.sendAs || s.fromAddress)) throw err
+      await this.transport(s).sendMail({ ...message, from: `${name} <${own}>` })
+      // Remember it, so the next email goes out at the first try
+      logger.warn('The mail server refuses the chosen sender address; emails now go out from the mailbox itself')
+      await writeSetting(KEY, { ...(await this.stored()), sendAs: own }, null).catch(() => undefined)
+    }
   }
 }
 
