@@ -10,6 +10,7 @@ import { logger } from '@config/logger'
 import { mpesa } from './MpesaService'
 import { billing, monthLabel } from './BillingService'
 import { NotificationService } from './NotificationService'
+import { inNameOf } from './smsName'
 import { normalizeRef } from './payCode'
 import { toMsisdn } from './phone'
 import { nairobiDate } from '../jobs/time'
@@ -365,9 +366,10 @@ export class PaymentEngine {
           : t && t.monthsAhead > 0 && t.paidThrough
             ? `You are paid up to ${monthLabel(t.paidThrough)}${t.towardNext > 0 ? ` and have ${kes(t.towardNext)} towards the next month` : ''}.`
             : balance < 0 ? `Credit: ${kes(-balance)}.` : 'Your account is fully paid.'
-        await this.notify.sendSms(tenant.phone,
+        const agent = await Agent.findByPk(property.agent_id, { attributes: ['business_name', 'reminder_name'] })
+        await this.notify.sendSms(tenant.phone, inNameOf(agent,
           `${property.name} ${unit.unit_number}: payment of ${kes(payment.gross_amount)} received` +
-          `${payment.mpesa_receipt ? ` (${payment.mpesa_receipt})` : ''}. ${tail} Thank you.`)
+          `${payment.mpesa_receipt ? ` (${payment.mpesa_receipt})` : ''}. ${tail} Thank you.`))
       } catch (err) {
         logger.warn(`Receipt SMS not sent for payment ${payment.id}: ${(err as Error).message}`)
       }

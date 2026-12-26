@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
-import { Check, CloudOff, Send, Wifi } from 'lucide-react'
 import { cls } from '../../lib/format'
 import { Count, money } from './parts'
 
@@ -35,7 +34,7 @@ function Sign() {
       <div className="ty-pad" data-signed={signed}>
         <canvas ref={c} aria-label="Draw a signature here to try it" role="img" onPointerDown={(e) => { if (signed) return; last.current = at(e); e.currentTarget.setPointerCapture(e.pointerId) }} onPointerMove={move} onPointerUp={() => { last.current = null }} onPointerCancel={() => { last.current = null }} />
         {ink === 0 && <span>Sign here</span>}
-        {signed && <b><Check className="h-4 w-4" />Signed</b>}
+        {signed && <b>Signed</b>}
       </div>
       <div className="mt-4 flex gap-2"><button type="button" className="bt bt-ink" disabled={ink < 60 || signed} onClick={() => setSigned(true)}>{signed ? 'Copy saved' : 'Sign the lease'}</button><button type="button" className="bt" disabled={ink === 0} onClick={clear}>Clear</button></div>
     </div>
@@ -55,7 +54,7 @@ function Meter() {
   )
 }
 
-const YEAR = [['Jul', 3121400], ['Aug', 3894200], ['Sep', 3642750], ['Oct', 4480300], ['Nov', 4912600], ['Dec', 5570949]] as const
+const YEAR = [['Jul', 3121400], ['Aug', 3894200], ['Sep', 3642750], ['Oct', 4480300], ['Nov', 4912600], ['Dec', 5934301]] as const
 function Report() {
   const [at, setAt] = useState(5)
   const [sent, setSent] = useState(false)
@@ -63,7 +62,7 @@ function Report() {
   return (
     <div className="ty ty-report">
       <div className="flex flex-wrap items-start justify-between gap-4"><h3 className="h3">Reports the landlord gets.</h3>
-        <button type="button" className={cls('bt', sent ? 'bt-ok' : 'bt-gold')} onClick={() => { setSent(true); setTimeout(() => setSent(false), 2600) }}>{sent ? <Check className="h-4 w-4" /> : <Send className="h-4 w-4" />}{sent ? 'Sent by SMS' : 'Send'}</button></div>
+        <button type="button" className={cls('bt', sent ? 'bt-white' : 'bt-gold')} onClick={() => { setSent(true); setTimeout(() => setSent(false), 2600) }}>{sent ? 'Sent by SMS' : 'Send'}</button></div>
       <p className="mt-6 text-[14px] text-ink-400">Net to the landlord, {m}</p>
       <b className="mt-1 block text-[clamp(34px,4.4vw,52px)] font-semibold leading-none tracking-[-.045em]"><Count to={net} /></b>
       <div className="ty-bars" role="group" aria-label="Pick a month">{YEAR.map(([k, v], i) => <button key={k} type="button" aria-pressed={i === at} aria-label={`${k}, ${money(v)}`} onClick={() => setAt(i)} onPointerEnter={(e) => { if (e.pointerType === 'mouse') setAt(i) }}><i style={{ height: `${(v / 5570949) * 86}%` }} /><span>{k}</span></button>)}</div>
@@ -79,7 +78,7 @@ function Offline() {
   return (
     <div className="ty ty-off">
       <div className="flex items-start justify-between gap-4"><h3 className="h3">No signal? Keep going.</h3>
-        <button type="button" role="switch" aria-checked={on} aria-label="Internet" className="sw" onClick={() => setOn((v) => !v)}><i>{on ? <Wifi /> : <CloudOff />}</i></button></div>
+        <span className="sw-l">{on ? 'Online' : 'Offline'}</span><button type="button" role="switch" aria-checked={on} aria-label="Internet" className="sw" onClick={() => setOn((v) => !v)}><i /></button></div>
       <div className="mt-6 min-h-[150px] space-y-2" aria-live="polite">{rows.map((r) => <div key={r.id} className="ty-row"><b>{r.u}</b><span className="num">KES 45,000 cash</span><em data-ok={r.saved}>{r.saved ? 'Synced' : on ? 'Sending' : 'On this phone'}</em></div>)}</div>
       <button type="button" className="bt bt-white mt-4 w-full" onClick={add}>Record a payment</button>
     </div>
@@ -88,9 +87,9 @@ function Offline() {
 
 export function TryIt() {
   return (
-    <section id="try" className="sec" aria-label="Try it">
-      <h2 className="h2">Go on, touch it.</h2>
-      <div className="mt-10 grid gap-4 md:grid-cols-2 lg:mt-14 lg:grid-cols-12 lg:gap-5"><Sign /><Report /><Offline /><Meter /></div>
+    <section id="try" className="tr" aria-label="Try it">
+      <div className="wrap"><h2 className="h2">Try it.</h2>
+      <div className="ty-all"><Sign /><Report /><Offline /><Meter /></div></div>
     </section>
   )
 }

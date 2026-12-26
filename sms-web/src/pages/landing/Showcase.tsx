@@ -49,8 +49,8 @@ export function Showcase() {
   const v = VIEWS[at]
   return (
     <section id="app" ref={ref} className="sh" aria-label="The app">
-      <div className="mx-auto max-w-[1180px] px-5 sm:px-10">
-        <h2 key={v.id} className="h2 sh-line text-center text-white">{v.line}</h2>
+      <div className="wrap">
+        <h2 key={v.id} className="h2 sh-line">{v.line}</h2>
         <div role="tablist" aria-label="Screens" className="sh-tabs" onKeyDown={keys}>
           {VIEWS.map((x, i) => (
             <button key={x.id} ref={(el) => { tabs.current[i] = el }} type="button" role="tab" id={`tab-${x.id}`} aria-controls="screen" aria-selected={i === at} tabIndex={i === at ? 0 : -1} onClick={() => go(i)}>
@@ -64,7 +64,7 @@ export function Showcase() {
             <Phone className="sh-phone">{VIEWS.map((x, i) => (loaded || i === 0) && <Shot key={x.id} phone name={`${x.id}-m`} on={i === at} alt={`${x.tab} on a phone`} />)}</Phone>
           </div>
         </div>
-        <p className="mt-8 text-center text-[13px] text-white/85">Sample agency</p>
+        <p className="sh-note">Sample agency</p>
       </div>
     </section>
   )

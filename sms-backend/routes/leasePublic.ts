@@ -23,26 +23,26 @@ export function page(title: string, body: string): string {
 <meta name="robots" content="noindex">
 <title>${esc(title)}</title>
 <style>
-*{box-sizing:border-box}body{margin:0;font:15px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#111418;background:#F4F4F1}
+*{box-sizing:border-box}body{margin:0;font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#111418;background:#F4F4F1}
 main{max-width:760px;margin:0 auto;padding:24px 14px 64px}
-.card{background:#fff;border:1px solid #E4E4E0;border-radius:14px;padding:20px;margin-bottom:14px}
-.brand{font-weight:700;color:#A07A1F;letter-spacing:.14em;font-size:11px;text-transform:uppercase;margin-bottom:8px}
-h1{font-size:21px;line-height:1.3;margin:0 0 4px}h2{font-size:15px;margin:0 0 10px}.muted{color:#6B7280;font-size:13.5px}
+.card{background:#fff;border:1px solid #E4E4E0;border-radius:8px;padding:20px;margin-bottom:14px}
+.brand{font-weight:800;color:#111418;font-size:15px;letter-spacing:-.01em;margin:-20px -20px 18px;padding:13px 20px;background:#111418;color:#fff;border-radius:7px 7px 0 0;border-bottom:4px solid #E3B62F}
+h1{font-size:27px;font-weight:800;letter-spacing:-.025em;line-height:1.15;margin:0 0 6px}h2{font-size:18px;font-weight:800;margin:0 0 10px}.muted{color:#4B5563;font-size:15px}
 .terms{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}
-.terms div{border:1px solid #EEE;border-radius:10px;padding:9px 11px}.terms span{display:block;color:#6B7280;font-size:12px}.terms b{font-size:14.5px}
-.doc{white-space:pre-wrap;font-size:14.5px;line-height:1.7;color:#1F2937;max-height:60vh;overflow:auto;border:1px solid #EEE;border-radius:10px;padding:16px;background:#FCFCFA}
-label{display:block;font-weight:600;font-size:13.5px;margin:14px 0 6px}
-input[type=text]{width:100%;font:inherit;padding:11px 12px;border:1px solid #D4D4CF;border-radius:10px;background:#fff}
+.terms div{border:1px solid #D4D4CF;border-radius:6px;padding:10px 12px}.terms span{display:block;color:#4B5563;font-size:13.5px}.terms b{font-size:16px}
+.doc{white-space:pre-wrap;font-size:15.5px;line-height:1.65;color:#111418;max-height:60vh;overflow:auto;border:1px solid #D4D4CF;border-radius:6px;padding:16px;background:#fff}
+label{display:block;font-weight:700;font-size:15px;margin:14px 0 6px}
+input[type=text]{width:100%;font:inherit;padding:11px 12px;border:1px solid #6B7280;border-radius:8px;background:#fff}
 input[type=text]:focus{outline:2px solid #111418;outline-offset:1px}
-.pad{position:relative;border:1.5px dashed #BDBDB5;border-radius:12px;background:#fff;touch-action:none}
-canvas{display:block;width:100%;height:170px;border-radius:12px;cursor:crosshair}
-.pad .hint{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);text-align:center;color:#A3A39B;font-size:13px;pointer-events:none}
+.pad{position:relative;border:2px solid #111418;border-radius:8px;background:#fff;touch-action:none}
+canvas{display:block;width:100%;height:170px;border-radius:6px;cursor:crosshair}
+.pad .hint{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);text-align:center;color:#4B5563;font-size:15px;pointer-events:none}
 .row{display:flex;gap:10px;align-items:flex-start;margin-top:14px}.row input{margin-top:4px;width:18px;height:18px}
-button,.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;background:#111418;color:#fff;border:0;border-radius:10px;padding:12px 20px;font:inherit;font-weight:600;cursor:pointer;text-decoration:none}
-button.ghost{background:transparent;color:#374151;padding:6px 10px;font-weight:500;font-size:13px}
-button[disabled]{opacity:.55;cursor:default}.err{color:#9B1C1C;font-size:13.5px;margin-top:10px;min-height:1em}
-.ok{background:#E8F3EC;color:#166534;border-radius:10px;padding:12px 14px;font-weight:600}
-.pdf{width:100%;height:70vh;border:1px solid #EEE;border-radius:10px}
+button,.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;background:#111418;color:#fff;border:0;border-radius:8px;padding:14px 22px;font:inherit;font-weight:700;cursor:pointer;text-decoration:none}
+button.ghost{background:transparent;color:#111418;padding:6px 10px;font-weight:700;font-size:15px;text-decoration:underline}
+button[disabled]{opacity:.55;cursor:default}.err{color:#9B1C1C;font-size:15px;font-weight:600;margin-top:10px;min-height:1em}
+.ok{background:#166534;color:#fff;border-radius:6px;padding:12px 14px;font-weight:600}
+.pdf{width:100%;height:70vh;border:1px solid #D4D4CF;border-radius:6px}
 @media (max-width:560px){.pdf{display:none}}
 </style></head><body><main>${body}</main></body></html>`
 }

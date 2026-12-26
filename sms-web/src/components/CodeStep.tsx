@@ -1,10 +1,9 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type Ref } from 'react'
 import { AxiosError } from 'axios'
 import toast from 'react-hot-toast'
-import { ShieldCheck } from 'lucide-react'
 import { api, errorMessage } from '../lib/api'
 import type { SessionUser } from '../lib/auth'
-import { Button, Field, Input } from './ui'
+import { Button } from './ui'
 
 /** The server's answer when a code must be entered before going on. */
 export interface CodeRequired { codeRequired: true; ticket: string; sentTo: string; via: 'email' | 'sms'; canText: boolean; expiresInMinutes: number; devCode?: string }
@@ -12,6 +11,19 @@ export interface AuthResult { accessToken: string; user: SessionUser }
 export const needsCode = (d: AuthResult | CodeRequired): d is CodeRequired => 'codeRequired' in d
 
 const WAIT = 45
+
+/** Six big boxes over one real field, so typing, pasting and the phone's own code fill all work. */
+export function CodeBoxes({ value, onChange, bad, field }: { value: string; onChange: (v: string) => void; bad?: boolean; field?: Ref<HTMLInputElement> }) {
+  const [here, setHere] = useState(false)
+  return (
+    <div className="code-boxes" data-bad={bad}>
+      {Array.from({ length: 6 }, (_, i) => <span key={i} aria-hidden data-on={here && i === Math.min(value.length, 5)}>{value[i] ?? ''}</span>)}
+      <input ref={field} aria-label="6-digit code" aria-invalid={bad} inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={value} autoFocus
+        onFocus={() => setHere(true)} onBlur={() => setHere(false)} onSelect={(e) => { const n = e.currentTarget.value.length; if (e.currentTarget.selectionStart !== n) e.currentTarget.setSelectionRange(n, n) }}
+        onChange={(e) => onChange(e.target.value.replace(/\D/g, '').slice(0, 6))} />
+    </div>
+  )
+}
 
 /**
  * The 6-digit code we emailed (or texted). Used for sign-in, sign-up and a
@@ -65,28 +77,17 @@ export function CodeStep({ start, action, onDone, onRestart, onBack, backLabel =
     } catch (err) { failed(err, 'Could not send the code') } finally { setSending(false) }
   }
 
-  const link = 'font-semibold text-ink-900 underline decoration-gold-400 decoration-2 underline-offset-4 disabled:opacity-50'
   return (
-    <form onSubmit={(e: FormEvent) => { e.preventDefault(); void check(code) }} className="space-y-4" noValidate>
-      <p className="text-[14px] text-ink-600">We sent a code to <span className="font-semibold text-ink-900">{step.sentTo}</span>. It works for {step.expiresInMinutes} minutes.</p>
-      <Field label="6-digit code">
-        <Input ref={input} inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} autoFocus placeholder="••••••" invalid={!!error}
-          className="text-center text-[20px] font-bold tracking-[0.5em]"
-          onChange={(e) => {
-            const v = e.target.value.replace(/\D/g, '').slice(0, 6)
-            setCode(v)
-            if (v.length === 6 && v !== code) void check(v)
-          }} />
-      </Field>
-      {error && <div role="alert" className="rounded-xl bg-bad-50 px-3.5 py-2.5 text-[13.5px] text-bad-700">{error}</div>}
-      <Button type="submit" block loading={busy} icon={<ShieldCheck className="h-4 w-4" />}>{action}</Button>
-      <div className="space-y-1.5 text-center text-[13.5px] text-ink-500">
-        <p>
-          {step.via === 'email' ? 'Not there? Check your spam folder. ' : 'No SMS yet? '}
-          {wait > 0 ? <>You can ask again in {wait}s.</> : <button type="button" disabled={sending} onClick={() => void resend(false)} className={link}>Send a new code</button>}
-        </p>
-        {step.via === 'email' && step.canText && wait <= 0 && <p><button type="button" disabled={sending} onClick={() => void resend(true)} className={link}>Text it to my phone instead</button></p>}
-        <p><button type="button" onClick={onBack} className="font-semibold text-ink-600 hover:text-ink-900">{backLabel}</button></p>
+    <form onSubmit={(e: FormEvent) => { e.preventDefault(); void check(code) }} className="code" noValidate>
+      <h1>Enter the code</h1>
+      <p className="auth-lead">Sent to <b>{step.sentTo}</b></p>
+      <CodeBoxes field={input} value={code} bad={!!error} onChange={(v) => { setCode(v); if (v.length === 6 && v !== code) void check(v) }} />
+      {error && <div role="alert" className="auth-bad mt-4">{error}</div>}
+      <Button type="submit" block loading={busy} className="mt-6">{action}</Button>
+      <div className="auth-foot space-y-3">
+        {wait > 0 ? <p>New code in {wait}s</p> : <p><button type="button" disabled={sending} onClick={() => void resend(false)}>Send a new code</button></p>}
+        {step.via === 'email' && step.canText && wait <= 0 && <p><button type="button" disabled={sending} onClick={() => void resend(true)}>Text it to me</button></p>}
+        <p><button type="button" onClick={onBack}>{backLabel}</button></p>
       </div>
     </form>
   )

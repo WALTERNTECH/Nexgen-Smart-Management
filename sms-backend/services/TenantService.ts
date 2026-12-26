@@ -3,6 +3,7 @@ import { Tenant, Unit, Property, Payment, Charge, ChargeType, Agent, UnitTypeGro
 import { normalizeRef, accountFor } from './payCode'
 import { mpesa } from './MpesaService'
 import { NotificationService, SmsAccountError } from './NotificationService'
+import { inNameOf } from './smsName'
 import { redisGet, redisSet } from '@config/redis'
 import { nairobiDate } from '../jobs/time'
 import { pick } from './pick'
@@ -167,7 +168,7 @@ export class TenantService {
       include: [{ model: Unit, as: 'unit', required: true, include: [
         { model: UnitTypeGroup, as: 'unit_type_group', attributes: ['rent_amount'] },
         { model: Property, as: 'property', required: true, where: { agent_id: agentId, ...(target.propertyId ? { id: target.propertyId } : {}) },
-          include: [{ model: Agent, as: 'agent', attributes: ['business_name'] }] },
+          include: [{ model: Agent, as: 'agent', attributes: ['business_name', 'reminder_name'] }] },
       ] }],
       order: [['created_at', 'ASC']],
     })
@@ -186,10 +187,9 @@ export class TenantService {
         const p = unit.property as Property
         const rent = (unit.unit_type_group as UnitTypeGroup | undefined)?.rent_amount ?? p.default_rent ?? 0
         const token = p.electricity_billing === 'token' || unit.electricity_token
-        const text = `Dear ${t.full_name.trim().split(/\s+/)[0]}, pay your rent for ${unit.unit_number}, ${p.name} by M-Pesa or bank app: Paybill ${paybill}, Account ${accountFor(p.pay_code, unit.unit_number)}.`
+        const text = inNameOf(p.agent as Agent | undefined, `Dear ${t.full_name.trim().split(/\s+/)[0]}, pay your rent for ${unit.unit_number}, ${p.name} by M-Pesa or bank app: Paybill ${paybill}, Account ${accountFor(p.pay_code, unit.unit_number)}.`
           + (rent > 0 ? ` Rent is KES ${rent.toLocaleString('en-KE')}, due by day ${p.rent_due_day ?? 5} of each month.` : '')
-          + (token && unit.electricity_meter ? ` Your electricity token meter is ${unit.electricity_meter}.` : '')
-          + ` ${(p.agent as Agent | undefined)?.business_name ?? ''}`.trimEnd()
+          + (token && unit.electricity_meter ? ` Your electricity token meter is ${unit.electricity_meter}.` : ''))
         try {
           await sms.sendSms(t.phone, text)
           await redisSet(`paydetails:${t.id}`, '1', target.tenantId ? 600 : 86400)

@@ -6,9 +6,7 @@
   html { -webkit-text-size-adjust: 100%; }
   body {
     @apply bg-paper text-ink-900 antialiased;
-    background-image: radial-gradient(rgba(17, 20, 24, 0.07) 1px, transparent 1px);
-    background-size: 18px 18px;
-    font-feature-settings: 'cv11', 'ss01';
+    font-synthesis: none;
   }
   .auth-bg body, body.auth-bg { background: #fff; }
   ::selection { background: #F1E6C4; }
@@ -18,28 +16,40 @@
 }
 
 @layer components {
-  .card { @apply rounded-2xl border border-ink-200 bg-white shadow-card; }
-  .label { @apply mb-1.5 block text-[13px] font-medium text-ink-700; }
+  .card { @apply rounded-xl border border-ink-200 bg-white; }
+  .label { @apply mb-1.5 block text-[14px] font-semibold text-ink-800; }
   .input {
-    @apply block h-11 w-full rounded-xl border border-ink-300 bg-white px-3.5 text-[15px] text-ink-900 outline-none transition
-           placeholder:text-ink-400 focus:border-ink-900 focus:ring-4 focus:ring-ink-900/10 disabled:bg-ink-50 disabled:text-ink-500;
+    @apply block h-11 w-full rounded-lg border border-ink-300 bg-white px-3.5 text-[15px] text-ink-900 outline-none transition
+           placeholder:text-ink-400 focus:border-ink-900 focus:ring-1 focus:ring-ink-900 disabled:bg-ink-50 disabled:text-ink-500;
   }
-  .input-invalid { @apply border-bad-600 focus:border-bad-600 focus:ring-bad-600/10; }
+  .input-invalid { @apply border-bad-600 focus:border-bad-600 focus:ring-bad-600; }
   textarea.input { @apply h-auto py-2.5; }
   .btn {
-    @apply inline-flex h-11 select-none items-center justify-center gap-2 whitespace-nowrap rounded-xl px-4 text-[14px] font-semibold
-           transition active:translate-y-px disabled:pointer-events-none disabled:opacity-50;
+    @apply inline-flex h-11 select-none items-center justify-center gap-2 whitespace-nowrap rounded-lg px-[18px] text-[14.5px] font-bold
+           transition-colors disabled:pointer-events-none disabled:opacity-50;
   }
-  .btn-sm { @apply h-9 rounded-lg px-3 text-[13px]; }
-  .btn-primary { @apply bg-ink-900 text-white shadow-btn hover:bg-ink-800; }
-  .btn-gold { @apply bg-gold-600 text-white shadow-btn hover:bg-gold-700; }
-  .btn-secondary { @apply border border-ink-300 bg-white text-ink-900 shadow-card hover:bg-ink-50; }
+  .btn-sm { @apply h-9 rounded-md px-3 text-[13.5px]; }
+  .btn-primary { @apply bg-ink-900 text-white hover:bg-ink-700; }
+  .btn-gold { @apply bg-gold-300 text-ink-950 hover:bg-gold-400; }
+  .btn-secondary { @apply border border-ink-900 bg-white text-ink-900 hover:bg-ink-900 hover:text-white; }
   .btn-ghost { @apply text-ink-700 hover:bg-ink-100; }
-  .btn-danger { @apply bg-bad-600 text-white shadow-btn hover:bg-bad-700; }
-  .chip { @apply inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[12px] font-semibold; }
-  .th { @apply px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wide text-ink-500; }
+  .btn-danger { @apply bg-bad-600 text-white hover:bg-bad-700; }
+  .chip { @apply inline-flex items-center gap-1 whitespace-nowrap rounded px-2 py-[3px] text-[12.5px] font-bold; }
+  .th { @apply px-4 py-3 text-left text-[13px] font-semibold text-ink-600; }
   .td { @apply px-4 py-3 align-middle; }
 }
+
+/* Sign-in, sign-up and codes: large and plain */
+.auth h1 { font-size: clamp(33px, 4vw, 42px); font-weight: 750; letter-spacing: -.028em; line-height: 1.05; }
+.code h1 { font-size: 26px; font-weight: 750; letter-spacing: -.02em; } .auth .code h1 { font-size: clamp(33px, 4vw, 42px); }
+.auth-lead { margin-top: 10px; font-size: 17px; line-height: 1.45; color: #2A2F37; } .auth-lead b { font-weight: 700; color: #0B0D10; }
+.auth .label { font-size: 15.5px; } .auth .input, .auth .field { height: 54px; border-color: #6B7280; font-size: 17px; } .auth .btn:not(.btn-sm) { height: 56px; font-size: 17px; }
+.auth-foot { margin-top: 26px; font-size: 16px; color: #2A2F37; } .auth-foot :is(a, button) { font-weight: 700; color: #0B0D10; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+.auth-bad { border-left: 4px solid #B42318; background: #FBEAEA; padding: 13px 15px; font-size: 16px; font-weight: 600; color: #9B1C1C; }
+.code-boxes { position: relative; display: grid; grid-template-columns: repeat(6, 1fr); gap: clamp(6px, 2vw, 10px); margin-top: 28px; }
+.code-boxes span { display: grid; place-items: center; height: clamp(62px, 18vw, 76px); border: 2px solid #6B7280; border-radius: 8px; background: #fff; font-size: 34px; font-weight: 750; font-variant-numeric: tabular-nums; color: #0B0D10; }
+.code-boxes span[data-on='true'] { border-color: #0B0D10; box-shadow: inset 0 -5px 0 #C9A227; } .code-boxes[data-bad='true'] span { border-color: #B42318; }
+.code-boxes input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font-size: 16px; cursor: text; }
 
 /* Safe areas for installed app on phones */
 .pb-safe { padding-bottom: env(safe-area-inset-bottom); }

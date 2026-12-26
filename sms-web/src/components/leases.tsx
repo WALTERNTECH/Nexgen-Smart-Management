@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
-import { Check as CheckIcon, Copy, FileUp, MessageCircle, Send } from 'lucide-react'
+import { FileUp } from 'lucide-react'
 import { errorMessage, fetchBlob, get, getPaged, patch, post, printBlob, saveBlob } from '../lib/api'
 import type { Lease, LeasePreview, LeaseSent, LeaseStatus, LeaseTemplate, Tenant } from '../lib/types'
 import { cls, date, dateTime, kes, prettyPhone } from '../lib/format'
@@ -14,9 +14,9 @@ export const LEASE_FIELDS = [
 ]
 
 const LEASE_BADGE: Record<LeaseStatus, [string, string]> = {
-  sent: ['bg-warn-50 text-warn-700', 'Awaiting signature'],
-  viewed: ['bg-warn-50 text-warn-700', 'Opened, not signed'],
-  signed: ['bg-ok-50 text-ok-700', 'Signed'],
+  sent: ['bg-gold-300 text-ink-950', 'Awaiting signature'],
+  viewed: ['bg-gold-300 text-ink-950', 'Opened, not signed'],
+  signed: ['bg-ok-700 text-white', 'Signed'],
   cancelled: ['bg-ink-100 text-ink-600', 'Cancelled'],
 }
 export function LeaseBadge({ status }: { status: LeaseStatus }) {
@@ -106,14 +106,14 @@ export function SendLeaseModal({ open, onClose, tenant: given }: { open: boolean
   const footer = sent
     ? <Button onClick={onClose}>Done</Button>
     : <><Button variant="secondary" onClick={onClose}>Cancel</Button>
-      <Button icon={<Send className="h-4 w-4" />} loading={send.isPending} disabled={!tenant || preview.isError}
+      <Button loading={send.isPending} disabled={!tenant || preview.isError}
         onClick={() => { setError(null); if (end && start && end <= start) return setError('The lease must end after it starts'); send.mutate() }}>Send to tenant’s phone</Button></>
 
   return (
     <Modal open={open} onClose={onClose} size="xl" title={sent ? 'Lease sent' : 'Send a lease'}
       subtitle={tenant ? `${tenant.full_name} · ${prettyPhone(tenant.phone)}` : 'Choose the tenant'} footer={footer}>
       {sent ? <SentLink sent={sent} tenant={tenant!} /> : !tenant ? <TenantPicker onPick={setPicked} /> : (
-        <div className="grid gap-5 lg:grid-cols-[minmax(0,320px)_minmax(0,1fr)]">
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,320px)_minmax(0,1fr)]">
           <div className="space-y-4">
             <Field label="Agreement" hint={!templates.data?.length ? 'Using the FPESA standard agreement. Add your own under Leases.' : undefined}>
               <Select value={templateId} onChange={(e) => setTemplateId(e.target.value)}>
@@ -132,25 +132,25 @@ export function SendLeaseModal({ open, onClose, tenant: given }: { open: boolean
             <Field label="Notice period" hint="e.g. one month’s, two months’">
               <Input value={notice} maxLength={40} onChange={(e) => setNotice(e.target.value)} />
             </Field>
-            <p className="rounded-xl bg-ink-50 p-3 text-[13px] leading-relaxed text-ink-600">
+            <p className="rounded-lg bg-ink-50 p-3 text-[14px] leading-relaxed text-ink-600">
               The tenant gets an SMS with a private link. They read the agreement, type their name and sign with their finger. The signed copy is saved on their tenant record.
             </p>
-            {error && <div className="rounded-xl bg-bad-50 px-3.5 py-2.5 text-[13.5px] text-bad-700">{error}</div>}
+            {error && <div className="border-l-4 border-bad-600 bg-bad-50 px-3.5 py-2.5 text-[14.5px] font-medium text-ink-900">{error}</div>}
           </div>
           <div className="min-w-0">
             <div className="mb-2 flex items-center justify-between">
-              <span className="text-[12px] font-semibold uppercase tracking-wide text-ink-500">What the tenant will read</span>
-              {preview.isFetching && <span className="text-[12px] text-ink-400">Updating…</span>}
+              <span className="text-[13px] font-semibold text-ink-500">What the tenant will read</span>
+              {preview.isFetching && <span className="text-[13px] text-ink-500">Updating…</span>}
             </div>
-            {preview.isError ? <div className="rounded-xl bg-bad-50 px-3.5 py-2.5 text-[13.5px] text-bad-700">{errorMessage(preview.error)}</div>
+            {preview.isError ? <div className="border-l-4 border-bad-600 bg-bad-50 px-3.5 py-2.5 text-[14.5px] font-medium text-ink-900">{errorMessage(preview.error)}</div>
               : !preview.data ? <Loading /> : preview.data.kind === 'pdf' ? (
-                <div className="rounded-xl border border-ink-200 p-4 text-[14px] text-ink-700">
+                <div className="rounded-lg border border-ink-200 p-4 text-[15px] text-ink-700">
                   <p className="font-semibold">{preview.data.title} (your PDF)</p>
                   <p className="mt-1 text-ink-500">The tenant reads your PDF as uploaded. A signature page with these terms is added when they sign:</p>
                   <TermsList terms={preview.data.terms} />
                 </div>
               ) : (
-                <div className="max-h-[52vh] overflow-y-auto whitespace-pre-wrap rounded-xl border border-ink-200 bg-[#FCFCFA] p-4 text-[13.5px] leading-relaxed text-ink-800">{preview.data.body}</div>
+                <div className="max-h-[52vh] overflow-y-auto whitespace-pre-wrap rounded-lg border border-ink-200 bg-[#FCFCFA] p-4 text-[14.5px] leading-relaxed text-ink-800">{preview.data.body}</div>
               )}
           </div>
         </div>
@@ -161,7 +161,7 @@ export function SendLeaseModal({ open, onClose, tenant: given }: { open: boolean
 
 function TermsList({ terms }: { terms: LeasePreview['terms'] }) {
   return (
-    <dl className="mt-3 grid grid-cols-2 gap-2 text-[13px]">
+    <dl className="mt-3 grid grid-cols-2 gap-2 text-[14px]">
       {[['Starts', date(terms.start_date)], ['Ends', terms.end_date ? date(terms.end_date) : 'No fixed end'], ['Rent', kes(terms.rent)], ['Deposit', kes(terms.deposit)]].map(([k, v]) => (
         <div key={k} className="rounded-lg bg-ink-50 px-2.5 py-1.5"><dt className="text-ink-500">{k}</dt><dd className="font-semibold">{v}</dd></div>
       ))}
@@ -174,18 +174,18 @@ function SentLink({ sent, tenant }: { sent: LeaseSent; tenant: LeaseTenant }) {
   const wa = `https://wa.me/${tenant.phone.replace(/\D/g, '')}?text=${encodeURIComponent(`Hello ${tenant.full_name.split(' ')[0]}, please read and sign your lease here: ${sent.link}`)}`
   return (
     <div className="space-y-4">
-      <div className={cls('rounded-xl px-4 py-3 text-[14px]', sent.sms_sent ? 'bg-ok-50 text-ok-700' : 'bg-warn-50 text-warn-700')}>
+      <div className={cls('border-l-4 px-4 py-3 text-[15px] font-medium text-ink-900', sent.sms_sent ? 'border-ok-600 bg-ok-50' : 'border-gold-300 bg-gold-50')}>
         {sent.sms_sent ? `An SMS with the signing link went to ${prettyPhone(tenant.phone)}.` : `The lease is saved, but the SMS did not go out${sent.sms_error ? ` (${sent.sms_error})` : ''}. Share the link yourself.`}
       </div>
       <Field label="Signing link" hint="Private to this tenant. It works for 30 days; resend for a fresh one.">
         <div className="flex gap-2">
           <Input readOnly value={sent.link} onFocus={(e) => e.target.select()} />
-          <Button variant="secondary" icon={copied ? <CheckIcon className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+          <Button variant="secondary"
             onClick={() => { void navigator.clipboard?.writeText(sent.link); setCopied(true) }}>{copied ? 'Copied' : 'Copy'}</Button>
         </div>
       </Field>
-      <a href={wa} target="_blank" rel="noopener noreferrer" className="btn btn-secondary inline-flex"><MessageCircle className="h-4 w-4" />Also send on WhatsApp</a>
-      <p className="text-[13px] text-ink-500">You will see “Signed” on the tenant’s page as soon as they sign, and you get an SMS.</p>
+      <a href={wa} target="_blank" rel="noopener noreferrer" className="btn btn-secondary inline-flex">Also send on WhatsApp</a>
+      <p className="text-[14px] text-ink-500">You will see “Signed” on the tenant’s page as soon as they sign, and you get an SMS.</p>
     </div>
   )
 }
@@ -203,16 +203,16 @@ function TenantPicker({ onPick }: { onPick: (t: LeaseTenant) => void }) {
     <div className="space-y-3">
       <SearchInput value={search} onChange={setSearch} placeholder="Search tenant name, phone or unit" />
       {list.isLoading ? <Loading /> : (
-        <ul className="divide-y divide-ink-100 rounded-xl border border-ink-200">
+        <ul className="divide-y divide-ink-200 rounded-lg border border-ink-200">
           {(list.data?.rows ?? []).map((t) => (
             <li key={t.id}>
               <button onClick={() => onPick(t)} className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-ink-50">
-                <span className="min-w-0"><span className="block truncate font-semibold">{t.full_name}</span><span className="text-[12.5px] text-ink-500">{t.unit?.property?.name} · {t.unit?.unit_number}</span></span>
-                <span className="shrink-0 text-[12.5px] text-ink-500">Moved in {date(t.lease_start)}</span>
+                <span className="min-w-0"><span className="block truncate font-semibold">{t.full_name}</span><span className="text-[13.5px] text-ink-500">{t.unit?.property?.name} · {t.unit?.unit_number}</span></span>
+                <span className="shrink-0 text-[13.5px] text-ink-500">Moved in {date(t.lease_start)}</span>
               </button>
             </li>
           ))}
-          {!list.data?.rows.length && <li className="p-5 text-center text-[14px] text-ink-500">No tenants match.</li>}
+          {!list.data?.rows.length && <li className="p-5 text-center text-[15px] text-ink-500">No tenants match.</li>}
         </ul>
       )}
     </div>
@@ -282,26 +282,26 @@ export function TemplateModal({ open, onClose, template, kind }: { open: boolean
       <div className="space-y-4">
         <Field label="Name"><Input value={name} maxLength={120} onChange={(e) => setName(e.target.value)} placeholder="e.g. Standard 12-month lease" /></Field>
         {kind === 'pdf' && !editing && (
-          <label className="flex cursor-pointer flex-col items-center gap-2 rounded-2xl border-2 border-dashed border-ink-200 px-6 py-8 text-center hover:border-ink-400">
+          <label className="flex cursor-pointer flex-col items-center gap-2 rounded-xl border-2 border-dashed border-ink-200 px-6 py-8 text-center hover:border-ink-400">
             <FileUp className="h-6 w-6 text-ink-500" />
-            <span className="text-[14px] font-semibold text-ink-800">{file ? file.name : 'Choose a PDF file'}</span>
-            <span className="text-[12.5px] text-ink-500">{file ? kb(file.size) : 'Up to 3 MB, without a password'}</span>
+            <span className="text-[15px] font-semibold text-ink-800">{file ? file.name : 'Choose a PDF file'}</span>
+            <span className="text-[13.5px] text-ink-500">{file ? kb(file.size) : 'Up to 3 MB, without a password'}</span>
             <input type="file" accept="application/pdf,.pdf" className="sr-only" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
           </label>
         )}
         {kind === 'text' && (
           <>
             <div>
-              <div className="mb-1.5 text-[12px] font-semibold uppercase tracking-wide text-ink-500">Insert a field</div>
+              <div className="mb-1.5 text-[13px] font-semibold text-ink-500">Insert a field</div>
               <div className="flex flex-wrap gap-1.5">
-                {LEASE_FIELDS.map((f) => <button key={f} type="button" onClick={() => insert(f)} className="rounded-lg border border-ink-200 bg-white px-2 py-1 text-[12px] font-medium text-ink-700 hover:border-ink-400">{f}</button>)}
+                {LEASE_FIELDS.map((f) => <button key={f} type="button" onClick={() => insert(f)} className="rounded-lg border border-ink-200 bg-white px-2 py-1 text-[13px] font-medium text-ink-700 hover:border-ink-400">{f}</button>)}
               </div>
             </div>
-            <Textarea ref={area} value={body} onChange={(e) => setBody(e.target.value.slice(0, 40000))} className="min-h-[46vh] font-[inherit] text-[13.5px] leading-relaxed" />
-            <p className="text-[12.5px] text-ink-500">This is a general template, not legal advice. Have your lawyer check it before you use it.</p>
+            <Textarea ref={area} value={body} onChange={(e) => setBody(e.target.value.slice(0, 40000))} className="min-h-[46vh] font-[inherit] text-[14.5px] leading-relaxed" />
+            <p className="text-[13.5px] text-ink-500">This is a general template, not legal advice. Have your lawyer check it before you use it.</p>
           </>
         )}
-        {error && <div className="rounded-xl bg-bad-50 px-3.5 py-2.5 text-[13.5px] text-bad-700">{error}</div>}
+        {error && <div className="border-l-4 border-bad-600 bg-bad-50 px-3.5 py-2.5 text-[14.5px] font-medium text-ink-900">{error}</div>}
       </div>
     </Modal>
   )
@@ -328,13 +328,13 @@ export function UploadDocModal({ open, onClose, tenantId }: { open: boolean; onC
       <div className="space-y-4">
         <Field label="What is it?"><Select value={kind} onChange={(e) => setKind(e.target.value)}>{Object.entries(label).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select></Field>
         <Field label="Title" optional><Input value={title} maxLength={160} onChange={(e) => setTitle(e.target.value)} placeholder={label[kind as keyof typeof label]} /></Field>
-        <label className="flex cursor-pointer flex-col items-center gap-2 rounded-2xl border-2 border-dashed border-ink-200 px-6 py-7 text-center hover:border-ink-400">
+        <label className="flex cursor-pointer flex-col items-center gap-2 rounded-xl border-2 border-dashed border-ink-200 px-6 py-7 text-center hover:border-ink-400">
           <FileUp className="h-6 w-6 text-ink-500" />
-          <span className="text-[14px] font-semibold text-ink-800">{file ? file.name : 'Choose a file'}</span>
-          {file && <span className="text-[12.5px] text-ink-500">{kb(file.size)}</span>}
+          <span className="text-[15px] font-semibold text-ink-800">{file ? file.name : 'Choose a file'}</span>
+          {file && <span className="text-[13.5px] text-ink-500">{kb(file.size)}</span>}
           <input type="file" accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png" className="sr-only" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
         </label>
-        {error && <div className="rounded-xl bg-bad-50 px-3.5 py-2.5 text-[13.5px] text-bad-700">{error}</div>}
+        {error && <div className="border-l-4 border-bad-600 bg-bad-50 px-3.5 py-2.5 text-[14.5px] font-medium text-ink-900">{error}</div>}
       </div>
     </Modal>
   )
@@ -359,7 +359,7 @@ export function LeaseRow({ lease, showTenant, onChanged }: { lease: Lease; showT
           <span className="font-semibold text-ink-900">{showTenant && lease.tenant ? lease.tenant.full_name : lease.title}</span>
           <LeaseBadge status={lease.status} />
         </div>
-        <div className="mt-0.5 text-[12.5px] text-ink-500">
+        <div className="mt-0.5 text-[13.5px] text-ink-500">
           {showTenant && lease.tenant ? `${lease.tenant.property} · ${lease.tenant.unit} · ` : ''}
           Starts {date(lease.start_date)}{lease.end_date ? `, ends ${date(lease.end_date)}` : ''}
           {' · '}{lease.status === 'signed' ? `signed by ${lease.signer_name} ${dateTime(lease.signed_at)}` : `sent ${dateTime(lease.sent_at)}`}

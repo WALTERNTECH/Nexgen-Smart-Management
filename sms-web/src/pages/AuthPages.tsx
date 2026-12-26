@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom'
-import { ArrowLeft, Eye, EyeOff, KeyRound, Landmark, Lock, MessageSquareText, ShieldCheck } from 'lucide-react'
+import { Eye, EyeOff } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { clearLocalData } from '../lib/offline'
 import toast from 'react-hot-toast'
@@ -10,28 +10,26 @@ import { useBanks } from '../lib/queries'
 import { Brand } from '../components/Brand'
 import { Button, Check, Field, Input, PhoneInput, Select, phoneError } from '../components/ui'
 import { cls } from '../lib/format'
-import { CodeStep, needsCode, type AuthResult, type CodeRequired } from '../components/CodeStep'
+import { CodeBoxes, CodeStep, needsCode, type AuthResult, type CodeRequired } from '../components/CodeStep'
 
-function useWhitePage() {
+const LIT = '110111011101101111011011110111101011'
+
+/** Sign-in, sign-up and codes: the brand on solid black, the form on solid white. */
+export function AuthShell({ children, wide, owner }: { children: ReactNode; wide?: boolean; owner?: boolean }) {
   useEffect(() => {
     document.body.classList.add('auth-bg')
     return () => document.body.classList.remove('auth-bg')
   }, [])
-}
-
-export function AuthShell({ children, wide }: { children: ReactNode; wide?: boolean }) {
-  useWhitePage()
   return (
-    <div className="flex min-h-dvh flex-col bg-white">
-      <div className="flex flex-1 flex-col items-center px-4 py-8 sm:justify-center sm:py-12">
-        <div className={cls('w-full', wide ? 'max-w-[520px]' : 'max-w-[420px]')}>
-          <div className="mb-7 flex justify-center"><Brand /></div>
-          <div className="rounded-2xl border border-ink-200 bg-white p-6 shadow-[0_1px_3px_rgba(17,20,24,.06),0_12px_32px_-16px_rgba(17,20,24,.18)] sm:p-8">
-            {children}
-          </div>
-        </div>
-      </div>
-      <p className="pb-6 text-center text-[12px] text-ink-400">© {new Date().getFullYear()} FPESA MarketSync Solutions</p>
+    <div className="flex min-h-dvh flex-col bg-white lg:grid lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+      <aside className="pt-safe relative flex flex-col bg-ink-950 text-white lg:sticky lg:top-0 lg:h-dvh lg:overflow-hidden">
+        <div className="px-5 py-4 sm:px-8 lg:px-12 lg:pt-11"><Link to="/" aria-label="FPESA MarketSync home" className="inline-block"><Brand dark /></Link></div>
+        <p className="mt-auto hidden max-w-[11ch] px-12 text-[clamp(34px,3.5vw,52px)] font-extrabold leading-[1.02] tracking-[-.03em] lg:block">{owner ? 'Your buildings, live.' : 'Run every estate.'}</p>
+        <div className="mx-12 mt-10 hidden grid-cols-9 gap-2 lg:grid" aria-hidden>{LIT.split('').map((x, i) => <i key={i} className={cls('h-11', x === '1' ? 'bg-gold-300' : 'bg-ink-800')} />)}</div>
+      </aside>
+      <main className="flex flex-1 flex-col px-5 pb-10 pt-9 sm:px-8 sm:pt-14 lg:min-h-dvh lg:justify-center lg:py-14">
+        <div className={cls('auth mx-auto w-full', wide ? 'max-w-[560px]' : 'max-w-[440px]')}>{children}</div>
+      </main>
     </div>
   )
 }
@@ -89,7 +87,6 @@ export function LoginPage() {
 
   if (code) return (
     <AuthShell>
-      <h1 className="mb-1 text-[22px] font-bold tracking-tight text-ink-900">Check your {code.via === 'sms' ? 'phone' : 'email'}</h1>
       <CodeStep key={code.ticket} start={code} action="Sign in" onDone={enter} backLabel="Use another account"
         onBack={() => { setCode(null); setPassword('') }} onRestart={(m) => { setCode(null); setPassword(''); setError(m) }} />
     </AuthShell>
@@ -97,10 +94,9 @@ export function LoginPage() {
 
   return (
     <AuthShell>
-      <h1 className="text-[22px] font-bold tracking-tight text-ink-900">Sign in</h1>
-      <p className="mt-1 text-[14px] text-ink-500">Welcome back. Sign in to manage your properties.</p>
+      <h1>Sign in</h1>
       {params.get('expired') && !error && (
-        <div className="mt-5 rounded-xl border border-warn-600/20 bg-warn-50 px-3.5 py-2.5 text-[13.5px] text-warn-700">Your session ended. Sign in again.</div>
+        <div className="mt-5 border-l-4 border-gold-300 bg-gold-50 px-3.5 py-2.5 text-[13.5px] font-medium text-ink-900">Your session ended. Sign in again.</div>
       )}
       <form onSubmit={submit} className="mt-6 space-y-4" noValidate>
         <Field label="Email address">
@@ -112,13 +108,10 @@ export function LoginPage() {
         <div className="-mt-1 text-right">
           <Link to={`/forgot-password${email.trim() ? `?email=${encodeURIComponent(email.trim())}` : ''}`} className="text-[13.5px] font-semibold text-ink-700 hover:text-ink-900 hover:underline">Forgot password?</Link>
         </div>
-        {error && <div className="rounded-xl bg-bad-50 px-3.5 py-2.5 text-[13.5px] text-bad-700">{error}</div>}
-        <Button type="submit" block loading={busy} icon={<Lock className="h-4 w-4" />}>Sign in</Button>
+        {error && <div role="alert" className="auth-bad">{error}</div>}
+        <Button type="submit" block loading={busy}>Sign in</Button>
       </form>
-      <div className="mt-6 border-t border-ink-100 pt-5 text-center text-[14px] text-ink-600">
-        New agent? <Link to="/register" className="font-semibold text-ink-900 underline decoration-gold-400 decoration-2 underline-offset-4">Create an account</Link>
-        <div className="mt-2.5">Own the building? <Link to="/owner/login" className="font-semibold text-ink-900 underline decoration-gold-400 decoration-2 underline-offset-4">Owner sign in</Link></div>
-      </div>
+      <p className="auth-foot">New agent? <Link to="/register">Create an account</Link></p>
     </AuthShell>
   )
 }
@@ -178,33 +171,30 @@ export function ForgotPasswordPage() {
 
   return (
     <AuthShell>
-      <Link to="/login" className="mb-4 inline-flex items-center gap-1.5 text-[13.5px] font-semibold text-ink-600 hover:text-ink-900"><ArrowLeft className="h-4 w-4" />Back to sign in</Link>
-      <h1 className="text-[22px] font-bold tracking-tight text-ink-900">Reset your password</h1>
+      
+      <h1>Reset your password</h1>
       {step === 'ask' ? (
         <>
-          <p className="mt-1 text-[14px] text-ink-500">We will send a 6-digit code to the phone (and email) on your account.</p>
           <form onSubmit={sendCode} className="mt-6 space-y-4" noValidate>
             <Field label="Email or phone number">
               <Input value={identifier} onChange={(e) => setIdentifier(e.target.value)} autoComplete="username" autoFocus placeholder="you@agency.co.ke or 0712 345 678" />
             </Field>
-            {error && <div className="rounded-xl bg-bad-50 px-3.5 py-2.5 text-[13.5px] text-bad-700">{error}</div>}
-            <Button type="submit" block loading={busy} icon={<MessageSquareText className="h-4 w-4" />}>Send me a code</Button>
+            {error && <div role="alert" className="auth-bad">{error}</div>}
+            <Button type="submit" block loading={busy}>Send me a code</Button>
+            <p className="auth-foot"><Link to="/login">Back to sign in</Link></p>
           </form>
         </>
       ) : (
         <>
-          <p className="mt-1 text-[14px] text-ink-500">We sent a code to <span className="font-semibold text-ink-800">{hint}</span>. It expires in 15 minutes.</p>
+          <p className="auth-lead">Code sent to <b>{hint}</b></p>
           <form onSubmit={reset} className="mt-6 space-y-4" noValidate>
-            <Field label="6-digit code">
-              <Input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} autoFocus
-                className="text-center text-[20px] font-bold tracking-[0.5em]" placeholder="••••••" />
-            </Field>
+            <CodeBoxes value={code} onChange={setCode} />
             <Field label="New password" hint="At least 8 characters"><PasswordInput value={password} onChange={setPassword} autoComplete="new-password" /></Field>
             <Field label="Repeat the new password"><PasswordInput value={confirm} onChange={setConfirm} autoComplete="new-password" /></Field>
-            {error && <div className="rounded-xl bg-bad-50 px-3.5 py-2.5 text-[13.5px] text-bad-700">{error}</div>}
-            <Button type="submit" block loading={busy} icon={<KeyRound className="h-4 w-4" />}>Change password</Button>
+            {error && <div role="alert" className="auth-bad">{error}</div>}
+            <Button type="submit" block loading={busy}>Change password</Button>
             <p className="text-center text-[13.5px] text-ink-500">
-              No SMS? {wait > 0 ? <>You can ask again in {wait}s.</> : <button type="button" onClick={() => sendCode()} className="font-semibold text-ink-900 underline decoration-gold-400 decoration-2 underline-offset-4">Send a new code</button>}
+              No SMS? {wait > 0 ? <>You can ask again in {wait}s.</> : <button type="button" onClick={() => sendCode()} className="font-semibold text-ink-900 underline decoration-gold-300 decoration-2 underline-offset-4">Send a new code</button>}
             </p>
           </form>
         </>
@@ -316,7 +306,6 @@ export function RegisterPage() {
 
   if (code) return (
     <AuthShell>
-      <h1 className="mb-1 text-[22px] font-bold tracking-tight text-ink-900">Confirm your {code.via === 'sms' ? 'phone' : 'email'}</h1>
       <CodeStep key={code.ticket} start={code} action="Create account" onDone={enter} backLabel="Change my details"
         onBack={() => { setCode(null); setStep(1) }} onRestart={(m) => { setCode(null); setFormError(m); setStep(1) }} />
     </AuthShell>
@@ -326,16 +315,15 @@ export function RegisterPage() {
     <AuthShell wide>
       <div className="mb-6 flex items-center gap-2">
         {[1, 2].map((n) => (
-          <div key={n} className={cls('h-1.5 flex-1 rounded-full', step >= n ? 'bg-ink-900' : 'bg-ink-200')} />
+          <div key={n} className={cls('h-1.5 flex-1', step >= n ? 'bg-ink-900' : 'bg-ink-200')} />
         ))}
       </div>
-      <p className="text-[12.5px] font-semibold uppercase tracking-wider text-gold-600">Step {step} of 2</p>
+      <p className="text-[15px] font-semibold text-ink-600">Step {step} of 2</p>
       {step === 1 ? (
         <>
-          <h1 className="mt-1 text-[22px] font-bold tracking-tight text-ink-900">Create your agent account</h1>
-          <p className="mt-1 text-[14px] text-ink-500">Your details as the managing agent.</p>
+          <h1 className="mt-1">Create your agent account</h1>
           <form onSubmit={next} className="mt-6 space-y-4" noValidate>
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Field label="First name" error={errors.firstName}>
                 <Input value={f.firstName} onChange={(e) => set('firstName')(e.target.value)} autoComplete="given-name" invalid={!!errors.firstName} autoFocus />
               </Field>
@@ -355,19 +343,18 @@ export function RegisterPage() {
             <Field label="Password" error={errors.password} hint="At least 8 characters">
               <PasswordInput value={f.password} onChange={set('password')} autoComplete="new-password" invalid={!!errors.password} />
             </Field>
-            {formError && <div className="rounded-xl bg-bad-50 px-3.5 py-2.5 text-[13.5px] text-bad-700">{formError}</div>}
+            {formError && <div role="alert" className="auth-bad">{formError}</div>}
             <Button type="submit" block>Continue</Button>
           </form>
         </>
       ) : (
         <>
-          <h1 className="mt-1 text-[22px] font-bold tracking-tight text-ink-900">Business & payout details</h1>
-          <p className="mt-1 text-[14px] text-ink-500">Rent your tenants pay is sent to your bank account or M-Pesa number automatically.</p>
+          <h1 className="mt-1">Business & payout details</h1>
           <form onSubmit={submit} className="mt-6 space-y-4" noValidate>
             <Field label="Office location" error={errors.officeLocation}>
               <Input value={f.officeLocation} onChange={(e) => set('officeLocation')(e.target.value)} invalid={!!errors.officeLocation} autoFocus />
             </Field>
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Field label="National ID number" error={errors.idNumber}>
                 <Input inputMode="numeric" value={f.idNumber} onChange={(e) => set('idNumber')(e.target.value.replace(/\D/g, '').slice(0, 10))} invalid={!!errors.idNumber} />
               </Field>
@@ -376,8 +363,8 @@ export function RegisterPage() {
               </Field>
             </div>
 
-            <div className="rounded-2xl border border-ink-200 bg-ink-50/60 p-4">
-              <div className="mb-3 flex items-center gap-2 text-[14px] font-semibold text-ink-900"><Landmark className="h-4 w-4 text-gold-600" />Where your rent is paid out</div>
+            <div className="rounded-lg bg-paper p-5">
+              <div className="mb-3 text-[17px] font-bold text-ink-900">Where your rent is paid out</div>
               <div className="space-y-4">
                 <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Where payouts go">
                   {([['bank', 'Bank account'], ['mpesa', 'M-Pesa number']] as const).map(([k, label]) => {
@@ -385,7 +372,7 @@ export function RegisterPage() {
                     return (
                       <button key={k} type="button" role="radio" aria-checked={on}
                         onClick={() => set('payoutBank')(k === 'mpesa' ? 'mpesa' : f.payoutBank === 'mpesa' ? '' : f.payoutBank)}
-                        className={cls('rounded-xl border px-3 py-2.5 text-[13.5px] font-semibold transition', on ? 'border-ink-900 bg-ink-900 text-white' : 'border-ink-200 bg-white text-ink-700 hover:border-ink-400')}>
+                        className={cls('rounded-lg border px-3 py-2.5 text-[13.5px] font-semibold transition', on ? 'border-ink-900 bg-ink-900 text-white' : 'border-ink-200 bg-white text-ink-700 hover:border-ink-400')}>
                         {label}
                       </button>
                     )
@@ -413,23 +400,18 @@ export function RegisterPage() {
               </div>
             </div>
 
-            <div className="flex gap-2.5 rounded-xl bg-gold-50 px-3.5 py-3 text-[13px] leading-relaxed text-gold-700">
-              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>Each payment is recorded against the tenant and paid to this account, less the charges in the terms.</span>
-            </div>
+            <p className="text-[15px] text-ink-700">Each payment is recorded against the tenant and paid to this account, less the charges in the terms.</p>
             <Check checked={confirm} onChange={setConfirm} label="This account belongs to me or my business and the details are correct." />
             <p className="text-[13px] text-ink-500">By creating an account you accept the <a className="font-semibold text-ink-900 underline" href="/terms" target="_blank" rel="noreferrer">terms</a> and <a className="font-semibold text-ink-900 underline" href="/privacy" target="_blank" rel="noreferrer">privacy notice</a>.</p>
-            {formError && <div className="rounded-xl bg-bad-50 px-3.5 py-2.5 text-[13.5px] text-bad-700">{formError}</div>}
+            {formError && <div role="alert" className="auth-bad">{formError}</div>}
             <div className="flex flex-col-reverse gap-2 sm:flex-row">
-              <Button variant="secondary" icon={<ArrowLeft className="h-4 w-4" />} onClick={() => { setStep(1); setFormError(null) }}>Back</Button>
+              <Button variant="secondary" onClick={() => { setStep(1); setFormError(null) }}>Back</Button>
               <Button type="submit" block loading={busy} className="sm:flex-1">Create account</Button>
             </div>
           </form>
         </>
       )}
-      <div className="mt-6 border-t border-ink-100 pt-5 text-center text-[14px] text-ink-600">
-        Already have an account? <Link to="/login" className="font-semibold text-ink-900 underline decoration-gold-400 decoration-2 underline-offset-4">Sign in</Link>
-      </div>
+      <p className="auth-foot">Already have an account? <Link to="/login">Sign in</Link></p>
     </AuthShell>
   )
 }

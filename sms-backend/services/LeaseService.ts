@@ -6,6 +6,7 @@ import { Agent, LeaseAgreement, LeaseTemplate, Owner, Property, Tenant, TenantDo
 import { AppError } from '@middleware/errorHandler'
 import { logger } from '@config/logger'
 import { NotificationService } from './NotificationService'
+import { inNameOf } from './smsName'
 import { publicLinkUrl, mpesa } from './MpesaService'
 import { accountFor } from './payCode'
 
@@ -243,10 +244,10 @@ export class LeaseService {
 
   link(token: string) { return `${publicLinkUrl()}/lease/${token}` }
 
-  private async sms(lease: LeaseAgreement, tenant: Tenant, agencyName: string, propertyName: string, unitNumber: string, token: string) {
+  private async sms(lease: LeaseAgreement, tenant: Tenant, agent: Agent, propertyName: string, unitNumber: string, token: string) {
     const first = tenant.full_name.split(' ')[0]
-    await this.notify.sendSms(tenant.phone,
-      `Dear ${first}, ${agencyName} has sent your lease for ${unitNumber}, ${propertyName}. Read and sign it here: ${this.link(token)}`)
+    await this.notify.sendSms(tenant.phone, inNameOf(agent,
+      `Dear ${first}, your lease for ${unitNumber}, ${propertyName} is ready. Read and sign it here: ${this.link(token)}`))
   }
 
   /** Saves the lease for this tenant and texts them the signing link. */
@@ -284,7 +285,7 @@ export class LeaseService {
       sent_at: new Date(), created_by: userId,
     })
     let smsError: string | null = null
-    try { await this.sms(lease, c.tenant, c.agent.business_name, c.property.name, c.unit.unit_number, token) } catch (err) {
+    try { await this.sms(lease, c.tenant, c.agent, c.property.name, c.unit.unit_number, token) } catch (err) {
       smsError = (err as Error).message
       logger.warn(`Lease SMS not sent for lease ${lease.id}: ${smsError}`)
     }
@@ -303,9 +304,9 @@ export class LeaseService {
     let smsError: string | null = null
     try {
       if (lease.status === 'signed') {
-        await this.notify.sendSms(c.tenant.phone, `Dear ${c.tenant.full_name.split(' ')[0]}, here is your signed lease for ${c.unit.unit_number}, ${c.property.name}: ${this.link(token)}`)
+        await this.notify.sendSms(c.tenant.phone, inNameOf(c.agent, `Dear ${c.tenant.full_name.split(' ')[0]}, here is your signed lease for ${c.unit.unit_number}, ${c.property.name}: ${this.link(token)}`))
       } else {
-        await this.sms(lease, c.tenant, c.agent.business_name, c.property.name, c.unit.unit_number, token)
+        await this.sms(lease, c.tenant, c.agent, c.property.name, c.unit.unit_number, token)
       }
     } catch (err) { smsError = (err as Error).message }
     return { lease: this.summary(lease), link: this.link(token), sms_sent: !smsError, sms_error: smsError }

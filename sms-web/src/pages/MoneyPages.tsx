@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
-import { AlertTriangle, Banknote, ChevronLeft, ChevronRight, Download, Droplets, Plus, Trash2, Wallet, Wrench, Zap } from 'lucide-react'
+import { ChevronRight, Trash2 } from 'lucide-react'
 import { api, errorMessage, get, getPaged, post } from '../lib/api'
 import type { Board, Expense, Payment, ReadingSheet, Unmatched } from '../lib/types'
 import { useProperties, useProperty } from '../lib/queries'
@@ -23,11 +23,11 @@ export function PaymentsPage() {
   return (
     <div>
       <PageHeader title="Payments" subtitle="Every payment is recorded against the tenant the moment it arrives."
-        actions={<Button icon={<Banknote className="h-4 w-4" />} onClick={() => setParams({ record: '1' })}>Record payment</Button>} />
+        actions={<Button onClick={() => setParams({ record: '1' })}>Record payment</Button>} />
       <div className="mb-4">
         <Tabs value={tab} onChange={(v) => setParams(v === 'all' ? {} : { tab: v })} items={[
           { value: 'all', label: 'All payments' },
-          { value: 'unmatched', label: <span className="flex items-center gap-1.5">Unmatched {!!unmatched.data?.length && <span className="rounded-full bg-bad-600 px-1.5 text-[11px] text-white">{unmatched.data.length}</span>}</span> },
+          { value: 'unmatched', label: <span className="flex items-center gap-1.5">Unmatched {!!unmatched.data?.length && <span className="rounded bg-bad-600 px-1.5 text-[12.5px] text-white">{unmatched.data.length}</span>}</span> },
         ]} />
       </div>
       {tab === 'all' ? <PaymentList /> : <UnmatchedList rows={unmatched.data} loading={unmatched.isLoading} />}
@@ -77,14 +77,14 @@ function PaymentList() {
     <div className="space-y-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <MonthPicker value={month} onChange={setMonth} />
-        <Button variant="secondary" icon={<Download className="h-4 w-4" />} onClick={exportCsv} disabled={!rows.length}>Export</Button>
+        <Button variant="secondary" onClick={exportCsv} disabled={!rows.length}>Export</Button>
       </div>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 [&>*:first-child]:col-span-2 lg:[&>*:first-child]:col-span-1">
         <Stat label="Collected" value={kes(f?.gross_collected)} hint={plural(summary.data?.payments.count ?? 0, 'payment', 'payments')} />
         <Stat label="Paid out to you" value={kes(f?.paid_out)} tone="ok" />
         <Stat label="Payout on the way" value={kes(f?.payout_pending)} tone={f?.payout_pending ? 'warn' : 'ink'} />
       </div>
-      <div className="grid gap-2.5 sm:grid-cols-[1fr_200px_180px]">
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[1fr_200px_180px]">
         <SearchInput value={search} onChange={setSearch} placeholder="Search tenant, unit, phone or receipt" />
         <Select value={propertyId} onChange={(e) => setPropertyId(e.target.value)}>
           <option value="">All properties</option>
@@ -100,22 +100,22 @@ function PaymentList() {
       </div>
 
       {list.isLoading ? <Loading /> : (list.isError && !list.data) ? <ErrorBox message="Could not load payments." onRetry={() => list.refetch()} /> : rows.length === 0 ? (
-        <div className="card"><Empty icon={<Wallet className="h-5 w-5" />} title="No payments" text={`Nothing recorded for ${monthLabel(month)} with these filters.`} /></div>
+        <div className="card"><Empty title="No payments" text={`Nothing recorded for ${monthLabel(month)} with these filters.`} /></div>
       ) : (
         <>
           <div className="card hidden p-0 md:block">
-            <table className="w-full text-[14px]">
-              <thead className="border-b border-ink-200 bg-ink-50/70"><tr><th className="th">Date</th><th className="th">Tenant</th><th className="th">Method</th><th className="th text-right">Amount</th><th className="th text-right">To you</th><th className="th">Status</th><th className="th" /></tr></thead>
-              <tbody className="divide-y divide-ink-100">
+            <table className="w-full text-[15px]">
+              <thead className="border-b border-ink-200 bg-ink-100"><tr><th className="th">Date</th><th className="th">Tenant</th><th className="th">Method</th><th className="th text-right">Amount</th><th className="th text-right">To you</th><th className="th">Status</th><th className="th" /></tr></thead>
+              <tbody className="divide-y divide-ink-200">
                 {rows.map((p) => (
                   <tr key={p.id} className={cls(p.is_voided && 'opacity-50')}>
                     <td className="td whitespace-nowrap text-ink-600">{dateTime(p.created_at)}</td>
-                    <td className="td"><div className={cls('font-semibold', p.is_voided && 'line-through')}>{p.tenant?.full_name ?? p.payer_name ?? '—'}</div><div className="text-[12.5px] text-ink-500">{p.property?.name} · {p.unit?.unit_number}</div></td>
-                    <td className="td"><div>{METHOD[p.payment_method] ?? p.payment_method}</div>{p.mpesa_receipt && <div className="font-mono text-[12px] text-ink-500">{p.mpesa_receipt}</div>}</td>
+                    <td className="td"><div className={cls('font-semibold', p.is_voided && 'line-through')}>{p.tenant?.full_name ?? p.payer_name ?? '—'}</div><div className="text-[13.5px] text-ink-500">{p.property?.name} · {p.unit?.unit_number}</div></td>
+                    <td className="td"><div>{METHOD[p.payment_method] ?? p.payment_method}</div>{p.mpesa_receipt && <div className="num text-[13px] text-ink-500">{p.mpesa_receipt}</div>}</td>
                     <td className="td num text-right font-semibold">{kes(p.gross_amount)}</td>
                     <td className="td num text-right text-ink-600">{kes(p.agent_amount)}</td>
                     <td className="td">{p.is_voided ? <Badge status="failed">Voided</Badge> : <span title={p.payout_error ?? undefined}><Badge status={p.payout_status} /></span>}</td>
-                    <td className="td text-right">{!p.is_voided && p.payout_status === 'none' && <button className="text-[12.5px] font-semibold text-ink-500 hover:text-bad-700" onClick={() => setVoiding(p)}>Void</button>}</td>
+                    <td className="td text-right">{!p.is_voided && p.payout_status === 'none' && <button className="text-[13.5px] font-semibold text-ink-500 hover:text-bad-700" onClick={() => setVoiding(p)}>Void</button>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -127,23 +127,23 @@ function PaymentList() {
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className={cls('truncate text-[15px] font-bold', p.is_voided && 'line-through')}>{p.tenant?.full_name ?? p.payer_name ?? '—'}</div>
-                    <div className="text-[13px] text-ink-600">{p.property?.name} · {p.unit?.unit_number}</div>
-                    <div className="text-[12px] text-ink-500">{dateTime(p.created_at)} · {METHOD[p.payment_method]}{p.mpesa_receipt ? ` · ${p.mpesa_receipt}` : ''}</div>
+                    <div className="text-[14px] text-ink-600">{p.property?.name} · {p.unit?.unit_number}</div>
+                    <div className="text-[13px] text-ink-500">{dateTime(p.created_at)} · {METHOD[p.payment_method]}{p.mpesa_receipt ? ` · ${p.mpesa_receipt}` : ''}</div>
                   </div>
                   <div className="shrink-0 text-right">
                     <div className="num text-[16px] font-bold">{kes(p.gross_amount)}</div>
                     {p.is_voided ? <Badge status="failed">Voided</Badge> : <Badge status={p.payout_status} />}
                   </div>
                 </div>
-                {!p.is_voided && p.payout_status === 'none' && <button className="mt-2 text-[12.5px] font-semibold text-ink-500" onClick={() => setVoiding(p)}>Void this entry</button>}
+                {!p.is_voided && p.payout_status === 'none' && <button className="mt-2 text-[13.5px] font-semibold text-ink-500" onClick={() => setVoiding(p)}>Void this entry</button>}
               </li>
             ))}
           </ul>
           {pages > 1 && (
-            <div className="flex items-center justify-between text-[13.5px] text-ink-600">
+            <div className="flex items-center justify-between text-[14.5px] text-ink-600">
               <span>Page {page} of {pages}</span>
               <div className="flex gap-2">
-                <Button size="sm" variant="secondary" disabled={page <= 1} onClick={() => setPage(page - 1)} icon={<ChevronLeft className="h-4 w-4" />}>Prev</Button>
+                <Button size="sm" variant="secondary" disabled={page <= 1} onClick={() => setPage(page - 1)}>Prev</Button>
                 <Button size="sm" variant="secondary" disabled={page >= pages} onClick={() => setPage(page + 1)}>Next<ChevronRight className="h-4 w-4" /></Button>
               </div>
             </div>
@@ -152,7 +152,7 @@ function PaymentList() {
       )}
       <Modal open={!!voiding} onClose={() => setVoiding(null)} title="Void this payment?" subtitle={voiding ? `${kes(voiding.gross_amount)} · ${voiding.tenant?.full_name ?? ''}` : ''}
         footer={<><Button variant="secondary" onClick={() => setVoiding(null)}>Cancel</Button><Button variant="danger" loading={voidIt.isPending} disabled={reason.trim().length < 3} onClick={() => voidIt.mutate()}>Void payment</Button></>}>
-        <p className="mb-3 text-[14px] text-ink-600">Use this for an entry made by mistake. It stays in the records, crossed out, and no longer counts toward the tenant's balance.</p>
+        <p className="mb-3 text-[15px] text-ink-600">Use this for an entry made by mistake. It stays in the records, crossed out, and no longer counts toward the tenant's balance.</p>
         <Field label="Reason"><Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Entered twice" autoFocus /></Field>
       </Modal>
     </div>
@@ -172,17 +172,17 @@ function UnmatchedList({ rows, loading }: { rows?: Unmatched[]; loading: boolean
     onError: (e) => toast.error(errorMessage(e)),
   })
   if (loading) return <Loading />
-  if (!rows?.length) return <div className="card"><Empty icon={<Wallet className="h-5 w-5" />} title="All payments matched" text="When a tenant types a wrong account number, the payment waits here for you to assign it." /></div>
+  if (!rows?.length) return <div className="card"><Empty title="All payments matched" text="When a tenant types a wrong account number, the payment waits here for you to assign it." /></div>
   return (
     <div className="space-y-3">
-      <div className="flex gap-2.5 rounded-xl bg-warn-50 px-4 py-3 text-[13.5px] text-warn-700"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />These payments reached the paybill with an account number that didn't match a unit. Assign each to the right unit — it's then recorded and paid out like any other.</div>
+      <div className="flex gap-2.5 border-l-4 border-gold-300 bg-gold-50 px-4 py-3 text-[14.5px] font-medium text-ink-900">These payments reached the paybill with an account number that didn't match a unit. Assign each to the right unit — it's then recorded and paid out like any other.</div>
       {rows.map((s) => (
         <div key={s.id} className="card flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <div className="num text-[17px] font-bold">{kes(s.amount)}</div>
-            <div className="text-[13px] text-ink-600">{s.payer_name ?? 'Unknown payer'} · typed <b className="font-mono">{s.bill_ref || '(blank)'}</b></div>
-            <div className="text-[12px] text-ink-500">{s.trans_id} · {dateTime(s.trans_time ?? s.created_at)}</div>
-            {!!s.suggestions?.length && <div className="mt-1 text-[12.5px] text-ink-700">Probably unit {s.suggestions.slice(0, 3).map((x) => x.unit).join(' or ')} of {s.suggestions[0].property}</div>}
+            <div className="text-[14px] text-ink-600">{s.payer_name ?? 'Unknown payer'} · typed <b className="num">{s.bill_ref || '(blank)'}</b></div>
+            <div className="text-[13px] text-ink-500">{s.trans_id} · {dateTime(s.trans_time ?? s.created_at)}</div>
+            {!!s.suggestions?.length && <div className="mt-1 text-[13.5px] text-ink-700">Probably unit {s.suggestions.slice(0, 3).map((x) => x.unit).join(' or ')} of {s.suggestions[0].property}</div>}
           </div>
           <Button onClick={() => {
             setAssign(s); setUnitId('')
@@ -255,18 +255,18 @@ export function UtilitiesPage() {
         <div className="space-y-4">
           <div className="flex flex-col gap-2.5 lg:flex-row lg:flex-wrap lg:items-center">
             <Select value={propertyId} onChange={(e) => setPropertyId(e.target.value)} className="lg:w-64">{properties.data?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select>
-            <Tabs className="shrink-0 self-start lg:self-auto" value={utility} onChange={setUtility} items={[{ value: 'water', label: <span className="flex items-center gap-1.5"><Droplets className="h-4 w-4" />Water</span> }, { value: 'electricity', label: <span className="flex items-center gap-1.5"><Zap className="h-4 w-4" />Electricity</span> }]} />
+            <Tabs className="shrink-0 self-start lg:self-auto" value={utility} onChange={setUtility} items={[{ value: 'water', label: <span className="flex items-center gap-1.5">Water</span> }, { value: 'electricity', label: <span className="flex items-center gap-1.5">Electricity</span> }]} />
             <MonthPicker value={month} onChange={setMonth} />
           </div>
-          {mode === 'flat' && <div className="rounded-xl bg-ink-100 px-4 py-3 text-[13.5px] text-ink-700">This property bills {utility} at a fixed amount each month. Saving readings here switches it to billing by meter.</div>}
-          {mode === 'none' && <div className="rounded-xl bg-ink-100 px-4 py-3 text-[13.5px] text-ink-700">{utility === 'water' ? 'Water' : 'Electricity'} is currently included in rent here. Saving readings switches this property to billing by meter.</div>}
-          {allTokens && <div className="rounded-xl bg-ink-100 px-4 py-3 text-[13.5px] text-ink-700">Tenants here buy prepaid tokens. To bill electricity another way, change it under <Link className="font-semibold underline" to={`/properties/${propertyId}?tab=settings`}>Billing settings</Link>.</div>}
+          {mode === 'flat' && <div className="rounded-lg bg-ink-100 px-4 py-3 text-[14.5px] text-ink-700">This property bills {utility} at a fixed amount each month. Saving readings here switches it to billing by meter.</div>}
+          {mode === 'none' && <div className="rounded-lg bg-ink-100 px-4 py-3 text-[14.5px] text-ink-700">{utility === 'water' ? 'Water' : 'Electricity'} is currently included in rent here. Saving readings switches this property to billing by meter.</div>}
+          {allTokens && <div className="rounded-lg bg-ink-100 px-4 py-3 text-[14.5px] text-ink-700">Tenants here buy prepaid tokens. To bill electricity another way, change it under <Link className="font-semibold underline" to={`/properties/${propertyId}?tab=settings`}>Billing settings</Link>.</div>}
           {sheet.isLoading ? <Loading /> : !sheet.data ? <ErrorBox message="Could not load readings." onRetry={() => sheet.refetch()} /> : allTokens ? null : (
             <Card pad={false} title={`${monthLabel(month)} readings`} action={
-              <div className="flex items-center gap-2"><span className="hidden text-[13px] text-ink-500 sm:inline">Price per {unitLabel}</span><div className="w-36"><MoneyInput value={rate} onChange={setRate} /></div></div>}>
-              <div className="divide-y divide-ink-100">
-                <div className="hidden grid-cols-[1fr_1.2fr_1fr_1fr_.8fr_1fr] gap-3 bg-ink-50/70 px-5 py-2.5 md:grid">
-                  {['Unit', 'Tenant', 'Previous', 'Current', 'Used', 'Amount'].map((h) => <div key={h} className="text-[11px] font-semibold uppercase tracking-wide text-ink-500">{h}</div>)}
+              <div className="flex items-center gap-2"><span className="hidden text-[14px] text-ink-500 sm:inline">Price per {unitLabel}</span><div className="w-36"><MoneyInput value={rate} onChange={setRate} /></div></div>}>
+              <div className="divide-y divide-ink-200">
+                <div className="hidden grid-cols-[1fr_1.2fr_1fr_1fr_.8fr_1fr] gap-3 bg-ink-100 px-5 py-2.5 md:grid">
+                  {['Unit', 'Tenant', 'Previous', 'Current', 'Used', 'Amount'].map((h) => <div key={h} className="text-[12.5px] font-semibold text-ink-500">{h}</div>)}
                 </div>
                 {sheet.data.units.map((u) => {
                   const v = values[u.unit_id] ?? { prev: '', cur: '' }
@@ -275,24 +275,24 @@ export function UtilitiesPage() {
                   if (u.token) return (
                     <div key={u.unit_id} className="grid grid-cols-2 items-center gap-3 px-4 py-3 md:grid-cols-[1fr_1.2fr_1fr_1fr_.8fr_1fr] md:px-5">
                       <div className="font-semibold">{u.unit_number}</div>
-                      <div className="truncate text-right text-[13.5px] text-ink-600 md:text-left">{u.tenant?.name ?? <span className="text-ink-400">Vacant</span>}</div>
-                      <div className="col-span-2 text-[13.5px] text-ink-500 md:col-span-4">Buys tokens, nothing to bill</div>
+                      <div className="truncate text-right text-[14.5px] text-ink-600 md:text-left">{u.tenant?.name ?? <span className="text-ink-500">Vacant</span>}</div>
+                      <div className="col-span-2 text-[14.5px] text-ink-500 md:col-span-4">Buys tokens, nothing to bill</div>
                     </div>
                   )
                   return (
                     <div key={u.unit_id} className="grid grid-cols-2 items-center gap-3 px-4 py-3 md:grid-cols-[1fr_1.2fr_1fr_1fr_.8fr_1fr] md:px-5">
-                      <div className="font-semibold">{u.unit_number}{u.saved && <span className="ml-2 text-[11px] font-semibold text-ok-700">saved</span>}</div>
-                      <div className="truncate text-right text-[13.5px] text-ink-600 md:text-left">{u.tenant?.name ?? <span className="text-ink-400">Vacant</span>}</div>
+                      <div className="font-semibold">{u.unit_number}{u.saved && <span className="ml-2 text-[12.5px] font-semibold text-ok-700">saved</span>}</div>
+                      <div className="truncate text-right text-[14.5px] text-ink-600 md:text-left">{u.tenant?.name ?? <span className="text-ink-500">Vacant</span>}</div>
                       <Input inputMode="decimal" className="h-10" placeholder="Previous" value={v.prev} onChange={(e) => setValues({ ...values, [u.unit_id]: { ...v, prev: e.target.value.replace(/[^\d.]/g, '') } })} />
                       <Input inputMode="decimal" className={cls('h-10', bad && 'input-invalid')} placeholder="Current" value={v.cur} onChange={(e) => setValues({ ...values, [u.unit_id]: { ...v, cur: e.target.value.replace(/[^\d.]/g, '') } })} />
-                      <div className="num text-[13.5px] text-ink-600">{used === null ? '—' : bad ? <span className="text-bad-700">Lower than previous</span> : `${Math.round(used * 100) / 100} ${unitLabel}`}</div>
+                      <div className="num text-[14.5px] text-ink-600">{used === null ? '—' : bad ? <span className="text-bad-700">Lower than previous</span> : `${Math.round(used * 100) / 100} ${unitLabel}`}</div>
                       <div className="num text-right font-semibold md:text-left">{used !== null && !bad && u.tenant ? kes(Math.round(used * r)) : '—'}</div>
                     </div>
                   )
                 })}
               </div>
               <div className="flex flex-col gap-3 border-t border-ink-200 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-                <div className="text-[14px]">Total to bill: <b className="num">{kes(totals)}</b></div>
+                <div className="text-[15px]">Total to bill: <b className="num">{kes(totals)}</b></div>
                 <Button loading={save.isPending} disabled={!r} onClick={() => save.mutate()}>Save & bill tenants</Button>
               </div>
             </Card>
@@ -334,20 +334,20 @@ export function ExpensesPage() {
   return (
     <div>
       <PageHeader title="Expenses" subtitle="Repairs and costs paid on behalf of owners. They're deducted on the owner statement."
-        actions={<Button icon={<Plus className="h-4 w-4" />} onClick={() => { setForm({ property_id: propertyId || properties.data?.[0]?.id || '', unit_id: '', description: '', amount: '' }); setAdding(true) }}>Record expense</Button>} />
+        actions={<Button onClick={() => { setForm({ property_id: propertyId || properties.data?.[0]?.id || '', unit_id: '', description: '', amount: '' }); setAdding(true) }}>Record expense</Button>} />
       <div className="mb-4 flex flex-col gap-2.5 sm:flex-row sm:items-center">
         <MonthPicker value={month} onChange={setMonth} />
         <Select value={propertyId} onChange={(e) => setPropertyId(e.target.value)} className="sm:w-64"><option value="">All properties</option>{properties.data?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select>
-        <div className="text-[14px] text-ink-600 sm:ml-auto">Total: <b className="num text-ink-900">{kes(total)}</b></div>
+        <div className="text-[15px] text-ink-600 sm:ml-auto">Total: <b className="num text-ink-900">{kes(total)}</b></div>
       </div>
       {list.isLoading ? <Loading /> : !list.data?.length ? (
-        <div className="card"><Empty icon={<Wrench className="h-5 w-5" />} title="No expenses this month" /></div>
+        <div className="card"><Empty title="No expenses this month" /></div>
       ) : (
-        <div className="card divide-y divide-ink-100 p-0">
+        <div className="card divide-y divide-ink-200 p-0">
           {list.data.map((e) => (
             <div key={e.id} className="flex items-center justify-between gap-3 px-4 py-3.5 sm:px-5">
-              <div className="min-w-0"><div className="truncate font-semibold">{e.description}</div><div className="text-[12.5px] text-ink-500">{e.property?.name}{e.unit ? ` · ${e.unit.unit_number}` : ''} · {date(e.created_at)}</div></div>
-              <div className="flex shrink-0 items-center gap-2"><span className="num font-bold">{kes(e.amount)}</span><button onClick={() => setDel(e)} className="rounded-lg p-2 text-ink-400 hover:bg-ink-100 hover:text-bad-600" aria-label="Remove"><Trash2 className="h-4 w-4" /></button></div>
+              <div className="min-w-0"><div className="truncate font-semibold">{e.description}</div><div className="text-[13.5px] text-ink-500">{e.property?.name}{e.unit ? ` · ${e.unit.unit_number}` : ''} · {date(e.created_at)}</div></div>
+              <div className="flex shrink-0 items-center gap-2"><span className="num font-bold">{kes(e.amount)}</span><button onClick={() => setDel(e)} className="rounded-lg p-2 text-ink-500 hover:bg-ink-100 hover:text-bad-600" aria-label="Remove"><Trash2 className="h-4 w-4" /></button></div>
             </div>
           ))}
         </div>

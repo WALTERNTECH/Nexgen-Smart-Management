@@ -78,6 +78,10 @@ export class Agent extends Model {
   @Column(DataType.TEXT)
   declare reminder_template_wa: string
 
+  /** The name tenants see at the start of their texts; empty uses the business name */
+  @Column(DataType.STRING(25))
+  declare reminder_name: string | null
+
   /** Reminder to tenants who have paid nothing towards what they owe */
   @Column(DataType.TEXT)
   declare reminder_template_sms: string

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
-import { FilePen, FileSignature, FileText, FileUp, Pencil, Send, Trash2 } from 'lucide-react'
+import { FileText, Pencil, Trash2 } from 'lucide-react'
 import { del, errorMessage, fetchBlob, get } from '../lib/api'
 import type { Lease, LeaseTemplate } from '../lib/types'
 import { date } from '../lib/format'
@@ -39,7 +39,7 @@ export function LeasesPage() {
   return (
     <div>
       <PageHeader title="Leases" subtitle="Send lease agreements to tenants’ phones. Signed copies are saved on each tenant’s record."
-        actions={<Button icon={<Send className="h-4 w-4" />} onClick={() => setSend(true)}>Send a lease</Button>} />
+        actions={<Button onClick={() => setSend(true)}>Send a lease</Button>} />
       <div className="mb-4">
         <Tabs value={view} onChange={setView} items={[
           { value: 'awaiting', label: 'Awaiting signature' }, { value: 'signed', label: 'Signed' }, { value: 'all', label: 'All sent' },
@@ -50,19 +50,19 @@ export function LeasesPage() {
       {view === 'agreements' ? (
         <div className="space-y-4">
           <div className="flex flex-wrap gap-2">
-            <Button icon={<FilePen className="h-4 w-4" />} onClick={() => setEditor({ kind: 'text' })}>Write an agreement</Button>
-            <Button variant="secondary" icon={<FileUp className="h-4 w-4" />} onClick={() => setEditor({ kind: 'pdf' })}>Upload your PDF</Button>
+            <Button onClick={() => setEditor({ kind: 'text' })}>Write an agreement</Button>
+            <Button variant="secondary" onClick={() => setEditor({ kind: 'pdf' })}>Upload your PDF</Button>
           </div>
           {templates.isLoading ? <Loading /> : !templates.data?.length ? (
-            <Card><Empty icon={<FileText className="h-5 w-5" />} title="No agreements saved yet"
+            <Card><Empty title="No agreements saved yet"
               text="Leases go out on the FPESA standard agreement until you write your own or upload the PDF you already use." /></Card>
           ) : (
-            <div className="grid gap-3 md:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
               {templates.data.map((t) => (
                 <div key={t.id} className="card flex items-start justify-between gap-3 p-5">
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2"><FileSignature className="h-4 w-4 shrink-0 text-gold-600" /><span className="truncate font-bold">{t.name}</span></div>
-                    <div className="mt-1 text-[12.5px] text-ink-500">{t.kind === 'pdf' ? `Your PDF · ${t.file_name} · ${kb(t.file_size)}` : 'Written in FPESA MarketSync, filled in per tenant'} · updated {date(t.updated_at)}</div>
+                    <div className="flex items-center gap-2"><span className="truncate font-bold">{t.name}</span></div>
+                    <div className="mt-1 text-[13.5px] text-ink-500">{t.kind === 'pdf' ? `Your PDF · ${t.file_name} · ${kb(t.file_size)}` : 'Written in FPESA MarketSync, filled in per tenant'} · updated {date(t.updated_at)}</div>
                   </div>
                   <div className="flex shrink-0 gap-1">
                     {t.kind === 'pdf' && <button title="Open PDF" onClick={() => openPdf(t)} className="rounded-lg p-2 text-ink-500 hover:bg-ink-100 hover:text-ink-900"><FileText className="h-4 w-4" /></button>}
@@ -75,12 +75,12 @@ export function LeasesPage() {
           )}
         </div>
       ) : leases.isLoading ? <Loading /> : (leases.isError && !leases.data) ? <ErrorBox message="Could not load leases." onRetry={() => leases.refetch()} /> : rows.length === 0 ? (
-        <Card><Empty icon={<FileSignature className="h-5 w-5" />}
+        <Card><Empty
           title={view === 'awaiting' ? 'No leases waiting for a signature' : view === 'signed' ? 'No signed leases yet' : 'No leases sent yet'}
           text="Send a lease and the tenant signs it on their phone."
-          action={<Button icon={<Send className="h-4 w-4" />} onClick={() => setSend(true)}>Send a lease</Button>} /></Card>
+          action={<Button onClick={() => setSend(true)}>Send a lease</Button>} /></Card>
       ) : (
-        <div className="card divide-y divide-ink-100 p-0">
+        <div className="card divide-y divide-ink-200 p-0">
           {rows.map((l) => <LeaseRow key={l.id} lease={l} showTenant onChanged={refresh} />)}
         </div>
       )}

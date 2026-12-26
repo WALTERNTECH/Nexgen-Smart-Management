@@ -7,6 +7,7 @@ import { paymentEngine } from './PaymentEngine'
 import { AuthService, appUrl } from './AuthService'
 import { email } from './EmailService'
 import { NotificationService } from './NotificationService'
+import { checkSmsName } from './smsName'
 import { env } from '@config/env'
 import { redisGet, redisSet } from '@config/redis'
 import { parseMonth } from './BillingService'
@@ -24,6 +25,7 @@ export interface UpdateAgentDto {
   payout_account?: string
   payout_account_name?: string
   reminder_schedule?: { day1: number; day2: number; day3: number; before?: number; channels: Array<'whatsapp' | 'sms'> }
+  reminder_name?: string | null
   reminder_template_sms?: string
   reminder_template_partial?: string
   agent_fee_percent?: number
@@ -108,6 +110,7 @@ export class AgentService {
       if (!Number.isInteger(before) || before < 0 || before > 7) throw new AppError('Choose up to 7 days before rent is due', 400)
       changes.reminder_schedule = { day1: days[0], day2: days[1], day3: days[2], before, channels: ['sms'] }
     }
+    if (dto.reminder_name !== undefined) changes.reminder_name = checkSmsName(dto.reminder_name)
     if (dto.reminder_template_sms !== undefined) changes.reminder_template_sms = text(dto.reminder_template_sms, 480)
     if (dto.reminder_template_partial !== undefined) changes.reminder_template_partial = text(dto.reminder_template_partial, 480)
     if (dto.agent_fee_percent !== undefined) changes.agent_fee_percent = Number(dto.agent_fee_percent)

@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
-import { CheckCircle2, Download, ExternalLink, FileText, Printer, RefreshCw, Send } from 'lucide-react'
 import { API_URL, errorMessage, fetchBlob, get, getPaged, post, printBlob, saveBlob } from '../lib/api'
 import type { Report, Tenant } from '../lib/types'
 import { useOwners, useProperties } from '../lib/queries'
@@ -67,13 +66,13 @@ export function ReportsPage() {
     <div>
       <PageHeader title="Owner statements" subtitle="Saved automatically from live payments and expenses. Owners get theirs by SMS on your send day."
         actions={<>
-          <Button variant="secondary" icon={<RefreshCw className={cls('h-4 w-4', reports.isFetching && 'animate-spin')} />} onClick={() => reports.refetch()} disabled={reports.isFetching}>Refresh</Button>
-          <Button variant="secondary" icon={<Download className="h-4 w-4" />} onClick={exportCsv} disabled={!rows.length}>Export CSV</Button>
+          <Button variant="secondary" onClick={() => reports.refetch()} disabled={reports.isFetching}>Refresh</Button>
+          <Button variant="secondary" onClick={exportCsv} disabled={!rows.length}>Export CSV</Button>
         </>} />
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <MonthPicker value={month} onChange={setMonth} />
         {rows.length > 0 && (
-          <div className="flex flex-wrap gap-x-5 gap-y-1 text-[13.5px] text-ink-600">
+          <div className="flex flex-wrap gap-x-5 gap-y-1 text-[14.5px] text-ink-600">
             <span className="whitespace-nowrap">Collected <b className="num text-ink-900">{kes(totals.collected)}</b></span>
             <span className="whitespace-nowrap">Net to owners <b className="num text-ink-900">{kes(totals.net)}</b></span>
           </div>
@@ -81,31 +80,31 @@ export function ReportsPage() {
       </div>
 
       {properties.isLoading || reports.isLoading ? <Loading label="Preparing statements…" /> : (reports.isError && !reports.data) ? <ErrorBox message="Could not load statements." onRetry={() => reports.refetch()} /> : rows.length === 0 ? (
-        <div className="card"><Empty icon={<FileText className="h-5 w-5" />} title="No statements" text="Add a property to start producing owner statements." /></div>
+        <div className="card"><Empty title="No statements" text="Add a property to start producing owner statements." /></div>
       ) : (
-        <div className="grid gap-3 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
           {rows.map((r) => (
             <div key={r.id} className="card p-5">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <h3 className="truncate text-[16px] font-bold">{r.property?.name}</h3>
-                  <p className="text-[12.5px] text-ink-500">{monthLabel(month)} · saved {dateTime(r.updated_at ?? r.created_at)}</p>
+                  <p className="text-[13.5px] text-ink-500">{monthLabel(month)} · saved {dateTime(r.updated_at ?? r.created_at)}</p>
                 </div>
-                {r.sent_at ? <Badge status="delivered"><CheckCircle2 className="h-3 w-3" />Sent {date(r.sent_at, { day: 'numeric', month: 'short' })}</Badge> : <Badge status="vacant">Not sent</Badge>}
+                {r.sent_at ? <Badge status="delivered">Sent {date(r.sent_at, { day: 'numeric', month: 'short' })}</Badge> : <Badge status="vacant">Not sent</Badge>}
               </div>
               <div className="mt-4 grid grid-cols-3 gap-2 text-center">
-                <div className="rounded-xl bg-ink-50 px-1 py-2.5 sm:px-2.5"><div className="text-[11.5px] text-ink-500">Collected</div><div className="num whitespace-nowrap text-[12px] font-bold tracking-tight xs:text-[13px] sm:text-[14px]">{kes(r.total_collected)}</div></div>
-                <div className="rounded-xl bg-ink-50 px-1 py-2.5 sm:px-2.5"><div className="text-[11.5px] text-ink-500">Rate</div><div className="num text-[12px] font-bold xs:text-[13px] sm:text-[14px]">{r.collection_rate}%</div></div>
-                <div className="rounded-xl bg-ink-900 px-1 py-2.5 text-white sm:px-2.5"><div className="text-[11.5px] text-ink-400">Net to owner</div><div className="num whitespace-nowrap text-[12px] font-bold tracking-tight xs:text-[13px] sm:text-[14px]">{kes(r.net_to_owner)}</div></div>
+                <div className="rounded-lg bg-ink-50 px-1 py-2.5 sm:px-2.5"><div className="text-[13px] text-ink-500">Collected</div><div className="num whitespace-nowrap text-[13px] font-bold tracking-tight xs:text-[14px] sm:text-[15px]">{kes(r.total_collected)}</div></div>
+                <div className="rounded-lg bg-ink-50 px-1 py-2.5 sm:px-2.5"><div className="text-[13px] text-ink-500">Rate</div><div className="num text-[13px] font-bold xs:text-[14px] sm:text-[15px]">{r.collection_rate}%</div></div>
+                <div className="rounded-lg bg-ink-900 px-1 py-2.5 text-white sm:px-2.5"><div className="text-[13px] text-ink-300">Net to owner</div><div className="num whitespace-nowrap text-[13px] font-bold tracking-tight xs:text-[14px] sm:text-[15px]">{kes(r.net_to_owner)}</div></div>
               </div>
-              <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[12.5px] text-ink-500">
+              <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[13.5px] text-ink-500">
                 <span>Fees {kes(r.fees_total)}</span><span>Expenses {kes(r.maintenance_total)}</span><span>Expected {kes(r.total_expected)}</span>
               </div>
               <div className="mt-4 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
-                <Button size="sm" icon={<Download className="h-3.5 w-3.5" />} loading={busy === `${r.id}:download`} onClick={() => pdf(r, 'download')}>Download PDF</Button>
-                <Button size="sm" variant="secondary" icon={<Printer className="h-3.5 w-3.5" />} loading={busy === `${r.id}:print`} onClick={() => pdf(r, 'print')}>Print</Button>
-                <Button size="sm" variant="secondary" icon={<Send className="h-3.5 w-3.5" />} loading={send.isPending && send.variables?.id === r.id} onClick={() => send.mutate(r)}>{r.sent_at ? 'Send again' : 'Send to owner'}</Button>
-                {r.owner_token && <a href={`${API_URL}/owner/report/${r.owner_token}`} target="_blank" rel="noreferrer"><Button size="sm" variant="ghost" icon={<ExternalLink className="h-3.5 w-3.5" />} className="w-full">Owner view</Button></a>}
+                <Button size="sm" loading={busy === `${r.id}:download`} onClick={() => pdf(r, 'download')}>Download PDF</Button>
+                <Button size="sm" variant="secondary" loading={busy === `${r.id}:print`} onClick={() => pdf(r, 'print')}>Print</Button>
+                <Button size="sm" variant="secondary" loading={send.isPending && send.variables?.id === r.id} onClick={() => send.mutate(r)}>{r.sent_at ? 'Send again' : 'Send to owner'}</Button>
+                {r.owner_token && <a href={`${API_URL}/owner/report/${r.owner_token}`} target="_blank" rel="noreferrer"><Button size="sm" variant="ghost" className="w-full">Owner view</Button></a>}
               </div>
             </div>
           ))}
@@ -166,8 +165,8 @@ export function RecordsPage() {
     <div>
       <PageHeader title="Records & exports" subtitle="Lists of tenants, properties and owners, newest or oldest first."
         actions={<>
-          <Button variant="secondary" icon={<Printer className="h-4 w-4" />} onClick={() => window.print()} disabled={!table.rows.length}>Print</Button>
-          <Button icon={<Download className="h-4 w-4" />} disabled={!table.rows.length} onClick={() => downloadCsv(`${entity}-${order}.csv`, [table.head, ...table.raw])}>Download CSV</Button>
+          <Button variant="secondary" onClick={() => window.print()} disabled={!table.rows.length}>Print</Button>
+          <Button disabled={!table.rows.length} onClick={() => downloadCsv(`${entity}-${order}.csv`, [table.head, ...table.raw])}>Download CSV</Button>
         </>} />
       <div className="no-print mb-4 space-y-2.5">
         <Tabs value={entity} onChange={setEntity} items={[{ value: 'tenants', label: 'Tenants' }, { value: 'properties', label: 'Properties' }, { value: 'owners', label: 'Owners' }]} />
@@ -182,16 +181,16 @@ export function RecordsPage() {
           </>}
         </div>
       </div>
-      <div className="mb-3 hidden print:block"><h2 className="text-[18px] font-bold">FPESA MarketSync — {title}</h2><p className="text-[12px]">Printed {dateTime(new Date())}</p></div>
+      <div className="mb-3 hidden print:block"><h2 className="text-[18px] font-bold">FPESA MarketSync — {title}</h2><p className="text-[13px]">Printed {dateTime(new Date())}</p></div>
       {loading ? <Loading /> : table.rows.length === 0 ? <div className="card"><Empty title={`No ${title.toLowerCase()}`} /></div> : (
         <div className="card overflow-x-auto p-0">
-          <table className="w-full min-w-[640px] text-[13.5px]">
-            <thead className="border-b border-ink-200 bg-ink-50/70"><tr>{table.head.map((h) => <th key={h} className="th">{h}</th>)}</tr></thead>
-            <tbody className="divide-y divide-ink-100">
+          <table className="w-full min-w-[640px] text-[14.5px]">
+            <thead className="border-b border-ink-200 bg-ink-100"><tr>{table.head.map((h) => <th key={h} className="th">{h}</th>)}</tr></thead>
+            <tbody className="divide-y divide-ink-200">
               {table.rows.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j} className={cls('td', j === 0 && 'font-semibold')}>{c}</td>)}</tr>)}
             </tbody>
           </table>
-          <div className="border-t border-ink-100 px-4 py-2.5 text-[12.5px] text-ink-500">{table.rows.length} {title.toLowerCase()}</div>
+          <div className="border-t border-ink-200 px-4 py-2.5 text-[13.5px] text-ink-500">{table.rows.length} {title.toLowerCase()}</div>
         </div>
       )}
     </div>

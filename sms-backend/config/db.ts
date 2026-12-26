@@ -140,6 +140,7 @@ export async function syncDatabase(): Promise<void> {
       ['agents', 'payout_paybill', 'VARCHAR(10)'],
       ['agents', 'payout_account', 'VARCHAR(40)'],
       ['agents', 'payout_account_name', 'VARCHAR(120)'],
+      ['agents', 'reminder_name', 'VARCHAR(25)'],
       ['properties', 'pay_code', 'VARCHAR(8)'],
       ['properties', 'rent_due_day', 'INTEGER DEFAULT 5'],
       ['properties', 'late_fee', 'INTEGER DEFAULT 0'],

@@ -8,6 +8,7 @@ import { billing, parseMonth, BillingService, TenantTotal } from './BillingServi
 import { mpesa } from './MpesaService'
 import { accountFor } from './payCode'
 import { payLinkFor } from './payLink'
+import { inNameOf } from './smsName'
 import { redisExists, redisSet } from '@config/redis'
 import { nairobiDate } from '../jobs/time'
 
@@ -138,7 +139,7 @@ export class ReminderService {
         amountDue: Math.max(t.balance, 0), amountPaid: amountPaidOf(t), arrears: Math.max(t.broughtForward, 0), monthCharge: t.chargedMonth,
         payLink: payLinkFor(tenant.id, property.pay_code, unit.unit_number),
       }
-      const message = renderReminder(opts.customMessage?.trim() || (status === 'partial' ? partialTpl : unpaidTpl), vars)
+      const message = inNameOf(agent, renderReminder(opts.customMessage?.trim() || (status === 'partial' ? partialTpl : unpaidTpl), vars))
       return { tenant, unit, property, status, totals: t, message }
     }).sort((a, b) => a.property.name.localeCompare(b.property.name) || a.unit.unit_number.localeCompare(b.unit.unit_number, undefined, { numeric: true }))
   }
@@ -285,6 +286,7 @@ export class ReminderService {
     const properties = (await Property.findAll({ where: { agent_id: agentId, is_active: true }, attributes: ['id', 'name', 'pay_code', 'rent_due_day'] }))
       .filter(p => Math.min(Number(p.rent_due_day) || 5, lastDay) === day)
     if (!properties.length) return result
+    const agent = await Agent.findByPk(agentId, { attributes: ['business_name', 'reminder_name'] })
     const config = await mpesa.config().catch(() => null)
     const paybill = config?.source === 'console' ? config.shortcode : ''
     const thisMonth = year === now.year && month === now.month
@@ -303,12 +305,12 @@ export class ReminderService {
         const amount = thisMonth ? Math.min(t.balance, t.chargedMonth) : t.monthly + Math.min(t.balance, 0)
         if (amount <= 0) continue
         const unit = tenant.unit as Unit
-        const message = renderReminder(DEFAULT_UPCOMING_TEMPLATE, {
+        const message = inNameOf(agent, renderReminder(DEFAULT_UPCOMING_TEMPLATE, {
           tenantName: tenant.full_name, unitNumber: unit.unit_number, propertyName: property.name,
           month: `${MONTHS[month - 1]} ${year}`, dueDate: `${day} ${MONTHS[month - 1]}`, paybill,
           account: accountFor(property.pay_code, unit.unit_number), payLink: payLinkFor(tenant.id, property.pay_code, unit.unit_number),
           amountDue: amount, amountPaid: 0, arrears: 0, monthCharge: t.monthly,
-        })
+        }))
         list.push({ tenant, unit, property, status: 'unpaid', totals: t, message })
       }
     }
@@ -339,7 +341,7 @@ export class ReminderService {
       attributes: ['id', 'full_name', 'phone', 'lease_end'],
       include: [{ model: Unit, as: 'unit', required: true, attributes: ['id', 'unit_number'],
         include: [{ model: Property, as: 'property', required: true, attributes: ['id', 'name', 'agent_id'],
-          include: [{ model: Agent, as: 'agent', attributes: ['business_name'] }] }] }],
+          include: [{ model: Agent, as: 'agent', attributes: ['business_name', 'reminder_name'] }] }] }],
       limit: 500,
     })
     let sent = 0
@@ -352,7 +354,7 @@ export class ReminderService {
       const agency = (property.agent as Agent | undefined)?.business_name ?? 'your agent'
       const end = new Date(`${t.lease_end}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
       try {
-        await this.notif.sendSms(t.phone, `Dear ${t.full_name.split(' ')[0]}, your lease for ${unit.unit_number}, ${property.name} ends on ${end}. Please contact ${agency} to renew or to arrange your move-out.`)
+        await this.notif.sendSms(t.phone, inNameOf(property.agent as Agent | undefined, `Dear ${t.full_name.split(' ')[0]}, your lease for ${unit.unit_number}, ${property.name} ends on ${end}. Please contact ${agency} to renew or to arrange your move-out.`))
         await redisSet(key, '1', 40 * 86400)
         sent++
       } catch (err) {

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
-import { Download, FileUp } from 'lucide-react'
+import { FileUp } from 'lucide-react'
 import { errorMessage, post } from '../lib/api'
 import { useProperties } from '../lib/queries'
 import { downloadCsv, plural } from '../lib/format'
@@ -156,32 +156,32 @@ export function ImportTenantsModal({ open, onClose }: { open: boolean; onClose: 
           : <Button loading={dry.isPending} disabled={!propertyId || !rows.length} onClick={() => { setError(null); dry.mutate() }}>Check the file</Button>}
       </>}>
       <div className="space-y-4">
-        <ol className="list-decimal space-y-1 pl-5 text-[13.5px] text-ink-700">
+        <ol className="list-decimal space-y-1 pl-5 text-[14.5px] text-ink-700">
           <li>Download the template and fill one row per tenant (Excel: Save As → CSV).</li>
           <li>Units must already exist in the property and be vacant. Every tenant needs a deposit amount.</li>
           <li>Check the file, fix any rows we flag, then add the tenants.</li>
         </ol>
-        <Button size="sm" variant="secondary" icon={<Download className="h-4 w-4" />} onClick={template}>Download template</Button>
+        <Button size="sm" variant="secondary" onClick={template}>Download template</Button>
         <Field label="Property">
           <Select value={propertyId} onChange={(e) => setPropertyId(e.target.value)}>
             <option value="">Choose property</option>
             {properties.data?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </Select>
         </Field>
-        <label className="flex cursor-pointer flex-col items-center gap-2 rounded-2xl border-2 border-dashed border-ink-200 px-6 py-7 text-center hover:border-ink-400">
+        <label className="flex cursor-pointer flex-col items-center gap-2 rounded-xl border-2 border-dashed border-ink-200 px-6 py-7 text-center hover:border-ink-400">
           <FileUp className="h-6 w-6 text-ink-500" />
-          <span className="text-[14px] font-semibold text-ink-800">{file ? file.name : 'Choose the CSV file'}</span>
-          {rows.length > 0 && <span className="text-[12.5px] text-ink-500">{plural(rows.length, 'row', 'rows')} found</span>}
+          <span className="text-[15px] font-semibold text-ink-800">{file ? file.name : 'Choose the CSV file'}</span>
+          {rows.length > 0 && <span className="text-[13.5px] text-ink-500">{plural(rows.length, 'row', 'rows')} found</span>}
           <input type="file" accept=".csv,text/csv" className="sr-only" onChange={(e) => void read(e.target.files?.[0] ?? null)} />
         </label>
         {check && (
           <div className="space-y-2">
-            <div className="rounded-xl bg-ink-50 px-3.5 py-2.5 text-[13.5px] text-ink-800">
+            <div className="rounded-lg bg-ink-50 px-3.5 py-2.5 text-[14.5px] text-ink-800">
               {check.created > 0 ? `${plural(check.created, 'tenant', 'tenants')} added.` : `${plural(check.ready, 'row is', 'rows are')} ready.`}
               {check.errors.length > 0 && ` ${plural(check.errors.length, 'row needs', 'rows need')} fixing${check.created === 0 && check.ready > 0 ? ' — they are skipped if you go ahead' : ''}.`}
             </div>
             {check.errors.length > 0 && (
-              <ul className="max-h-56 divide-y divide-ink-100 overflow-y-auto rounded-xl border border-ink-200 text-[13px]">
+              <ul className="max-h-56 divide-y divide-ink-200 overflow-y-auto rounded-lg border border-ink-200 text-[14px]">
                 {check.errors.map((e, i) => (
                   <li key={i} className="flex gap-3 px-3 py-2"><span className="w-16 shrink-0 font-semibold text-ink-500">Row {e.row}</span><span className="min-w-0"><span className="font-semibold">{e.unit || '—'}</span>: {e.message}</span></li>
                 ))}
@@ -189,7 +189,7 @@ export function ImportTenantsModal({ open, onClose }: { open: boolean; onClose: 
             )}
           </div>
         )}
-        {error && <div className="rounded-xl bg-bad-50 px-3.5 py-2.5 text-[13.5px] text-bad-700">{error}</div>}
+        {error && <div className="border-l-4 border-bad-600 bg-bad-50 px-3.5 py-2.5 text-[14.5px] font-medium text-ink-900">{error}</div>}
       </div>
     </Modal>
   )

@@ -1,16 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowUpRight } from 'lucide-react'
 import { cls } from '../../lib/format'
 
 export const money = (n: number) => `KES ${Math.round(n).toLocaleString('en-KE')}`
 export const calm = () => typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches
 
-/** The two buttons of the site: gold with an arrow, or see-through. */
-export function Pill({ to, href, children, tone = 'gold', small }: { to?: string; href?: string; children: string; tone?: 'gold' | 'glass' | 'ink'; small?: boolean }) {
-  const inner = <><span className="pl-roll"><span>{children}</span><span aria-hidden>{children}</span></span>{tone !== 'glass' && !small && <i aria-hidden><ArrowUpRight /></i>}</>
-  const c = cls('pl', `pl-${tone}`, small && 'pl-small', tone !== 'glass' && !small && 'pl-arrow')
-  return to ? <Link className={c} to={to}>{inner}</Link> : <a className={c} href={href}>{inner}</a>
+/** The buttons of the site: solid gold, solid black, or an outline. */
+export function Go({ to, href, children, tone = 'gold', small, className }: { to?: string; href?: string; children: string; tone?: 'gold' | 'ink' | 'line'; small?: boolean; className?: string }) {
+  const c = cls('go', `go-${tone}`, small && 'go-small', className)
+  return to ? <Link className={c} to={to}>{children}</Link> : <a className={c} href={href}>{children}</a>
 }
 
 export const src = (name: string, w: number) => `/landing/${name}-${w}.webp`

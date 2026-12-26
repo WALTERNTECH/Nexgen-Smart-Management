@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
-import { Zap } from 'lucide-react'
 import { api, errorMessage, post } from '../lib/api'
 import type { ReadingSheet } from '../lib/types'
 import { kes } from '../lib/format'
@@ -37,22 +36,22 @@ export function TokenMeters({ sheet, propertyId }: { sheet: ReadingSheet; proper
   return (
     <>
       <Card pad={false} title={whole ? 'Token meters' : 'Units on prepaid tokens'}>
-        <p className="border-b border-ink-100 px-4 py-3.5 text-[13.5px] text-ink-600 sm:px-5">
+        <p className="border-b border-ink-200 px-4 py-3.5 text-[14.5px] text-ink-600 sm:px-5">
           {whole
             ? 'Tenants here buy their own tokens, so electricity is not on their bill. Save each meter number to have it at hand and on the lease.'
             : 'Tick any unit where the tenant buys their own tokens. Electricity is then left off that tenant’s bill.'}
         </p>
-        <div className="divide-y divide-ink-100">
+        <div className="divide-y divide-ink-200">
           {sheet.units.map((u) => {
             const r = rows[u.unit_id] ?? { meter: '', token: false }
             return (
               <div key={u.unit_id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 sm:grid-cols-[64px_minmax(0,1fr)_170px_auto_104px] sm:px-5">
                 <div className="font-semibold">{u.unit_number}</div>
-                <div className="truncate text-right text-[13.5px] text-ink-600 sm:text-left">{u.tenant?.name ?? <span className="text-ink-400">Vacant</span>}</div>
-                <Input aria-label={`Meter number for ${u.unit_number}`} inputMode="numeric" className="col-span-2 h-10 font-mono sm:col-span-1" placeholder="Meter number" value={r.meter} maxLength={24}
+                <div className="truncate text-right text-[14.5px] text-ink-600 sm:text-left">{u.tenant?.name ?? <span className="text-ink-500">Vacant</span>}</div>
+                <Input aria-label={`Meter number for ${u.unit_number}`} inputMode="numeric" className="col-span-2 h-10 num sm:col-span-1" placeholder="Meter number" value={r.meter} maxLength={24}
                   onChange={(e) => set(u.unit_id, { meter: e.target.value.toUpperCase().replace(/[^0-9A-Z]/g, '') })} />
                 {whole ? <span className="hidden sm:block" /> : (
-                  <label className="flex min-h-10 cursor-pointer items-center gap-2 text-[13.5px] text-ink-700">
+                  <label className="flex min-h-10 cursor-pointer items-center gap-2 text-[14.5px] text-ink-700">
                     <input type="checkbox" className="h-4 w-4 accent-ink-900" checked={r.token} onChange={(e) => set(u.unit_id, { token: e.target.checked })} />Buys tokens
                   </label>
                 )}
@@ -62,7 +61,7 @@ export function TokenMeters({ sheet, propertyId }: { sheet: ReadingSheet; proper
           })}
         </div>
         <div className="flex items-center justify-end gap-3 border-t border-ink-200 px-4 py-4 sm:px-5">
-          {changed.length > 0 && <span className="text-[13.5px] text-ink-500">{changed.length} not saved</span>}
+          {changed.length > 0 && <span className="text-[14.5px] text-ink-500">{changed.length} not saved</span>}
           <Button loading={save.isPending} disabled={!changed.length} onClick={() => save.mutate()}>Save meters</Button>
         </div>
       </Card>
@@ -83,9 +82,9 @@ function BillTokens({ unit, onClose, onDone }: { unit: Row | null; onClose: () =
   if (!unit?.tenant) return null
   return (
     <Modal open onClose={onClose} title={`Bill tokens to ${unit.tenant.name}`} subtitle={`Unit ${unit.unit_number}${unit.meter ? ` · meter ${unit.meter}` : ''}`}
-      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button icon={<Zap className="h-4 w-4" />} disabled={!(Number(amount) >= 1)} loading={add.isPending} onClick={() => add.mutate()}>Add to account</Button></>}>
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button disabled={!(Number(amount) >= 1)} loading={add.isPending} onClick={() => add.mutate()}>Add to account</Button></>}>
       <div className="space-y-4">
-        <p className="text-[14px] text-ink-600">Use this when you bought tokens for the tenant and they will pay you back with the rent.</p>
+        <p className="text-[15px] text-ink-600">Use this when you bought tokens for the tenant and they will pay you back with the rent.</p>
         <Field label="Amount paid for the tokens"><MoneyInput value={amount} onChange={setAmount} autoFocus /></Field>
         <Field label="Note" optional hint="Shown on the tenant’s statement"><Input value={note} onChange={(e) => setNote(e.target.value)} maxLength={80} placeholder="e.g. 45 units, 12 December" /></Field>
       </div>

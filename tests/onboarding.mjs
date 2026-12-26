@@ -298,6 +298,15 @@ const sentNow = await call('POST', '/api/reminders/send', { token, body: { tenan
 const link = texts.at(-1)?.m.match(/https?:\S+\/pay\/(\S+)$/)?.[1]
 check(sentNow.status < 300 && !!link && link.startsWith(`${court.pay_code}A1-`), 'a reminder ends with the tenant\'s own payment link', [sentNow.json, texts.at(-1)?.m])
 check((texts.at(-1)?.m ?? '').length <= 306, 'and still fits in two SMS', texts.at(-1)?.m.length)
+const nameTo = (v) => call('PATCH', '/api/agents/profile', { token, body: { reminder_name: v } })
+const agencyName = (await M.Agent.findByPk(agentId)).business_name
+check(texts.at(-1).m.startsWith(`${agencyName.slice(0, 25).trim()}: `), 'a reminder starts with the agency name when no other name was chosen', texts.at(-1).m)
+const posed = await Promise.all(['Safaricom', 'M-PESA', 'KCB Bank', 'x', 'A'.repeat(26), 'Homes <b>', 'pay.co.ke'].map(nameTo))
+check(posed.every((r) => r.status === 400), 'a reminder name cannot pose as a bank or carry a link', posed.map((r) => r.status))
+const named = await nameTo('  Amani   Homes ')
+check(named.status === 200 && (await M.Agent.findByPk(agentId)).reminder_name === 'Amani Homes', 'the agent chooses the name on their reminders', named.json)
+await call('POST', '/api/reminders/send', { token, body: { tenantId: a1.id, channel: 'sms' } })
+check(texts.at(-1).m.startsWith('Amani Homes: ') && texts.at(-1).m.length <= 306, 'and the next reminder goes out in that name', texts.at(-1).m)
 const open = async (c) => { const r = await fetch(`${API}/pay/${c}`); return { status: r.status, html: await r.text() } }
 const p1 = await open(link)
 const owed = (await req('./services/BillingService').billing.tenantTotals({ tenantId: a1.id }, nairobiDate().year, nairobiDate().month)).get(a1.id).balance

@@ -109,6 +109,7 @@ export async function guide(): Promise<GuideStep[]> {
       id: 'remind', title: 'Remind tenants who owe',
       text: 'Reminders go out by SMS on the days you choose, each with that tenant’s own balance and a link to pay.',
       points: [
+        'Type the name tenants should see under Name on your reminders, on your dashboard. Every text to your tenants starts with it.',
         'Set the days and the wording under Settings → Rent reminders. You can also remind tenants a few days before rent is due.',
         'The tenant taps the link, sees the balance and gets the M-Pesa prompt on their phone.',
         'To send some now, open Reminders and press Send reminders. You see each message before it goes.',

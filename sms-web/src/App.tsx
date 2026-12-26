@@ -53,7 +53,7 @@ const queryClient = new QueryClient({
   // A refresh that fails keeps the saved records on screen; say so once
   queryCache: new QueryCache({
     onError: (_err, query) => {
-      if (query.state.data !== undefined) toast('Could not reach the server — showing the records saved on this device.', { id: 'saved-data', icon: '⚠️' })
+      if (query.state.data !== undefined) toast('Could not reach the server — showing the records saved on this device.', { id: 'saved-data' })
     },
   }),
   defaultOptions: {

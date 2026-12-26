@@ -41,7 +41,7 @@ export function watchForUpdates() {
     toast((t) => (
       <span className="flex items-center gap-3">
         <span>A new version of FPESA MarketSync is ready.</span>
-        <button className="rounded-lg bg-white px-2.5 py-1 text-[13px] font-semibold text-ink-900" onClick={() => { toast.dismiss(t.id); reload() }}>Reload</button>
+        <button className="rounded-lg bg-white px-2.5 py-1 text-[14px] font-semibold text-ink-900" onClick={() => { toast.dismiss(t.id); reload() }}>Reload</button>
       </span>
     ), { duration: Infinity, id: 'new-version' })
   }

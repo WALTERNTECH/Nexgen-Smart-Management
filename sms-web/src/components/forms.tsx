@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
-import { CheckCircle2, Loader2, Plus, Smartphone, Trash2, XCircle } from 'lucide-react'
+import { CheckCircle2, Loader2, Trash2, XCircle } from 'lucide-react'
 import { api, errorMessage, get, post } from '../lib/api'
 import { isNetworkFailure, newPaymentId, queuePayment, type PaymentBody } from '../lib/outbox'
 import { useAuth } from '../lib/auth'
@@ -98,7 +98,7 @@ export function RecordPaymentModal({ open, onClose, preset }: {
     <Modal open={open} onClose={onClose} title="Record a payment" subtitle="Rent paid in cash, by bank, or to your own M-Pesa."
       footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} onClick={submit}>Save payment</Button></>}>
       <div className="space-y-4">
-        {!online && <div className="rounded-xl bg-gold-50 px-3.5 py-2.5 text-[13.5px] text-ink-800"><b>You are offline.</b> The payment is saved on this device and syncs automatically when the internet is back. The tenant gets their SMS receipt then.</div>}
+        {!online && <div className="rounded-lg bg-gold-50 px-3.5 py-2.5 text-[14.5px] text-ink-800"><b>You are offline.</b> The payment is saved on this device and syncs automatically when the internet is back. The tenant gets their SMS receipt then.</div>}
         <Field label="Property">
           <Select value={propertyId} onChange={(e) => { setPropertyId(e.target.value); setUnitId('') }}>
             <option value="">Choose property</option>
@@ -116,13 +116,13 @@ export function RecordPaymentModal({ open, onClose, preset }: {
           </Select>
         </Field>
         {unit && (
-          <div className="grid grid-cols-3 gap-2 rounded-xl bg-ink-50 p-3 text-center text-[12.5px]">
+          <div className="grid grid-cols-3 gap-2 rounded-lg bg-ink-50 p-3 text-center text-[13.5px]">
             <div><div className="text-ink-500">Billed</div><div className="num font-bold">{kes(unit.rent_due)}</div></div>
             <div><div className="text-ink-500">Paid</div><div className="num font-bold">{kes(unit.amount_paid)}</div></div>
             <div><div className="text-ink-500">Balance</div><div className="num font-bold text-bad-700">{kes(unit.balance)}</div></div>
           </div>
         )}
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="Amount received"><MoneyInput value={amount} onChange={setAmount} /></Field>
           <Field label="Paid with">
             <Select value={method} onChange={(e) => setMethod(e.target.value)}>
@@ -132,7 +132,7 @@ export function RecordPaymentModal({ open, onClose, preset }: {
             </Select>
           </Field>
         </div>
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label={method === 'paybill' ? 'M-Pesa code' : method === 'bank' ? 'Bank or M-Pesa code' : 'Reference'} optional={method !== 'paybill'}>
             <Input value={receipt} onChange={(e) => setReceipt(e.target.value.toUpperCase().slice(0, 20))} />
           </Field>
@@ -147,8 +147,8 @@ export function RecordPaymentModal({ open, onClose, preset }: {
           </Field>
         </div>
         <Field label="Note" optional><Input value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={200} /></Field>
-        <p className="text-[12.5px] text-ink-500">Payments to the FPESA paybill, from M-Pesa or a bank app, are recorded and paid out by themselves. Do not enter them here.</p>
-        {error && <div className="rounded-xl bg-bad-50 px-3.5 py-2.5 text-[13.5px] text-bad-700">{error}</div>}
+        <p className="text-[13.5px] text-ink-500">Payments to the FPESA paybill, from M-Pesa or a bank app, are recorded and paid out by themselves. Do not enter them here.</p>
+        {error && <div className="border-l-4 border-bad-600 bg-bad-50 px-3.5 py-2.5 text-[14.5px] font-medium text-ink-900">{error}</div>}
       </div>
     </Modal>
   )
@@ -194,19 +194,19 @@ export function StkModal({ open, onClose, unit }: { open: boolean; onClose: () =
 
   return (
     <Modal open={open} onClose={onClose} title="Send M-Pesa prompt" subtitle={unit ? `${unit.unit_number} · ${unit.tenant?.name ?? ''}` : ''}
-      footer={checkout ? <Button onClick={onClose}>Close</Button> : <><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={start.isPending} icon={<Smartphone className="h-4 w-4" />} onClick={send}>Send prompt</Button></>}>
+      footer={checkout ? <Button onClick={onClose}>Close</Button> : <><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={start.isPending} onClick={send}>Send prompt</Button></>}>
       {!checkout ? (
         <div className="space-y-4">
-          <p className="text-[14px] text-ink-600">The tenant gets a pop-up on their phone and enters their M-Pesa PIN. The payment is recorded the moment it goes through.</p>
+          <p className="text-[15px] text-ink-600">The tenant gets a pop-up on their phone and enters their M-Pesa PIN. The payment is recorded the moment it goes through.</p>
           <Field label="Tenant's M-Pesa number"><PhoneInput value={phone} onChange={setPhone} invalid={!!error && !!phoneError(phone)} /></Field>
           <Field label="Amount"><MoneyInput value={amount} onChange={setAmount} /></Field>
-          {error && <div className="rounded-xl bg-bad-50 px-3.5 py-2.5 text-[13.5px] text-bad-700">{error}</div>}
+          {error && <div className="border-l-4 border-bad-600 bg-bad-50 px-3.5 py-2.5 text-[14.5px] font-medium text-ink-900">{error}</div>}
         </div>
       ) : (
         <div className="flex flex-col items-center py-6 text-center">
-          {(!s || s === 'pending') && <><Loader2 className="h-10 w-10 animate-spin text-ink-400" /><p className="mt-4 text-[15px] font-semibold">Waiting for the tenant to enter their PIN…</p><p className="mt-1 text-[13.5px] text-ink-500">This usually takes under a minute.</p></>}
-          {s === 'success' && <><CheckCircle2 className="h-12 w-12 text-ok-600" /><p className="mt-4 text-[15px] font-semibold">Paid — {status.data?.mpesaReceipt}</p><p className="mt-1 text-[13.5px] text-ink-500">Recorded against the tenant.</p></>}
-          {s && s !== 'pending' && s !== 'success' && <><XCircle className="h-12 w-12 text-bad-600" /><p className="mt-4 text-[15px] font-semibold">Not paid</p><p className="mt-1 text-[13.5px] text-ink-500">{status.data?.resultDesc ?? 'The tenant cancelled or the prompt expired.'}</p></>}
+          {(!s || s === 'pending') && <><Loader2 className="h-10 w-10 animate-spin text-ink-500" /><p className="mt-4 text-[15px] font-semibold">Waiting for the tenant to enter their PIN…</p><p className="mt-1 text-[14.5px] text-ink-500">This usually takes under a minute.</p></>}
+          {s === 'success' && <><CheckCircle2 className="h-12 w-12 text-ok-600" /><p className="mt-4 text-[15px] font-semibold">Paid — {status.data?.mpesaReceipt}</p><p className="mt-1 text-[14.5px] text-ink-500">Recorded against the tenant.</p></>}
+          {s && s !== 'pending' && s !== 'success' && <><XCircle className="h-12 w-12 text-bad-600" /><p className="mt-4 text-[15px] font-semibold">Not paid</p><p className="mt-1 text-[14.5px] text-ink-500">{status.data?.resultDesc ?? 'The tenant cancelled or the prompt expired.'}</p></>}
         </div>
       )}
     </Modal>
@@ -294,7 +294,7 @@ export function TenantModal({ open, onClose, tenant, preset }: {
       footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} onClick={submit}>{editing ? 'Save changes' : 'Add tenant'}</Button></>}>
       <div className="space-y-4">
         {!editing && (
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Field label="Property">
               <Select value={f.propertyId} onChange={(e) => { set('propertyId', e.target.value); set('unit_id', '') }}>
                 <option value="">Choose property</option>
@@ -315,7 +315,7 @@ export function TenantModal({ open, onClose, tenant, preset }: {
             </Field>
           </div>
         )}
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="Full name" error={errors.full_name}><Input value={f.full_name} onChange={(e) => set('full_name', e.target.value)} invalid={!!errors.full_name} /></Field>
           <Field label="Phone number" error={errors.phone}><PhoneInput value={f.phone} onChange={(v) => set('phone', v)} invalid={!!errors.phone} /></Field>
           <Field label="Email" optional error={errors.email}><Input type="email" value={f.email} onChange={(e) => set('email', e.target.value)} invalid={!!errors.email} /></Field>
@@ -326,12 +326,12 @@ export function TenantModal({ open, onClose, tenant, preset }: {
           <Field label="Emergency contact" optional><Input value={f.emergency_contact} onChange={(e) => set('emergency_contact', e.target.value)} /></Field>
         </div>
         <Field label="Has the deposit been paid?" error={errors.deposit_paid}>
-          <div className="grid gap-2 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {([[true, 'Yes, it is paid', 'Recorded as held.'], [false, 'Not yet', 'Added to the tenant’s balance until paid.']] as const).map(([v, t, h]) => (
               <button key={t} type="button" onClick={() => set('deposit_paid', v)}
-                className={cls('rounded-xl border px-3.5 py-2.5 text-left transition', f.deposit_paid === v ? 'border-ink-900 bg-ink-900 text-white' : 'border-ink-300 bg-white hover:border-ink-500')}>
-                <div className="text-[14px] font-semibold">{t}</div>
-                <div className={cls('text-[12.5px]', f.deposit_paid === v ? 'text-ink-300' : 'text-ink-500')}>{h}</div>
+                className={cls('rounded-lg border px-3.5 py-2.5 text-left transition', f.deposit_paid === v ? 'border-ink-900 bg-ink-900 text-white' : 'border-ink-300 bg-white hover:border-ink-500')}>
+                <div className="text-[15px] font-semibold">{t}</div>
+                <div className={cls('text-[13.5px]', f.deposit_paid === v ? 'text-ink-300' : 'text-ink-500')}>{h}</div>
               </button>
             ))}
           </div>
@@ -342,7 +342,7 @@ export function TenantModal({ open, onClose, tenant, preset }: {
           </Field>
         )}
         {!editing && !!pay.data?.paybill && <Check checked={textPay} onChange={setTextPay} label="Text them how to pay: the paybill and their own account number." />}
-        {error && <div className="rounded-xl bg-bad-50 px-3.5 py-2.5 text-[13.5px] text-bad-700">{error}</div>}
+        {error && <div className="border-l-4 border-bad-600 bg-bad-50 px-3.5 py-2.5 text-[14.5px] font-medium text-ink-900">{error}</div>}
       </div>
     </Modal>
   )
@@ -367,7 +367,7 @@ export function MoveOutModal({ open, onClose, tenant }: { open: boolean; onClose
     <Modal open={open} onClose={onClose} title={`Move out ${tenant.full_name}`} subtitle={`${tenant.unit?.property?.name ?? ''} · ${tenant.unit?.unit_number ?? ''}`}
       footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button variant="danger" loading={go.isPending} onClick={() => go.mutate()}>Move out</Button></>}>
       <div className="space-y-4">
-        {tenant.balance ? <div className="rounded-xl bg-bad-50 px-3.5 py-2.5 text-[13.5px] text-bad-700">This tenant still owes {kes(tenant.balance)}. The balance stays on their statement.</div> : null}
+        {tenant.balance ? <div className="border-l-4 border-bad-600 bg-bad-50 px-3.5 py-2.5 text-[14.5px] font-medium text-ink-900">This tenant still owes {kes(tenant.balance)}. The balance stays on their statement.</div> : null}
         <Field label="Move-out date"><Input type="date" value={moveOut} onChange={(e) => setMoveOut(e.target.value)} /></Field>
         <Field label="Deposit refunded" hint={tenant.deposit_amount ? `Deposit held: ${kes(tenant.deposit_amount)}` : undefined}><MoneyInput value={refund} onChange={setRefund} /></Field>
         <Field label="Note" optional><Textarea value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder="Condition of the unit, deductions…" /></Field>
@@ -403,47 +403,47 @@ export function StatementModal({ open, onClose, tenantId }: { open: boolean; onC
         <div className="space-y-4">
           <div className="grid grid-cols-3 gap-2 sm:gap-3">
             {[['Billed', s.totals.charged, ''], ['Paid', s.totals.paid, 'text-ok-700'], [s.totals.balance < 0 ? 'In credit' : 'Balance', Math.abs(s.totals.balance), s.totals.balance > 0 ? 'text-bad-700' : 'text-ok-700']].map(([l, v, c]) => (
-              <div key={String(l)} className="rounded-xl bg-ink-50 p-3"><div className="text-[12px] text-ink-500">{l}</div><div className={cls('num text-[16px] font-bold sm:text-[18px]', String(c))}>{kes(Number(v))}</div></div>
+              <div key={String(l)} className="rounded-lg bg-ink-50 p-3"><div className="text-[13px] text-ink-500">{l}</div><div className={cls('num text-[16px] font-bold sm:text-[18px]', String(c))}>{kes(Number(v))}</div></div>
             ))}
           </div>
           {adding ? (
-            <div className="grid gap-3 rounded-xl border border-ink-200 p-3 sm:grid-cols-[1fr_180px_auto]">
+            <div className="grid grid-cols-1 gap-3 rounded-lg border border-ink-200 p-3 sm:grid-cols-[1fr_180px_auto]">
               <Input placeholder="What is it for? e.g. Broken window" value={desc} onChange={(e) => setDesc(e.target.value)} autoFocus />
               <MoneyInput value={amt} onChange={setAmt} />
               <div className="flex gap-2"><Button variant="secondary" onClick={() => setAdding(false)}>Cancel</Button><Button loading={add.isPending} onClick={() => add.mutate()}>Add</Button></div>
             </div>
           ) : (
-            <Button variant="secondary" size="sm" icon={<Plus className="h-4 w-4" />} onClick={() => setAdding(true)}>Add a charge</Button>
+            <Button variant="secondary" size="sm" onClick={() => setAdding(true)}>Add a charge</Button>
           )}
-          <div className="overflow-hidden rounded-xl border border-ink-200">
-            <table className="hidden w-full text-[13.5px] sm:table">
+          <div className="overflow-hidden rounded-lg border border-ink-200">
+            <table className="hidden w-full text-[14.5px] sm:table">
               <thead className="bg-ink-50"><tr><th className="th">Date</th><th className="th">Details</th><th className="th text-right">Charge</th><th className="th text-right">Paid</th><th className="th text-right">Balance</th><th className="th" /></tr></thead>
-              <tbody className="divide-y divide-ink-100">
+              <tbody className="divide-y divide-ink-200">
                 {s.lines.map((l) => (
                   <tr key={l.id}>
                     <td className="td whitespace-nowrap text-ink-600">{date(l.date)}</td>
-                    <td className="td"><div className="font-medium text-ink-900">{l.description}</div>{l.ref && <div className="text-[12px] text-ink-500">{l.ref}</div>}</td>
+                    <td className="td"><div className="font-medium text-ink-900">{l.description}</div>{l.ref && <div className="text-[13px] text-ink-500">{l.ref}</div>}</td>
                     <td className="td num text-right">{l.debit ? kes(l.debit) : ''}</td>
                     <td className="td num text-right text-ok-700">{l.credit ? kes(l.credit) : ''}</td>
                     <td className="td num text-right font-semibold">{kes(l.balance)}</td>
-                    <td className="td w-10">{l.kind === 'charge' && l.debit > 0 && <button title="Waive" aria-label={`Waive ${l.description}`} onClick={() => setWaiving(l)} className="rounded-lg p-1.5 text-ink-400 hover:bg-ink-100 hover:text-bad-600"><Trash2 className="h-4 w-4" /></button>}</td>
+                    <td className="td w-10">{l.kind === 'charge' && l.debit > 0 && <button title="Waive" aria-label={`Waive ${l.description}`} onClick={() => setWaiving(l)} className="rounded-lg p-1.5 text-ink-500 hover:bg-ink-100 hover:text-bad-600"><Trash2 className="h-4 w-4" /></button>}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
-            <ul className="divide-y divide-ink-100 sm:hidden">
+            <ul className="divide-y divide-ink-200 sm:hidden">
               {s.lines.map((l) => (
                 <li key={l.id} className="flex items-start justify-between gap-3 p-3">
-                  <div className="min-w-0"><div className="text-[13.5px] font-medium">{l.description}</div><div className="text-[12px] text-ink-500">{date(l.date)}{l.ref ? ` · ${l.ref}` : ''}</div></div>
+                  <div className="min-w-0"><div className="text-[14.5px] font-medium">{l.description}</div><div className="text-[13px] text-ink-500">{date(l.date)}{l.ref ? ` · ${l.ref}` : ''}</div></div>
                   <div className="shrink-0 text-right">
-                    <div className={cls('num text-[13.5px] font-semibold', l.credit ? 'text-ok-700' : '')}>{l.credit ? `+${kes(l.credit)}` : kes(l.debit)}</div>
-                    <div className="num text-[12px] text-ink-500">Bal {kes(l.balance)}</div>
-                    {l.kind === 'charge' && l.debit > 0 && <button onClick={() => setWaiving(l)} className="mt-1 py-1 text-[12.5px] font-semibold text-ink-600 underline underline-offset-2">Waive</button>}
+                    <div className={cls('num text-[14.5px] font-semibold', l.credit ? 'text-ok-700' : '')}>{l.credit ? `+${kes(l.credit)}` : kes(l.debit)}</div>
+                    <div className="num text-[13px] text-ink-500">Bal {kes(l.balance)}</div>
+                    {l.kind === 'charge' && l.debit > 0 && <button onClick={() => setWaiving(l)} className="mt-1 py-1 text-[13.5px] font-semibold text-ink-600 underline underline-offset-2">Waive</button>}
                   </div>
                 </li>
               ))}
             </ul>
-            {s.lines.length === 0 && <p className="p-6 text-center text-[14px] text-ink-500">No charges or payments yet.</p>}
+            {s.lines.length === 0 && <p className="p-6 text-center text-[15px] text-ink-500">No charges or payments yet.</p>}
           </div>
           <Confirm open={!!waiving} onClose={() => setWaiving(null)} onConfirm={() => waiving && waive.mutate(waiving.id)} loading={waive.isPending} danger confirmLabel="Waive charge"
             title={`Waive ${kes(waiving?.debit)}?`} text={`${waiving?.description ?? ''} comes off what ${s.tenant.full_name} owes. This cannot be undone.`} />
@@ -490,7 +490,7 @@ export function OwnerModal({ open, onClose, owner, onSaved }: { open: boolean; o
         <Field label="Full name" error={errors.name}><Input value={name} onChange={(e) => setName(e.target.value)} invalid={!!errors.name} autoFocus /></Field>
         <Field label="Phone number" error={errors.phone} hint="Statements are sent to this number by SMS"><PhoneInput value={phone} onChange={setPhone} invalid={!!errors.phone} /></Field>
         <Field label="Email" optional error={errors.email}><Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} invalid={!!errors.email} /></Field>
-        {error && <div className="rounded-xl bg-bad-50 px-3.5 py-2.5 text-[13.5px] text-bad-700">{error}</div>}
+        {error && <div className="border-l-4 border-bad-600 bg-bad-50 px-3.5 py-2.5 text-[14.5px] font-medium text-ink-900">{error}</div>}
       </div>
     </Modal>
   )

@@ -1,25 +1,21 @@
 import { useEffect, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import '@fontsource-variable/plus-jakarta-sans'
 import './landing.css'
 import { Brand } from '../components/Brand'
 
 const SUPPORT = 'support@fpesa.markets'
-const Mail = () => <a className="font-semibold text-ink-900 underline decoration-gold-400 decoration-2 underline-offset-4" href={`mailto:${SUPPORT}`}>{SUPPORT}</a>
+const Mail = () => <a className="font-semibold text-ink-900 underline decoration-gold-300 decoration-2 underline-offset-4" href={`mailto:${SUPPORT}`}>{SUPPORT}</a>
 
 export function SiteFooter() {
+  const link = 'block py-1 text-[16px] font-medium text-white hover:underline underline-offset-4'
+  const head = 'mb-1.5 text-[14.5px] font-semibold text-ink-400'
   return (
-    <footer className="ld text-ink-700">
-      <div className="mx-auto flex max-w-[1240px] flex-col gap-8 px-5 py-10 sm:px-8 lg:flex-row lg:items-center lg:justify-between">
-        <Link to="/" aria-label="FPESA MarketSync home"><Brand /></Link>
-        <nav aria-label="Footer" className="flex flex-wrap gap-x-7 gap-y-3 text-[14.5px] font-medium">
-          <Link className="hover:underline underline-offset-4" to="/login">Sign in</Link>
-          <Link className="hover:underline underline-offset-4" to="/register">Create account</Link>
-          <Link className="hover:underline underline-offset-4" to="/privacy">Privacy</Link>
-          <Link className="hover:underline underline-offset-4" to="/terms">Terms</Link>
-          <a className="hover:underline underline-offset-4" href={`mailto:${SUPPORT}`}>{SUPPORT}</a>
-        </nav>
-        <p className="text-[13px] text-ink-500">© {new Date().getFullYear()} FPESA MarketSync Solutions</p>
+    <footer className="border-t border-ink-700 bg-ink-950 text-white">
+      <div className="mx-auto grid max-w-[1280px] grid-cols-2 gap-x-6 gap-y-9 px-5 py-12 sm:px-8 md:grid-cols-[1.6fr_1fr_1fr_1.4fr] lg:px-12">
+        <div className="col-span-2 md:col-span-1"><Link to="/" aria-label="FPESA MarketSync home" className="inline-block"><Brand dark /></Link><p className="mt-5 text-[14px] text-ink-400">© {new Date().getFullYear()} FPESA MarketSync Solutions</p></div>
+        <nav aria-label="Agents"><p className={head}>Agents</p><Link className={link} to="/login">Sign in</Link><Link className={link} to="/register">Create account</Link></nav>
+        <nav aria-label="Owners"><p className={head}>Owners</p><Link className={link} to="/owner/login">Owner sign in</Link></nav>
+        <nav aria-label="Help and legal" className="col-span-2 md:col-span-1"><p className={head}>Help</p><a className={link} href={`mailto:${SUPPORT}`}>{SUPPORT}</a><Link className={link} to="/privacy">Privacy</Link><Link className={link} to="/terms">Terms</Link></nav>
       </div>
     </footer>
   )

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
-import { ArrowLeft, Building2, Copy, MapPin, MessageSquareText, Pencil, Plus, Trash2, UserRound } from 'lucide-react'
+import { ArrowLeft, Copy, Trash2 } from 'lucide-react'
 import { api, errorMessage, post } from '../lib/api'
 import type { Property, RentTier, Unit, Utility } from '../lib/types'
 import { useOwners, usePayInfo, useProperties, useProperty } from '../lib/queries'
@@ -40,8 +40,8 @@ export function PropertiesPage() {
   return (
     <div>
       <PageHeader title="Properties" subtitle={plural(properties.data?.length ?? 0, 'property', 'properties')}
-        actions={<Button icon={<Plus className="h-4 w-4" />} onClick={() => setParams({ add: '1' })}>Add property</Button>} />
-      <div className="mb-4 grid gap-2.5 sm:grid-cols-[1fr_200px_180px]">
+        actions={<Button onClick={() => setParams({ add: '1' })}>Add property</Button>} />
+      <div className="mb-4 grid grid-cols-1 gap-2.5 sm:grid-cols-[1fr_200px_180px]">
         <SearchInput value={search} onChange={setSearch} placeholder="Search name, location or code" />
         <Select value={owner} onChange={(e) => setOwner(e.target.value)}>
           <option value="">All owners</option>
@@ -55,11 +55,11 @@ export function PropertiesPage() {
         </Select>
       </div>
       {properties.isLoading ? <Loading /> : (properties.isError && !properties.data) ? <ErrorBox message="Could not load properties." onRetry={() => properties.refetch()} /> : list.length === 0 ? (
-        <div className="card"><Empty icon={<Building2 className="h-5 w-5" />} title={properties.data?.length ? 'No properties match' : 'Add your first property'}
+        <div className="card"><Empty title={properties.data?.length ? 'No properties match' : 'Add your first property'}
           text={properties.data?.length ? 'Try a different search.' : 'Set up the building, its unit types and rent, and how water and electricity are billed.'}
-          action={!properties.data?.length && <Button icon={<Plus className="h-4 w-4" />} onClick={() => setParams({ add: '1' })}>Add property</Button>} /></div>
+          action={!properties.data?.length && <Button onClick={() => setParams({ add: '1' })}>Add property</Button>} /></div>
       ) : (
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {list.map((p) => {
             const total = p.units?.length ?? 0
             const occ = occupiedOf(p)
@@ -68,13 +68,13 @@ export function PropertiesPage() {
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <h3 className="truncate text-[16px] font-bold text-ink-900">{p.name}</h3>
-                    <p className="mt-0.5 flex items-center gap-1 truncate text-[13px] text-ink-500"><MapPin className="h-3.5 w-3.5 shrink-0" />{p.location}</p>
+                    <p className="mt-0.5 flex items-center gap-1 truncate text-[14px] text-ink-500">{p.location}</p>
                   </div>
-                  <span className="shrink-0 rounded-lg bg-ink-900 px-2 py-1 font-mono text-[12px] font-bold tracking-wider text-white">{p.pay_code}</span>
+                  <span className="shrink-0 rounded-lg bg-ink-900 px-2 py-1 num text-[13px] font-bold text-white">{p.pay_code}</span>
                 </div>
-                <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-ink-100"><div className="h-full bg-gold-500" style={{ width: `${total ? (occ / total) * 100 : 0}%` }} /></div>
-                <div className="mt-2 flex justify-between text-[12.5px] text-ink-500"><span>{occ}/{total} occupied</span><span>Added {date(p.created_at, { month: 'short', year: 'numeric' })}</span></div>
-                <div className="mt-3 flex items-center gap-1.5 border-t border-ink-100 pt-3 text-[13px] text-ink-600"><UserRound className="h-3.5 w-3.5" />{p.owner?.full_name ?? '—'}</div>
+                <div className="mt-4 h-2.5 bg-ink-200"><div className="h-full bg-gold-300" style={{ width: `${total ? (occ / total) * 100 : 0}%` }} /></div>
+                <div className="mt-2 flex justify-between text-[13.5px] text-ink-500"><span>{occ}/{total} occupied</span><span>Added {date(p.created_at, { month: 'short', year: 'numeric' })}</span></div>
+                <div className="mt-3 flex items-center gap-1.5 border-t border-ink-200 pt-3 text-[14px] text-ink-600">{p.owner?.full_name ?? '—'}</div>
               </Link>
             )
           })}
@@ -92,7 +92,7 @@ const newTier = (i: number): TierRow => ({ name: i === 0 ? 'Bedsitter' : '', ren
 
 function BillingFields({ v, set }: { v: BillingValues; set: (k: keyof BillingValues, val: string) => void }) {
   const utility = (key: 'water' | 'electricity', label: string) => (
-    <div className="grid gap-3 rounded-xl border border-ink-200 p-3.5 sm:grid-cols-[1.35fr_1fr]">
+    <div className="grid grid-cols-1 gap-3 rounded-lg border border-ink-200 p-3.5 sm:grid-cols-[1.35fr_1fr]">
       <Field label={label}>
         <Select value={v[`${key}_billing`]} onChange={(e) => set(`${key}_billing`, e.target.value)}>
           <option value="none">Included in rent</option>
@@ -101,7 +101,7 @@ function BillingFields({ v, set }: { v: BillingValues; set: (k: keyof BillingVal
           {key === 'electricity' && <option value="token">Prepaid tokens, bought by the tenant</option>}
         </Select>
       </Field>
-      {v[`${key}_billing`] === 'token' && <p className="self-center text-[13px] text-ink-600">Nothing is billed. Save each unit’s meter number under Water & electricity.</p>}
+      {v[`${key}_billing`] === 'token' && <p className="self-center text-[14px] text-ink-600">Nothing is billed. Save each unit’s meter number under Water & electricity.</p>}
       {['flat', 'metered'].includes(v[`${key}_billing`]) && (
         <Field label={v[`${key}_billing`] === 'flat' ? 'Monthly amount' : 'Price per unit'} hint={v[`${key}_billing`] === 'metered' ? (key === 'water' ? 'Per cubic metre (m³)' : 'Per kWh') : undefined}>
           <MoneyInput value={v[`${key}_rate`]} onChange={(val) => set(`${key}_rate`, val)} />
@@ -111,7 +111,7 @@ function BillingFields({ v, set }: { v: BillingValues; set: (k: keyof BillingVal
   )
   return (
     <div className="space-y-3">
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <Field label="Rent due by (day)" hint="Late fee applies after this day">
           <Select value={v.rent_due_day} onChange={(e) => set('rent_due_day', e.target.value)}>
             {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => <option key={d} value={d}>{d}{[1, 21].includes(d) ? 'st' : [2, 22].includes(d) ? 'nd' : [3, 23].includes(d) ? 'rd' : 'th'}</option>)}
@@ -207,7 +207,7 @@ function AddPropertyModal({ open, onClose }: { open: boolean; onClose: () => voi
                     <option value="">Choose owner</option>
                     {owners.data?.map((o) => <option key={o.id} value={o.id}>{o.full_name}</option>)}
                   </Select>
-                  <Button variant="secondary" icon={<Plus className="h-4 w-4" />} onClick={() => setAddOwner(true)}>New</Button>
+                  <Button variant="secondary" onClick={() => setAddOwner(true)}>New</Button>
                 </div>
               </Field>
               <Field label="Property name"><Input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} /></Field>
@@ -216,10 +216,10 @@ function AddPropertyModal({ open, onClose }: { open: boolean; onClose: () => voi
           )}
           {step === 2 && (
             <>
-              <p className="text-[14px] text-ink-600">Add each type of unit with its rent. Units are numbered with the prefix, e.g. A1, A2… — the tenant pays to the property code plus this number.</p>
+              <p className="text-[15px] text-ink-600">Add each type of unit with its rent. Units are numbered with the prefix, e.g. A1, A2… — the tenant pays to the property code plus this number.</p>
               {tiers.map((t, i) => (
-                <div key={i} className="rounded-xl border border-ink-200 p-3.5">
-                  <div className="grid gap-3 sm:grid-cols-[1.4fr_1fr_.8fr]">
+                <div key={i} className="rounded-lg border border-ink-200 p-3.5">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1.4fr_1fr_.8fr]">
                     <Field label="Unit type"><Input value={t.name} onChange={(e) => setTier(i, 'name', e.target.value)} placeholder="e.g. 1 Bedroom" /></Field>
                     <Field label="Monthly rent"><MoneyInput value={t.rent} onChange={(v) => setTier(i, 'rent', v)} /></Field>
                     <Field label="How many"><Input inputMode="numeric" value={t.count} onChange={(e) => setTier(i, 'count', e.target.value.replace(/\D/g, '').slice(0, 3))} /></Field>
@@ -229,15 +229,15 @@ function AddPropertyModal({ open, onClose }: { open: boolean; onClose: () => voi
                     <Field label="Start at"><Input inputMode="numeric" value={t.start} onChange={(e) => setTier(i, 'start', e.target.value.replace(/\D/g, '').slice(0, 4))} /></Field>
                     {tiers.length > 1 && <Button variant="ghost" onClick={() => setTiers(tiers.filter((_, j) => j !== i))} aria-label="Remove"><Trash2 className="h-4 w-4" /></Button>}
                   </div>
-                  {Number(t.count) > 0 && <p className="mt-2 text-[12.5px] text-ink-500">Units {t.prefix}{Number(t.start) || 1} to {t.prefix}{(Number(t.start) || 1) + Number(t.count) - 1}</p>}
+                  {Number(t.count) > 0 && <p className="mt-2 text-[13.5px] text-ink-500">Units {t.prefix}{Number(t.start) || 1} to {t.prefix}{(Number(t.start) || 1) + Number(t.count) - 1}</p>}
                 </div>
               ))}
-              <Button variant="secondary" size="sm" icon={<Plus className="h-4 w-4" />} onClick={() => setTiers([...tiers, newTier(tiers.length)])}>Another unit type</Button>
-              <p className="text-[13px] font-semibold text-ink-700">{totalUnits} unit{totalUnits === 1 ? '' : 's'} in total</p>
+              <Button variant="secondary" size="sm" onClick={() => setTiers([...tiers, newTier(tiers.length)])}>Another unit type</Button>
+              <p className="text-[14px] font-semibold text-ink-700">{totalUnits} unit{totalUnits === 1 ? '' : 's'} in total</p>
             </>
           )}
           {step === 3 && <BillingFields v={billing} set={(k, val) => setBilling((b) => ({ ...b, [k]: val }))} />}
-          {error && <div className="rounded-xl bg-bad-50 px-3.5 py-2.5 text-[13.5px] text-bad-700">{error}</div>}
+          {error && <div className="border-l-4 border-bad-600 bg-bad-50 px-3.5 py-2.5 text-[14.5px] font-medium text-ink-900">{error}</div>}
         </div>
       </Modal>
       <OwnerModal open={addOwner} onClose={() => setAddOwner(false)} onSaved={(o) => setOwnerId(o.id)} />
@@ -273,26 +273,26 @@ export function PropertyDetailPage() {
 
   return (
     <div>
-      <Link to="/properties" className="mb-3 inline-flex items-center gap-1.5 text-[13.5px] font-semibold text-ink-600 hover:text-ink-900"><ArrowLeft className="h-4 w-4" />Properties</Link>
+      <Link to="/properties" className="mb-3 inline-flex items-center gap-1.5 text-[14.5px] font-semibold text-ink-600 hover:text-ink-900"><ArrowLeft className="h-4 w-4" />Properties</Link>
       <div className="mb-5 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <h1 className="text-[24px] font-bold tracking-tight sm:text-[28px]">{p.name}</h1>
-          <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[14px] text-ink-500">
-            <span className="flex items-center gap-1"><MapPin className="h-3.5 w-3.5" />{p.location}</span>
-            <span className="flex items-center gap-1"><UserRound className="h-3.5 w-3.5" />{p.owner?.full_name}</span>
+          <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[15px] text-ink-500">
+            <span className="flex items-center gap-1">{p.location}</span>
+            <span className="flex items-center gap-1">{p.owner?.full_name}</span>
           </p>
         </div>
-        <div className="flex items-center gap-3 rounded-2xl bg-ink-900 px-4 py-3 text-white">
+        <div className="flex items-center gap-3 rounded-xl bg-ink-900 px-4 py-3 text-white">
           <div>
-            <div className="text-[11.5px] text-ink-400">Tenants pay to {pay.data?.paybill ? `Paybill ${pay.data.paybill}` : 'the FPESA paybill'}</div>
-            <div className="text-[13px]">Account: <b className="font-mono tracking-wider text-gold-400">{p.pay_code}</b> + unit number{p.units?.[0] ? <>, e.g. <b className="font-mono tracking-wider text-gold-400">{p.pay_code}{p.units[0].unit_number.toUpperCase().replace(/[^A-Z0-9]/g, '')}</b> for {p.units[0].unit_number}</> : null}</div>
+            <div className="text-[13px] text-ink-500">Tenants pay to {pay.data?.paybill ? `Paybill ${pay.data.paybill}` : 'the FPESA paybill'}</div>
+            <div className="text-[14px]">Account: <b className="num text-gold-300">{p.pay_code}</b> + unit number{p.units?.[0] ? <>, e.g. <b className="num text-gold-300">{p.pay_code}{p.units[0].unit_number.toUpperCase().replace(/[^A-Z0-9]/g, '')}</b> for {p.units[0].unit_number}</> : null}</div>
           </div>
-          <button onClick={copy} className="rounded-lg p-2 text-ink-300 hover:bg-white/10 hover:text-white" aria-label="Copy code"><Copy className="h-4 w-4" /></button>
+          <button onClick={copy} className="rounded-lg p-2 text-ink-300 hover:bg-ink-700 hover:text-white" aria-label="Copy code"><Copy className="h-4 w-4" /></button>
         </div>
       </div>
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <Tabs value={tab} onChange={setTab} items={[{ value: 'board', label: 'Rent board' }, { value: 'units', label: 'Units & rent' }, { value: 'settings', label: 'Billing settings' }]} />
-        {pay.data?.paybill && occupiedOf(p) > 0 && <Button size="sm" variant="secondary" icon={<MessageSquareText className="h-4 w-4" />} onClick={() => setTextAll(true)}>Text tenants how to pay</Button>}
+        {pay.data?.paybill && occupiedOf(p) > 0 && <Button size="sm" variant="secondary" onClick={() => setTextAll(true)}>Text tenants how to pay</Button>}
       </div>
       <Confirm open={textAll} onClose={() => setTextAll(false)} onConfirm={() => sendDetails.mutate()} loading={sendDetails.isPending} confirmLabel="Send SMS"
         title={`Text ${plural(occupiedOf(p), 'tenant', 'tenants')} how to pay?`} text="Each one gets an SMS with the paybill, their own account number, the rent and the day it is due. Anyone texted in the last day is left out." />
@@ -347,27 +347,27 @@ function UnitsTab({ property }: { property: Property }) {
         const list = sortUnits(units.filter((u) => u.unit_type_group_id === t.id))
         return (
           <Card key={t.id} title={<span>{t.name} <span className="font-normal text-ink-500">· {plural(list.length, 'unit', 'units')}</span></span>}
-            action={<div className="flex items-center gap-2"><span className="num text-[14px] font-bold">{kes(t.rent_amount)}</span>
-              <Button size="sm" variant="ghost" icon={<Pencil className="h-3.5 w-3.5" />} onClick={() => { setEditRent(t); setRent(String(t.rent_amount)) }}>Rent</Button></div>}>
+            action={<div className="flex items-center gap-2"><span className="num text-[15px] font-bold">{kes(t.rent_amount)}</span>
+              <Button size="sm" variant="ghost" onClick={() => { setEditRent(t); setRent(String(t.rent_amount)) }}>Rent</Button></div>}>
             <div className="flex flex-wrap gap-2">
               {list.map((u) => (
-                <span key={u.id} className={cls('group inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[13px] font-semibold', u.status === 'occupied' ? 'border-ink-900 bg-ink-900 text-white' : 'border-ink-300 bg-white text-ink-700')}>
+                <span key={u.id} className={cls('group inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[14px] font-semibold', u.status === 'occupied' ? 'border-ink-900 bg-ink-900 text-white' : 'border-ink-300 bg-white text-ink-700')}>
                   {u.unit_number}
-                  {u.status === 'vacant' && <button onClick={() => setDel(u)} className="text-ink-400 hover:text-bad-600" aria-label={`Remove ${u.unit_number}`}><Trash2 className="h-3 w-3" /></button>}
+                  {u.status === 'vacant' && <button onClick={() => setDel(u)} className="text-ink-500 hover:text-bad-600" aria-label={`Remove ${u.unit_number}`}><Trash2 className="h-3 w-3" /></button>}
                 </span>
               ))}
-              <Button size="sm" variant="secondary" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => openAdd(t)}>Add units</Button>
+              <Button size="sm" variant="secondary" onClick={() => openAdd(t)}>Add units</Button>
             </div>
           </Card>
         )
       })}
       {units.some((u) => !u.unit_type_group_id) && (
         <Card title="Other units">
-          <div className="flex flex-wrap gap-2">{sortUnits(units.filter((u) => !u.unit_type_group_id)).map((u) => <span key={u.id} className="rounded-lg border border-ink-300 px-2.5 py-1.5 text-[13px] font-semibold">{u.unit_number}</span>)}</div>
-          <p className="mt-2 text-[12.5px] text-ink-500">Billed at the property default rent ({kes(property.default_rent)}).</p>
+          <div className="flex flex-wrap gap-2">{sortUnits(units.filter((u) => !u.unit_type_group_id)).map((u) => <span key={u.id} className="rounded-lg border border-ink-300 px-2.5 py-1.5 text-[14px] font-semibold">{u.unit_number}</span>)}</div>
+          <p className="mt-2 text-[13.5px] text-ink-500">Billed at the property default rent ({kes(property.default_rent)}).</p>
         </Card>
       )}
-      <Button variant="secondary" icon={<Plus className="h-4 w-4" />} onClick={() => openAdd('new')}>Add a unit type</Button>
+      <Button variant="secondary" onClick={() => openAdd('new')}>Add a unit type</Button>
 
       <Modal open={!!editRent} onClose={() => setEditRent(null)} title={`Rent for ${editRent?.name ?? ''}`} subtitle="Applies to every unit of this type from the current month."
         footer={<><Button variant="secondary" onClick={() => setEditRent(null)}>Cancel</Button><Button loading={saveRent.isPending} onClick={() => saveRent.mutate()}>Save rent</Button></>}>
@@ -377,7 +377,7 @@ function UnitsTab({ property }: { property: Property }) {
         footer={<><Button variant="secondary" onClick={() => setAddTo(null)}>Cancel</Button><Button loading={addUnits.isPending} onClick={() => addUnits.mutate()}>Add units</Button></>}>
         <div className="space-y-4">
           {addTo === 'new' && (
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Field label="Unit type"><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. 2 Bedroom" /></Field>
               <Field label="Monthly rent"><MoneyInput value={form.rent} onChange={(v) => setForm({ ...form, rent: v })} /></Field>
             </div>
@@ -387,7 +387,7 @@ function UnitsTab({ property }: { property: Property }) {
             <Field label="Prefix"><Input value={form.prefix} onChange={(e) => setForm({ ...form, prefix: e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 6) })} /></Field>
             <Field label="Start at"><Input inputMode="numeric" value={form.start} onChange={(e) => setForm({ ...form, start: e.target.value.replace(/\D/g, '').slice(0, 4) })} /></Field>
           </div>
-          {Number(form.count) > 0 && <p className="text-[13px] text-ink-500">Creates {form.prefix}{Number(form.start) || 1} to {form.prefix}{(Number(form.start) || 1) + Number(form.count) - 1}</p>}
+          {Number(form.count) > 0 && <p className="text-[14px] text-ink-500">Creates {form.prefix}{Number(form.start) || 1} to {form.prefix}{(Number(form.start) || 1) + Number(form.count) - 1}</p>}
         </div>
       </Modal>
       <Confirm open={!!del} onClose={() => setDel(null)} onConfirm={() => removeUnit.mutate()} loading={removeUnit.isPending} danger confirmLabel="Remove unit"
@@ -420,7 +420,7 @@ function SettingsTab({ property }: { property: Property }) {
     onError: (e) => { toast.error(errorMessage(e)); setConfirmDelete(false) },
   })
   return (
-    <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
+    <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
       <Card title="Property">
         <div className="space-y-4">
           <Field label="Name"><Input value={name} onChange={(e) => setName(e.target.value)} /></Field>
@@ -428,7 +428,7 @@ function SettingsTab({ property }: { property: Property }) {
           <Field label="Owner">
             <Select value={ownerId} onChange={(e) => setOwnerId(e.target.value)}>{owners.data?.map((o) => <option key={o.id} value={o.id}>{o.full_name}</option>)}</Select>
           </Field>
-          <div className="border-t border-ink-100 pt-4"><Button variant="ghost" className="text-bad-700" icon={<Trash2 className="h-4 w-4" />} onClick={() => setConfirmDelete(true)}>Remove property</Button></div>
+          <div className="border-t border-ink-200 pt-4"><Button variant="ghost" className="text-bad-700" onClick={() => setConfirmDelete(true)}>Remove property</Button></div>
         </div>
       </Card>
       <Card title="Billing">
@@ -458,7 +458,7 @@ export function RentPage() {
           </Select>
         ) : undefined} />
       {list.length === 0 ? (
-        <div className="card"><Empty icon={<Building2 className="h-5 w-5" />} title="No properties yet" text="Add a property to see its rent board." action={<Link to="/properties?add=1"><Button>Add property</Button></Link>} /></div>
+        <div className="card"><Empty title="No properties yet" text="Add a property to see its rent board." action={<Link to="/properties?add=1"><Button>Add property</Button></Link>} /></div>
       ) : <RentBoard key={selected} propertyId={selected} />}
     </div>
   )

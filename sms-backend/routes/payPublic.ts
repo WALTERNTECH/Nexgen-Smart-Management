@@ -13,9 +13,9 @@ const kes = (n: number) => `KES ${Math.round(n).toLocaleString('en-KE')}`
 const LABEL: Record<string, string> = { rent: 'Rent', water: 'Water', electricity: 'Electricity', service: 'Service charge', penalty: 'Late fee', deposit: 'Deposit', other: 'Other' }
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 
-const css = `<style>main{max-width:460px}.due{font-size:38px;font-weight:700;letter-spacing:-.03em;line-height:1.15;margin:2px 0 4px;font-variant-numeric:tabular-nums}
-.line{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid #EFEFEB;font-size:14px}.line b{font-variant-numeric:tabular-nums}
-input[type=tel],input[inputmode=numeric]{width:100%;font:inherit;font-size:17px;padding:12px;border:1px solid #D4D4CF;border-radius:10px}input:focus{outline:2px solid #111418;outline-offset:1px}
+const css = `<style>main{max-width:460px}.due{font-size:44px;font-weight:800;letter-spacing:-.03em;line-height:1.15;margin:2px 0 4px;font-variant-numeric:tabular-nums}
+.line{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid #E4E4E0;font-size:16px}.line b{font-variant-numeric:tabular-nums}
+input[type=tel],input[inputmode=numeric]{width:100%;font:inherit;font-size:18px;padding:14px;border:1px solid #6B7280;border-radius:8px}input:focus{outline:2px solid #111418;outline-offset:1px}
 .wait{display:none;text-align:center;padding:14px 0}.dot{width:44px;height:44px;margin:0 auto 14px;border-radius:50%;border:3px solid #E4E4E0;border-top-color:#C9A227;animation:s 1s linear infinite}@keyframes s{to{transform:rotate(1turn)}}@media(prefers-reduced-motion:reduce){.dot{animation-duration:3s}}</style>`
 
 router.get('/:code', async (req: Request, res: Response) => {

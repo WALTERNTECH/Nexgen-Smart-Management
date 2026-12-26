@@ -20,21 +20,21 @@ function page(title: string, body: string): string {
 <meta name="robots" content="noindex">
 <title>${esc(title)}</title>
 <style>
-  *{box-sizing:border-box} body{margin:0;font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#111418;background:#F4F4F1}
+  *{box-sizing:border-box} body{margin:0;font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#111418;background:#F4F4F1}
   main{max-width:760px;margin:0 auto;padding:28px 16px 56px}
-  .card{background:#fff;border:1px solid #E4E4E0;border-radius:14px;padding:22px;margin-bottom:14px}
-  .brand{font-weight:700;color:#A07A1F;letter-spacing:.14em;font-size:11px;text-transform:uppercase;margin-bottom:10px}
-  h1{font-size:22px;margin:0 0 4px} h2{font-size:15px;margin:0 0 12px} .muted{color:#6B7280;font-size:13px}
+  .card{background:#fff;border:1px solid #E4E4E0;border-radius:8px;padding:20px;margin-bottom:14px}
+  .brand{font-weight:800;color:#111418;font-size:15px;letter-spacing:-.01em;margin:-20px -20px 18px;padding:13px 20px;background:#111418;color:#fff;border-radius:7px 7px 0 0;border-bottom:4px solid #E3B62F}
+  h1{font-size:27px;font-weight:800;letter-spacing:-.025em;line-height:1.15;margin:0 0 6px} h2{font-size:18px;font-weight:800;margin:0 0 12px} .muted{color:#4B5563;font-size:15px}
   .grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
-  .stat{border:1px solid #EEE;border-radius:10px;padding:12px} .stat b{display:block;font-size:18px} .stat span{color:#6B7280;font-size:12px}
-  .rows div{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid #F1F1EE}
-  .rows div:last-child{border:0} .net{font-weight:700;font-size:17px}
-  .scroll{overflow-x:auto} table{width:100%;border-collapse:collapse;font-size:14px;min-width:520px}
-  th,td{text-align:left;padding:8px 6px;border-bottom:1px solid #F1F1EE;white-space:nowrap}
-  th{color:#6B7280;font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.04em} td.r,th.r{text-align:right}
-  .pill{display:inline-block;padding:1px 8px;border-radius:99px;font-size:12px;font-weight:600}
-  .paid{background:#E8F3EC;color:#166534}.partial{background:#FDF3DC;color:#8A5A00}.unpaid{background:#FBE9E9;color:#9B1C1C}.vacant{background:#F1F1EE;color:#6B7280}
-  button{background:#111418;color:#fff;border:0;border-radius:10px;padding:11px 18px;font:inherit;font-weight:600;cursor:pointer;box-shadow:inset 0 1px 0 rgba(255,255,255,.15)}
+  .stat{border:1px solid #D4D4CF;border-radius:6px;padding:12px} .stat b{display:block;font-size:18px;letter-spacing:-.02em;white-space:nowrap} .stat span{color:#4B5563;font-size:14px}
+  .rows div{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid #E4E4E0}
+  .rows div>:last-child{white-space:nowrap} .rows div:last-child{border:0} .net{font-weight:800;font-size:20px}
+  .scroll{overflow-x:auto} table{width:100%;border-collapse:collapse;font-size:15px;min-width:520px}
+  th,td{text-align:left;padding:8px 6px;border-bottom:1px solid #E4E4E0;white-space:nowrap}
+  th{color:#4B5563;font-weight:700;font-size:14px} td.r,th.r{text-align:right}
+  .pill{display:inline-block;padding:2px 8px;border-radius:4px;font-size:13px;font-weight:700}
+  .paid{background:#166534;color:#fff}.partial{background:#E3B62F;color:#0B0D10}.unpaid{background:#B42318;color:#fff}.vacant{background:#E4E4E0;color:#111418}
+  button{background:#111418;color:#fff;border:0;border-radius:8px;padding:13px 20px;font:inherit;font-weight:700;cursor:pointer}
   @media print{body{background:#fff} button{display:none} .card{border:0;padding:0 0 12px}}
 </style></head><body><main>${body}</main></body></html>`
 }

@@ -2,7 +2,7 @@
  * Pages load from the network first (so a new version shows at once) and
  * fall back to the cached shell offline. Built assets are content-hashed,
  * so they are cached on first use. API calls are never cached. */
-const CACHE = 'fpesa-shell-v5'
+const CACHE = 'fpesa-shell-v6'
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/', '/manifest.webmanifest', '/favicon.svg'])))

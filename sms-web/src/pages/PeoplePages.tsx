@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
-import { Bell, ChevronLeft, Copy, KeyRound, MessageCircle, ChevronRight, Download, FileSignature, FileText, Upload, LogOut, Mail, Pencil, Phone, Plus, UserRound, Users } from 'lucide-react'
+import { Bell, ChevronRight, FileSignature, FileText, LogOut, Pencil } from 'lucide-react'
 import { errorMessage, getPaged, post } from '../lib/api'
 import type { Owner, Tenant } from '../lib/types'
 import { useOwners, useProperties } from '../lib/queries'
@@ -60,14 +60,14 @@ export function TenantsPage() {
     <div>
       <PageHeader title="Tenants" subtitle={list.data ? `${total} ${status === 'former' ? 'former' : status === 'all' ? '' : 'current'} tenant${total === 1 ? '' : 's'}` : ' '}
         actions={<>
-          <Button variant="secondary" icon={<Upload className="h-4 w-4" />} onClick={() => setImporting(true)}>Import</Button>
-          <Button variant="secondary" icon={<Download className="h-4 w-4" />} onClick={exportCsv} disabled={!rows.length}>Export</Button>
-          <Button icon={<Plus className="h-4 w-4" />} onClick={() => setParams({ add: '1' })}>Add tenant</Button>
+          <Button variant="secondary" onClick={() => setImporting(true)}>Import</Button>
+          <Button variant="secondary" onClick={exportCsv} disabled={!rows.length}>Export</Button>
+          <Button onClick={() => setParams({ add: '1' })}>Add tenant</Button>
         </>} />
 
       <div className="mb-4 space-y-2.5">
         <Tabs value={status} onChange={setStatus} items={[{ value: 'active', label: 'Current' }, { value: 'former', label: 'Moved out' }, { value: 'all', label: 'All' }]} />
-        <div className="grid gap-2.5 sm:grid-cols-[1fr_220px_200px]">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[1fr_220px_200px]">
           <SearchInput value={search} onChange={setSearch} placeholder="Search name, phone or unit" />
           <Select value={propertyId} onChange={(e) => setPropertyId(e.target.value)}>
             <option value="">All properties</option>
@@ -82,22 +82,22 @@ export function TenantsPage() {
       </div>
 
       {list.isLoading ? <Loading /> : (list.isError && !list.data) ? <ErrorBox message="Could not load tenants." onRetry={() => list.refetch()} /> : rows.length === 0 ? (
-        <div className="card"><Empty icon={<Users className="h-5 w-5" />} title={search || propertyId ? 'No tenants match' : status === 'former' ? 'No former tenants' : 'No tenants yet'}
+        <div className="card"><Empty title={search || propertyId ? 'No tenants match' : status === 'former' ? 'No former tenants' : 'No tenants yet'}
           text={!search && status === 'active' ? 'Add a tenant to a vacant unit. Rent is billed automatically each month.' : undefined}
-          action={!search && status === 'active' && <Button icon={<Plus className="h-4 w-4" />} onClick={() => setParams({ add: '1' })}>Add tenant</Button>} /></div>
+          action={!search && status === 'active' && <Button onClick={() => setParams({ add: '1' })}>Add tenant</Button>} /></div>
       ) : (
         <>
           <div className="card hidden overflow-visible p-0 md:block">
-            <table className="w-full text-[14px]">
-              <thead className="border-b border-ink-200 bg-ink-50/70">
+            <table className="w-full text-[15px]">
+              <thead className="border-b border-ink-200 bg-ink-100">
                 <tr><th className="th">Tenant</th><th className="th">Unit</th><th className="th">Moved in</th><th className="th text-right">Balance</th><th className="th">Status</th><th className="th" /></tr>
               </thead>
-              <tbody className="divide-y divide-ink-100">
+              <tbody className="divide-y divide-ink-200">
                 {rows.map((t) => (
                   <tr key={t.id} className="hover:bg-ink-50/50">
-                    <td className="td"><Link to={`/tenants/${t.id}`} className="font-semibold text-ink-900 hover:underline">{t.full_name}</Link><div className="text-[12.5px] text-ink-500">{prettyPhone(t.phone)}</div></td>
-                    <td className="td"><div className="font-medium">{t.unit?.unit_number}</div><div className="text-[12.5px] text-ink-500">{t.unit?.property?.name}</div></td>
-                    <td className="td whitespace-nowrap"><div className="font-medium">{date(t.lease_start)}</div>{!t.is_active && t.move_out_date && <div className="text-[12.5px] text-ink-500">Left {date(t.move_out_date)}</div>}</td>
+                    <td className="td"><Link to={`/tenants/${t.id}`} className="font-semibold text-ink-900 hover:underline">{t.full_name}</Link><div className="text-[13.5px] text-ink-500">{prettyPhone(t.phone)}</div></td>
+                    <td className="td"><div className="font-medium">{t.unit?.unit_number}</div><div className="text-[13.5px] text-ink-500">{t.unit?.property?.name}</div></td>
+                    <td className="td whitespace-nowrap"><div className="font-medium">{date(t.lease_start)}</div>{!t.is_active && t.move_out_date && <div className="text-[13.5px] text-ink-500">Left {date(t.move_out_date)}</div>}</td>
                     <td className={cls('td num text-right font-semibold', (t.balance ?? 0) > 0 ? 'text-bad-700' : 'text-ink-700')}>{t.balance === null ? '—' : kes(t.balance)}</td>
                     <td className="td"><Badge status={t.is_active ? 'active' : 'former'} /></td>
                     <td className="td">
@@ -122,28 +122,28 @@ export function TenantsPage() {
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <Link to={`/tenants/${t.id}`} className="block truncate text-[15px] font-bold text-ink-900">{t.full_name}</Link>
-                    <div className="text-[13px] text-ink-600">{t.unit?.property?.name} · {t.unit?.unit_number}</div>
-                    <div className="mt-0.5 text-[12.5px] text-ink-500">Moved in {date(t.lease_start)}{!t.is_active && t.move_out_date ? ` · left ${date(t.move_out_date)}` : ''}</div>
+                    <div className="text-[14px] text-ink-600">{t.unit?.property?.name} · {t.unit?.unit_number}</div>
+                    <div className="mt-0.5 text-[13.5px] text-ink-500">Moved in {date(t.lease_start)}{!t.is_active && t.move_out_date ? ` · left ${date(t.move_out_date)}` : ''}</div>
                   </div>
                   <div className="shrink-0 text-right">
                     {t.balance !== null ? <div className={cls('num text-[15px] font-bold', (t.balance ?? 0) > 0 ? 'text-bad-700' : 'text-ok-700')}>{kes(t.balance)}</div> : <Badge status="former" />}
-                    {t.balance !== null && <div className="text-[11.5px] text-ink-500">balance</div>}
+                    {t.balance !== null && <div className="text-[13px] text-ink-500">balance</div>}
                   </div>
                 </div>
-                <div className="mt-3 grid grid-cols-4 gap-1.5 border-t border-ink-100 pt-3">
-                  <Link to={`/tenants/${t.id}`} className="flex flex-col items-center gap-1 rounded-lg py-1.5 text-[11.5px] font-semibold text-ink-700 hover:bg-ink-50"><FileSignature className="h-4 w-4" />Details</Link>
-                  <a href={`tel:${t.phone}`} className="flex flex-col items-center gap-1 rounded-lg py-1.5 text-[11.5px] font-semibold text-ink-700 hover:bg-ink-50"><Phone className="h-4 w-4" />Call</a>
-                  {t.is_active && <MobileAction onClick={() => setEdit(t)} icon={<Pencil className="h-4 w-4" />} label="Edit" />}
-                  {t.is_active && <MobileAction onClick={() => setMoveOut(t)} icon={<LogOut className="h-4 w-4" />} label="Move out" />}
+                <div className="mt-3 grid grid-cols-4 gap-1.5 border-t border-ink-200 pt-3">
+                  <Link to={`/tenants/${t.id}`} className="flex flex-col items-center gap-1 rounded-lg py-1.5 text-[13px] font-semibold text-ink-700 hover:bg-ink-50">Details</Link>
+                  <a href={`tel:${t.phone}`} className="flex flex-col items-center gap-1 rounded-lg py-1.5 text-[13px] font-semibold text-ink-700 hover:bg-ink-50">Call</a>
+                  {t.is_active && <MobileAction onClick={() => setEdit(t)} label="Edit" />}
+                  {t.is_active && <MobileAction onClick={() => setMoveOut(t)} label="Move out" />}
                 </div>
               </li>
             ))}
           </ul>
           {pages > 1 && (
-            <div className="mt-4 flex items-center justify-between text-[13.5px] text-ink-600">
+            <div className="mt-4 flex items-center justify-between text-[14.5px] text-ink-600">
               <span>Page {page} of {pages}</span>
               <div className="flex gap-2">
-                <Button size="sm" variant="secondary" disabled={page <= 1} onClick={() => setPage(page - 1)} icon={<ChevronLeft className="h-4 w-4" />}>Prev</Button>
+                <Button size="sm" variant="secondary" disabled={page <= 1} onClick={() => setPage(page - 1)}>Prev</Button>
                 <Button size="sm" variant="secondary" disabled={page >= pages} onClick={() => setPage(page + 1)}>Next<ChevronRight className="h-4 w-4" /></Button>
               </div>
             </div>
@@ -162,8 +162,8 @@ export function TenantsPage() {
 function IconBtn({ title, onClick, children }: { title: string; onClick: () => void; children: React.ReactNode }) {
   return <button title={title} aria-label={title} onClick={onClick} className="rounded-lg p-2 text-ink-500 transition hover:bg-ink-100 hover:text-ink-900">{children}</button>
 }
-function MobileAction({ onClick, icon, label }: { onClick: () => void; icon: React.ReactNode; label: string }) {
-  return <button onClick={onClick} className="flex flex-col items-center gap-1 rounded-lg py-1.5 text-[11.5px] font-semibold text-ink-700 hover:bg-ink-50">{icon}{label}</button>
+function MobileAction({ onClick, label }: { onClick: () => void; label: string }) {
+  return <button onClick={onClick} className="flex flex-col items-center gap-1 rounded-lg py-1.5 text-[13px] font-semibold text-ink-700 hover:bg-ink-50">{label}</button>
 }
 
 // ── Owners ────────────────────────────────────────────────────────────────
@@ -181,19 +181,19 @@ function OwnerInvite({ owner, onClose }: { owner: Owner | null; onClose: () => v
     <Modal open onClose={onClose} title={active ? 'New portal link' : `Invite ${first} to the owner portal`} subtitle={`${owner.full_name} · ${prettyPhone(owner.phone)}`}
       footer={d ? <Button onClick={onClose}>Done</Button> : <><Button variant="secondary" onClick={onClose}>Not now</Button><Button loading={send.isPending} onClick={() => send.mutate(owner.id)}>{active ? 'Send a new link' : 'Send the invite'}</Button></>}>
       {!d ? (
-        <div className="space-y-3 text-[14.5px] leading-relaxed text-ink-700">
+        <div className="space-y-3 text-[15px] leading-relaxed text-ink-700">
           <p>{active ? `${first} already uses the portal. A new link lets them choose a new password.` : `${first} sees only their own buildings: rent as it comes in, who has paid, and their statements. They cannot change anything.`}</p>
-          {send.isError && <div className="rounded-xl bg-bad-50 px-3.5 py-2.5 text-[13.5px] text-bad-700">{errorMessage(send.error)}</div>}
+          {send.isError && <div className="border-l-4 border-bad-600 bg-bad-50 px-3.5 py-2.5 text-[14.5px] font-medium text-ink-900">{errorMessage(send.error)}</div>}
         </div>
       ) : (
         <div className="space-y-4">
-          <p className="text-[14.5px] text-ink-700">{went ? `Sent by ${went}. You can also share it yourself.` : 'It could not be sent from here. Share the link yourself.'}</p>
-          <div className="break-all rounded-xl border border-ink-200 bg-ink-50 px-3.5 py-3 font-mono text-[12px] leading-relaxed text-ink-700 line-clamp-3">{d.link}</div>
+          <p className="text-[15px] text-ink-700">{went ? `Sent by ${went}. You can also share it yourself.` : 'It could not be sent from here. Share the link yourself.'}</p>
+          <div className="break-all rounded-lg border border-ink-200 bg-ink-50 px-3.5 py-3 num text-[13px] leading-relaxed text-ink-700 line-clamp-3">{d.link}</div>
           <div className="grid grid-cols-2 gap-2.5">
-            <Button variant="secondary" icon={<Copy className="h-4 w-4" />} onClick={() => navigator.clipboard.writeText(d.link).then(() => toast.success('Link copied'), () => toast.error('Could not copy the link'))}>Copy link</Button>
-            <a href={`https://wa.me/${owner.phone.replace(/\D/g, '')}?text=${encodeURIComponent(text)}`} target="_blank" rel="noreferrer"><Button block variant="secondary" icon={<MessageCircle className="h-4 w-4" />}>WhatsApp</Button></a>
+            <Button variant="secondary" onClick={() => navigator.clipboard.writeText(d.link).then(() => toast.success('Link copied'), () => toast.error('Could not copy the link'))}>Copy link</Button>
+            <a href={`https://wa.me/${owner.phone.replace(/\D/g, '')}?text=${encodeURIComponent(text)}`} target="_blank" rel="noreferrer"><Button block variant="secondary">WhatsApp</Button></a>
           </div>
-          <p className="text-[12.5px] text-ink-500">Works once and expires in {d.days} days. Share it only with {first}.</p>
+          <p className="text-[13.5px] text-ink-500">Works once and expires in {d.days} days. Share it only with {first}.</p>
         </div>
       )}
     </Modal>
@@ -218,8 +218,8 @@ export function OwnersPage() {
   return (
     <div>
       <PageHeader title="Owners" subtitle="Landlords whose properties you manage."
-        actions={<Button icon={<Plus className="h-4 w-4" />} onClick={() => setEdit('new')}>Add owner</Button>} />
-      <div className="mb-4 grid gap-2.5 sm:grid-cols-[1fr_200px]">
+        actions={<Button onClick={() => setEdit('new')}>Add owner</Button>} />
+      <div className="mb-4 grid grid-cols-1 gap-2.5 sm:grid-cols-[1fr_200px]">
         <SearchInput value={search} onChange={setSearch} placeholder="Search name, phone or email" />
         <Select value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}>
           <option value="recent">Newest first</option>
@@ -228,28 +228,28 @@ export function OwnersPage() {
         </Select>
       </div>
       {owners.isLoading ? <Loading /> : list.length === 0 ? (
-        <div className="card"><Empty icon={<UserRound className="h-5 w-5" />} title={owners.data?.length ? 'No owners match' : 'No owners yet'} text="Add the landlord before adding their property." /></div>
+        <div className="card"><Empty title={owners.data?.length ? 'No owners match' : 'No owners yet'} text="Add the landlord before adding their property." /></div>
       ) : (
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {list.map((o) => (
             <div key={o.id} className="card p-5">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex min-w-0 items-center gap-3">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-ink-900 text-[14px] font-bold text-white">{o.full_name.split(' ').map((w) => w[0]).slice(0, 2).join('')}</div>
-                  <div className="min-w-0"><div className="truncate font-bold">{o.full_name}</div><div className="text-[12.5px] text-ink-500">Added {date(o.created_at)}</div></div>
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-ink-900 text-[15px] font-bold text-white">{o.full_name.split(' ').map((w) => w[0]).slice(0, 2).join('')}</div>
+                  <div className="min-w-0"><div className="truncate font-bold">{o.full_name}</div><div className="text-[13.5px] text-ink-500">Added {date(o.created_at)}</div></div>
                 </div>
                 <button onClick={() => setEdit(o)} className="rounded-lg p-2 text-ink-500 hover:bg-ink-100 hover:text-ink-900" aria-label="Edit"><Pencil className="h-4 w-4" /></button>
               </div>
-              <div className="mt-4 space-y-1.5 text-[13.5px] text-ink-700">
-                <a href={`tel:${o.phone}`} className="flex items-center gap-2 hover:text-ink-900"><Phone className="h-3.5 w-3.5 text-ink-400" />{prettyPhone(o.phone)}</a>
-                {o.email && <a href={`mailto:${o.email}`} className="flex items-center gap-2 truncate hover:text-ink-900"><Mail className="h-3.5 w-3.5 text-ink-400" />{o.email}</a>}
+              <div className="mt-4 space-y-1.5 text-[14.5px] text-ink-700">
+                <a href={`tel:${o.phone}`} className="flex items-center gap-2 hover:text-ink-900">{prettyPhone(o.phone)}</a>
+                {o.email && <a href={`mailto:${o.email}`} className="flex items-center gap-2 truncate hover:text-ink-900">{o.email}</a>}
               </div>
-              <div className="mt-4 border-t border-ink-100 pt-3 text-[13px] text-ink-600">
+              <div className="mt-4 border-t border-ink-200 pt-3 text-[14px] text-ink-600">
                 {o.properties?.length ? o.properties.map((p) => p.name).join(', ') : 'No properties yet'}
               </div>
-              <div className="mt-3 flex items-center justify-between gap-3 border-t border-ink-100 pt-3">
-                <span className="text-[12.5px] text-ink-500">{o.must_change_password === false ? `Portal open${o.last_login_at ? ` · last in ${date(o.last_login_at)}` : ''}` : 'Not on the portal yet'}</span>
-                <Button size="sm" variant={o.must_change_password === false ? 'ghost' : 'secondary'} icon={<KeyRound className="h-3.5 w-3.5" />} onClick={() => setInvite(o)}>{o.must_change_password === false ? 'New link' : 'Invite'}</Button>
+              <div className="mt-3 flex items-center justify-between gap-3 border-t border-ink-200 pt-3">
+                <span className="text-[13.5px] text-ink-500">{o.must_change_password === false ? `Portal open${o.last_login_at ? ` · last in ${date(o.last_login_at)}` : ''}` : 'Not on the portal yet'}</span>
+                <Button size="sm" variant={o.must_change_password === false ? 'ghost' : 'secondary'} onClick={() => setInvite(o)}>{o.must_change_password === false ? 'New link' : 'Invite'}</Button>
               </div>
             </div>
           ))}
