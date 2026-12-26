@@ -36,6 +36,7 @@ export function Nudges() {
             <input value={name} maxLength={20} placeholder="Your agency name" onChange={(e) => { setMine(true); setName(e.target.value) }} /></label>
         </div>
         <div className="nd-stage">
+          <div className="nd-rise" aria-hidden>{Array.from({ length: 9 }, (_, i) => <i key={i} />)}</div>
           <Phone className="nd-phone">
             <div className="nd-lock"><p>{s.date}</p><strong className="num">{s.time}</strong></div>
             <div key={at} className="nd-sms"><b>FPESA<em>now</em></b><p><strong>{from}:</strong> {s.text} Pay by M-Pesa or bank app: Paybill 123456, Account AM24A12</p></div>

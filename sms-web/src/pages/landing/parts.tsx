@@ -5,10 +5,13 @@ import { cls } from '../../lib/format'
 export const money = (n: number) => `KES ${Math.round(n).toLocaleString('en-KE')}`
 export const calm = () => typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches
 
+export const Arrow = () => <svg className="ar" viewBox="0 0 20 20" aria-hidden><path d="M3.500 10h12M11 5l5 5-5 5" /></svg>
+
 /** The buttons of the site: solid gold, solid black, or an outline. */
 export function Go({ to, href, children, tone = 'gold', small, className }: { to?: string; href?: string; children: string; tone?: 'gold' | 'ink' | 'line'; small?: boolean; className?: string }) {
   const c = cls('go', `go-${tone}`, small && 'go-small', className)
-  return to ? <Link className={c} to={to}>{children}</Link> : <a className={c} href={href}>{children}</a>
+  const inside = <><span>{children}</span>{tone !== 'line' && <Arrow />}</>
+  return to ? <Link className={c} to={to}>{inside}</Link> : <a className={c} href={href}>{inside}</a>
 }
 
 export const src = (name: string, w: number) => `/landing/${name}-${w}.webp`
@@ -31,9 +34,9 @@ export function useSeen<T extends HTMLElement>(margin = '0px') {
 }
 
 /** Runs a number from where it is to its new value. */
-export function Count({ to, ms = 700, format = money }: { to: number; ms?: number; format?: (n: number) => string }) {
-  const [n, setN] = useState(to)
-  const from = useRef(to)
+export function Count({ to, ms = 700, format = money, from: start = to }: { to: number; ms?: number; format?: (n: number) => string; from?: number }) {
+  const [n, setN] = useState(start)
+  const from = useRef(start)
   useEffect(() => {
     if (calm() || from.current === to) { from.current = to; setN(to); return }
     const a = from.current, t0 = performance.now()

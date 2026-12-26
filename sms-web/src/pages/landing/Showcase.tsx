@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { calm, Phone, src, useSeen } from './parts'
+import { Windows } from './Windows'
 
 const VIEWS = [
   { id: 'dash', tab: 'Dashboard', line: 'The whole month. One look.' },
@@ -49,6 +50,7 @@ export function Showcase() {
   const v = VIEWS[at]
   return (
     <section id="app" ref={ref} className="sh" aria-label="The app">
+      <Windows />
       <div className="wrap">
         <h2 key={v.id} className="h2 sh-line">{v.line}</h2>
         <div role="tablist" aria-label="Screens" className="sh-tabs" onKeyDown={keys}>

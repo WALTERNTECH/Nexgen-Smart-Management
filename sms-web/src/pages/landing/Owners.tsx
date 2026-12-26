@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { calm, Count, Go, money, Phone, src, useSeen } from './parts'
+import { Windows } from './Windows'
 
 const LAND = [['A52', 'Zawadi Kamau', 45000], ['B5', 'Victor Wekesa', 65000], ['A17', 'Naomi Achieng', 45000], ['B31', 'Peter Maina', 65000], ['A9', 'Grace Njeri', 45000], ['B22', 'Hassan Ali', 65000]] as const
 const START = 6630500
@@ -17,6 +18,7 @@ export function Owners() {
   const feed = Array.from({ length: 3 }, (_, i) => n - 1 - i).map((k) => ({ k, row: LAND[((k % LAND.length) + LAND.length) % LAND.length] }))
   return (
     <section id="owners" ref={ref} className="ow" aria-label="Owners">
+      <Windows tone="gold" />
       <div className="wrap">
         <div className="ow-text">
           <h2 className="h2">Owners.</h2>
