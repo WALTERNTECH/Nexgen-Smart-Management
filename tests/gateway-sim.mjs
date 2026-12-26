@@ -427,6 +427,36 @@ await gw('POST', '/__test/pull-add', { transactionId: rid('PL1'), trxDate: '2026
 const run2 = await gw('POST', '/__test/pull-run')
 check(run2?.found === 0 && (await M.Payment.count({ where: { mpesa_receipt: rid('PL1') } })) === 1, 'seen again in the next pull: counted once', run2)
 
+// ── 24b. Paid from a bank app: the payer is the bank's own business number ──
+await gw('POST', '/__test/paybill', { TransactionType: 'Pay Bill', TransID: rid('BK1'), TransTime: '20261219130000', TransAmount: '20000.00', BusinessShortCode: '4416792', BillRefNumber: `${acct} JANE TENANT`, MSISDN: '247247', FirstName: 'EQUITY BANK' })
+const bk1 = await until(async () => { const x = await payment('BK1'); return x?.payout_ref ? x : null })
+check(bk1?.unit_id === units.A1.id && bk1?.platform_fee === 100 && bk1?.agent_amount === 19900 && bk1?.payment_method === 'paybill', 'a bank app payment is recorded, split 0.5% and paid out, even with the bank\'s own words after the account', bk1 && { fee: bk1.platform_fee, share: bk1.agent_amount, how: bk1.payment_method, payout: bk1.payout_status })
+check(bk1?.payer_name === 'EQUITY BANK', 'and shows which bank it came from', bk1?.payer_name)
+await gw('POST', '/__test/pull-add', { transactionId: rid('BK2'), trxDate: '2026-12-19T14:00:00+03:00', msisdn: '522522', sender: 'KCB BANK', transactiontype: 'business-pay-bill', billreference: acct, amount: '9999' })
+await gw('POST', '/__test/pull-add', { transactionId: rid('BKO'), trxDate: '2026-12-19T14:01:00+03:00', msisdn: '247247', sender: 'FPESA', transactiontype: 'business-pay-bill', billreference: '0110000', amount: '800' })
+const asked0 = (await state()).sent.tx.length
+const run3 = await gw('POST', '/__test/pull-run')
+check(run3?.checking === 2 && run3?.found === 0 && !(await payment('BK2')), 'a label Safaricom\'s list does not explain is checked by receipt before it counts', run3)
+await gw('POST', '/__test/receipt-result', { i: asked0, amount: 9000, debit: '522522 - KCB BANK' })
+await gw('POST', '/__test/receipt-result', { i: asked0 + 1, amount: 800, debit: '4416792 - FPESA MARKETSYNC', credit: '247247 - EQUITY BANK' })
+const bk2 = await until(async () => { const x = await payment('BK2'); return x?.payout_ref ? x : null })
+check(bk2?.gross_amount === 9000 && bk2?.platform_fee === 45 && bk2?.unit_id === units.A1.id, 'then it is split and paid out, on Safaricom\'s amount', bk2 && { a: bk2.gross_amount, f: bk2.platform_fee })
+check((await state()).rows.find(r => r.receipt === rid('BKO'))?.status === 'rejected' && !(await payment('BKO')), 'money that left the paybill under the same label is never taken as rent')
+await gw('POST', '/__test/pull-add', { transactionId: rid('BK2'), trxDate: '2026-12-19T14:00:00+03:00', msisdn: '522522', sender: 'KCB BANK', transactiontype: 'business-pay-bill', billreference: acct, amount: '9000' })
+const run4 = await gw('POST', '/__test/pull-run')
+check(!run4?.checking && !run4?.found && (await M.Payment.count({ where: { mpesa_receipt: rid('BK2') } })) === 1, 'seen again: counted once', run4)
+// The agent records it as "bank" with the M-Pesa code on the bank's message
+const bankCode = 'U' + rid('BK3').replace(/[^A-Z0-9]/g, '').slice(-9).padStart(9, '0')
+await call('POST', '/api/payments/manual', { token: t, expect: [200, 201], body: { unit_id: units.A1.id, gross_amount: 3000, month: 12, year: 2026, payment_method: 'bank', mpesa_receipt: bankCode } })
+check((await state()).sent.tx.at(-1)?.receipt === bankCode, 'a bank entry with an M-Pesa code is checked with Safaricom', bankCode)
+await gw('POST', '/__test/receipt-result', { amount: 3000, debit: '247247 - EQUITY BANK' })
+const bk3 = await until(async () => { const x = await M.Payment.findOne({ where: { mpesa_receipt: bankCode } }); return x?.payout_ref ? x : null })
+check(bk3?.payment_method === 'paybill' && bk3?.platform_fee === 15 && bk3?.gross_amount === 3000, 'and becomes a paybill payment: split and paid out', bk3 && { how: bk3.payment_method, f: bk3.platform_fee })
+const txBefore = (await state()).sent.tx.length
+await call('POST', '/api/payments/manual', { token: t, expect: [200, 201], body: { unit_id: units.A1.id, gross_amount: 3100, month: 12, year: 2026, payment_method: 'bank', mpesa_receipt: `FT${bankCode}X` } })
+const ownBank = await M.Payment.findOne({ where: { mpesa_receipt: `FT${bankCode}X` } })
+check((await state()).sent.tx.length === txBefore && ownBank?.platform_fee === 0 && ownBank?.payout_status === 'none', 'money sent to the agent\'s own bank account stays theirs: no fee, no payout', ownBank && { f: ownBank.platform_fee, p: ownBank.payout_status })
+
 // ── 25. Safaricom's charge is deducted from the payout (sample tariff) ──
 const tariff = await call('PUT', '/api/admin/platform/payout-charges', { token: admin, body: { bank: [{ upTo: 1000, charge: 10 }, { upTo: 250000, charge: 50 }], mpesa: [{ upTo: 1000, charge: 10 }, { upTo: 250000, charge: 50 }] } })
 check(tariff?.bank?.length === 2 && tariff?.bank?.[1]?.charge === 50, 'the charge table is saved', tariff)

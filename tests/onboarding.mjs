@@ -3,7 +3,7 @@
 // that wait for Safaricom. Emails are caught on this machine (nothing is sent),
 // test phone numbers are suppressed, and it runs on a *_test schema only:
 //   node .local/run-local.mjs sync nexgen_sms_signin_test
-//   node .local/run-local.mjs sim  nexgen_sms_signin_test tests/onboarding.mjs [signin|tokens|prices|texts|links|mail|owner]
+//   node .local/run-local.mjs sim  nexgen_sms_signin_test tests/onboarding.mjs [signin|tokens|prices|texts|links|mail|owner|sms]
 // Each part stands alone, so they can run side by side; no part runs them all.
 import http from 'http'
 import crypto from 'crypto'
@@ -12,7 +12,7 @@ import { createRequire } from 'module'
 import { fileURLToPath } from 'url'
 
 if (!/_test$/.test(process.env.DB_SCHEMA ?? '')) throw new Error('Run on a *_test schema only')
-const PARTS = ['signin', 'tokens', 'prices', 'texts', 'links', 'mail', 'owner']
+const PARTS = ['signin', 'tokens', 'prices', 'texts', 'links', 'mail', 'owner', 'sms']
 const only = process.argv[5]
 if (only && !PARTS.includes(only)) throw new Error('Part is one of ' + PARTS.join(', '))
 const part = (name) => !only || only === name
@@ -422,6 +422,81 @@ const tries = []
 for (let i = 0; i < 14; i++) tries.push((await call('POST', `${O}/login`, { body: { phone, password: 'wrong-one-1' } })).status)
 check(tries[0] === 401 && tries.at(-1) === 429, 'guessing the password is stopped', tries)
 NotificationService.prototype.sendSms = sms
+}
+// ── When the SMS account itself is refused, and paying from a bank app ─────
+if (part('sms')) {
+const axios = req('axios'), { Op } = req('sequelize')
+const realAdapter = axios.defaults.adapter, prefixes = process.env.SMS_SUPPRESS_PREFIXES
+const at = { user: 200, balance: 'KES 250.00', key: 200, answer: () => ({ status: 'Success', messageId: 'AT1' }) }, posts = []
+// Every request to Africa's Talking stops here: nothing leaves this machine
+axios.defaults.adapter = async (config) => {
+  const url = String(config.url)
+  if (!url.includes('africastalking.com')) return axios.getAdapter(realAdapter)(config)
+  const isUser = url.includes('/version1/user'), code = isUser ? at.user : at.key
+  const out = (data) => ({ data, status: 200, statusText: 'OK', headers: {}, config })
+  if (code !== 200) throw new axios.AxiosError('Request failed with status code ' + code, 'ERR_BAD_REQUEST', config, null, { status: code, data: 'The supplied authentication is invalid', headers: {}, config, statusText: '' })
+  if (isUser) return out({ UserData: { balance: at.balance } })
+  const b = Object.fromEntries(new URLSearchParams(String(config.data)))
+  posts.push(b)
+  const r = at.answer(b)
+  return out({ SMSMessageData: typeof r === 'string' ? { Message: r, Recipients: [] } : { Message: 'Sent', Recipients: [r] } })
+}
+process.env.SMS_SUPPRESS_PREFIXES = '+254799999'
+await writeSetting('sms', { username: 'marketsync', apiKey: seal('test-key'), senderId: 'FPESA' }, null)
+const { mpesa } = req('./services/MpesaService')
+const conf = mpesa.config.bind(mpesa)
+mpesa.config = async () => ({ ...(await conf()), source: 'console', shortcode: '4416792' })
+const { smsPublicStatus } = req('./services/NotificationService')
+const { runReminders } = req('./jobs/reminderCron')
+const { nairobiDate } = req('./jobs/time')
+const { paymentEngine } = req('./services/PaymentEngine')
+const court = await tokenCourt()
+const a1 = (await tenant(court, 'A1', '+254700000045')).data, a3 = (await tenant(court, 'A3', '+254700000048')).data
+const mine = { tenant_id: [a1.id, a3.id] }
+posts.length = 0
+
+at.user = at.key = 401
+const dead = await smsPublicStatus()
+check(dead.health.state === 'refused' && /refuses the API key/.test(dead.health.reason) && !JSON.stringify(dead).includes('test-key'), 'the admin sees that Africa\'s Talking refuses the key', dead)
+const bulk = () => call('POST', '/api/reminders/bulk', { token, body: { group: 'owing' } })
+const b1 = await bulk()
+check(b1.status === 503 && /not working/.test(b1.json.message) && (await M.ReminderLog.count({ where: mine })) === 0, 'the agent is told plainly, and no tenant is marked as reminded', b1.json)
+await M.Agent.update({ reminder_schedule: { day1: nairobiDate().day, day2: 0, day3: 0, channels: ['sms'] } }, { where: { id: agentId } })
+const c1 = await runReminders()
+check(c1.sms === 'refused' && c1.sent === 0 && (await M.ReminderLog.count({ where: mine })) === 0, 'the daily run waits instead of using up the day', c1)
+at.user = 200; at.balance = 'KES 0.0000'
+check((await smsPublicStatus()).health.state === 'no_credit', 'an empty account is shown too')
+
+at.balance = 'KES 250.00'; at.key = 200
+await runReminders()
+const auto = await M.ReminderLog.findAll({ where: { ...mine, status: 'delivered' } })
+check(auto.length === 2 && posts.some((p) => p.to === '+254700000045' && p.from === 'FPESA' && p.username === 'marketsync'), 'once the key works, the same day\'s reminders go out by themselves', auto.length)
+check(/Pay by M-Pesa or bank app: Paybill 4416792, Account \w+A1/.test(posts.find((p) => p.to === '+254700000045')?.message ?? ''), 'and say it can be paid from a bank app', posts[0]?.message)
+const n0 = posts.length
+await runReminders(); const b2 = await bulk()
+check(posts.length === n0 && b2.data?.sent === 0 && b2.data.skipped === 2, 'nobody is reminded twice in a day', b2.json)
+
+await M.ReminderLog.destroy({ where: mine })
+at.answer = (b) => (b.to === '+254700000048' ? { status: 'InvalidPhoneNumber' } : { status: 'Success', messageId: 'AT2' })
+const b3 = await bulk()
+check(b3.data?.sent === 1 && b3.data.failed === 1, 'one wrong number does not stop the others', b3.json)
+at.answer = () => ({ status: 'Success', messageId: 'AT3' })
+const b4 = await bulk()
+check(b4.data?.sent === 1 && b4.data.skipped === 1, 'a text that failed can be sent again at once', b4.json)
+
+await M.ReminderLog.destroy({ where: mine }); posts.length = 0
+at.answer = (b) => (b.from ? 'InvalidSenderId' : { status: 'Success', messageId: 'AT4' })
+const b5 = await bulk()
+check(b5.data?.sent === 2 && posts.at(-1).from === undefined, 'a sender name that is not approved does not block the text', b5.json)
+
+// Accounts as bank apps send them
+const acct = `${court.pay_code}A1`, unitOf = async (ref) => (await paymentEngine.resolveAccount(ref)).unit?.unit_number ?? null
+const refs = [acct, `${acct} JANE W`, `RENT/${acct}`, `${court.pay_code} A1 JANE`, `JANE ${acct} DEC`]
+const got = []; for (const r of refs) got.push(await unitOf(r))
+check(got.every((u) => u === 'A1'), 'the unit is found with a bank\'s own words around the account', got)
+check((await unitOf(`${acct} ${court.pay_code}A3`)) === null && (await unitOf('EQUITY BANK 2026')) === null, 'two units in one reference, or none, is never guessed')
+Object.assign(process.env, { SMS_SUPPRESS_PREFIXES: prefixes })
+axios.defaults.adapter = realAdapter; mpesa.config = conf
 }
 console.log(`\n${only ?? 'all'}: ${passed} passed, ${failures} failed`)
 process.exit(failures ? 1 : 0)

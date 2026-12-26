@@ -11,7 +11,7 @@ import { ownerGet, ownerPost, useOwner, type Live, type OwnerBuilding, type Owne
 import { AuthShell, PasswordInput } from './AuthPages'
 import { Count } from './landing/parts'
 
-const METHOD: Record<string, string> = { paybill: 'M-Pesa', mpesa_stk: 'M-Pesa', kopokopo: 'M-Pesa', cash: 'Cash', bank: 'Bank' }
+const METHOD: Record<string, string> = { paybill: 'Paybill', mpesa_stk: 'M-Pesa', kopokopo: 'M-Pesa', cash: 'Cash', bank: 'Bank' }
 const K = 'owner-portal'
 /** How often an open screen asks for news. The answer is tiny when nothing changed. */
 const EVERY = 5_000

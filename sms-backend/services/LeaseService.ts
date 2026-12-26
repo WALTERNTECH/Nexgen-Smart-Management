@@ -34,7 +34,7 @@ The Agent lets to the Tenant the residential premises known as Unit [Unit Number
 The tenancy starts on [Start Date] and runs [Lease Term]. Either party may end the tenancy by giving [Notice Period] written notice.
 
 3. RENT
-The rent is [Monthly Rent] per month, payable in advance on or before day [Rent Due Day] of each month, by M-Pesa to Paybill [Paybill], Account [Account]. Rent paid after the due day attracts a late fee of [Late Fee].
+The rent is [Monthly Rent] per month, payable in advance on or before day [Rent Due Day] of each month, by M-Pesa or bank app to Paybill [Paybill], Account [Account]. Rent paid after the due day attracts a late fee of [Late Fee].
 
 4. SERVICE CHARGE AND UTILITIES
 The Tenant pays a service charge of [Service Charge] per month. Water: [Water]. Electricity: [Electricity].

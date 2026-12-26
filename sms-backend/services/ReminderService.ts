@@ -1,7 +1,7 @@
 import { Op } from 'sequelize'
 import { Tenant, Unit, Property, ReminderLog, Agent } from '@models/index'
 import { ReminderChannel, ReminderStatus, ReminderTrigger } from '@models/ReminderLog'
-import { NotificationService } from './NotificationService'
+import { NotificationService, SmsAccountError } from './NotificationService'
 import { AppError } from '@middleware/errorHandler'
 import { logger } from '@config/logger'
 import { billing, parseMonth, BillingService, TenantTotal } from './BillingService'
@@ -33,17 +33,17 @@ export type ReminderGroup = 'unpaid' | 'partial' | 'owing'
 /** To tenants who have paid nothing towards what they owe */
 export const DEFAULT_UNPAID_TEMPLATE =
   'Dear [First Name], we have not received your rent for [Month] for [Unit Number], [Property Name]. ' +
-  'Amount due: [Amount Due][Arrears Note]. Pay via M-Pesa Paybill [Paybill], Account [Account], or tap [Pay Link]'
+  'Amount due: [Amount Due][Arrears Note]. Pay by M-Pesa or bank app: Paybill [Paybill], Account [Account], or tap [Pay Link]'
 
 /** To tenants who have paid part of what they owe */
 export const DEFAULT_PARTIAL_TEMPLATE =
   'Dear [First Name], thank you for your payment of [Amount Paid] for [Unit Number], [Property Name]. ' +
-  'Your remaining balance is [Amount Due]. Pay via M-Pesa Paybill [Paybill], Account [Account], or tap [Pay Link]'
+  'Your remaining balance is [Amount Due]. Pay by M-Pesa or bank app: Paybill [Paybill], Account [Account], or tap [Pay Link]'
 
 /** A few days before rent is due, for agents who switch it on */
 export const DEFAULT_UPCOMING_TEMPLATE =
   'Dear [First Name], your rent for [Month] for [Unit Number], [Property Name] is due on [Due Date]. ' +
-  'Amount: [Amount Due]. Pay via M-Pesa Paybill [Paybill], Account [Account], or tap [Pay Link]'
+  'Amount: [Amount Due]. Pay by M-Pesa or bank app: Paybill [Paybill], Account [Account], or tap [Pay Link]'
 
 /** Kept for older imports */
 export const DEFAULT_SMS_TEMPLATE = DEFAULT_UNPAID_TEMPLATE
@@ -143,11 +143,18 @@ export class ReminderService {
     }).sort((a, b) => a.property.name.localeCompare(b.property.name) || a.unit.unit_number.localeCompare(b.unit.unit_number, undefined, { numeric: true }))
   }
 
-  /** Tenants reminded in the last 20 hours (sent or failed): not texted again by a group send. */
-  private async remindedRecently(ids: string[]): Promise<Set<string>> {
+  /**
+   * Tenants reminded in the last 20 hours: not texted again by a group send.
+   * One whose text failed can be sent again by the agent at once; the daily
+   * job leaves them, so a wrong number is not tried every 15 minutes.
+   */
+  private async remindedRecently(ids: string[], countFailed = false): Promise<Set<string>> {
     if (!ids.length) return new Set()
     const recent = await ReminderLog.findAll({
-      where: { tenant_id: ids, created_at: { [Op.gte]: new Date(Date.now() - 20 * 3600_000) } },
+      where: {
+        tenant_id: ids, created_at: { [Op.gte]: new Date(Date.now() - 20 * 3600_000) },
+        ...(countFailed ? {} : { status: { [Op.ne]: ReminderStatus.FAILED } }),
+      },
       attributes: ['tenant_id'],
     })
     return new Set(recent.map(r => r.tenant_id))
@@ -186,6 +193,11 @@ export class ReminderService {
       await log.update({ status: ReminderStatus.DELIVERED, provider_message_id: sent.messageId })
       return { ok: true }
     } catch (err) {
+      if (err instanceof SmsAccountError) {
+        // Nobody can be texted: this tenant was not tried, so the next run still reaches them
+        await log.destroy()
+        throw err
+      }
       const error = (err as Error).message
       await log.update({ status: ReminderStatus.FAILED, error_message: error.slice(0, 500) })
       return { ok: false, error }
@@ -195,16 +207,28 @@ export class ReminderService {
   /** Sends to a list of recipients, a few at a time. */
   private async deliverAll(list: Recipient[], trigger: ReminderTrigger, result: ReminderResult): Promise<void> {
     let i = 0
+    let stopped: SmsAccountError | null = null
     const worker = async () => {
-      while (i < list.length) {
+      while (i < list.length && !stopped) {
         const r = list[i++]
-        const res = await this.deliver(r, trigger)
+        let res: { ok: boolean; error?: string }
+        try { res = await this.deliver(r, trigger) } catch (err) {
+          if (!(err instanceof SmsAccountError)) throw err
+          stopped = err
+          return
+        }
         if (res.ok) result.sent++
         else result.failed++
         result.details.push({ tenantId: r.tenant.id, status: res.ok ? 'sent' : 'failed', ...(res.error ? { error: res.error } : {}) })
       }
     }
     await Promise.all(Array.from({ length: Math.min(6, list.length) }, worker))
+    const halt = stopped as SmsAccountError | null
+    if (halt) {
+      logger.error(`Reminders stopped: ${halt.reason}. Sent ${result.sent} of ${list.length}`)
+      if (!result.sent) throw halt
+      result.remaining = (result.remaining ?? 0) + list.length - result.sent - result.failed
+    }
   }
 
   /** Sends to specific tenants of this agent, each message tailored to their status. */
@@ -237,7 +261,7 @@ export class ReminderService {
     const group = (['unpaid', 'partial', 'owing'].includes(String(opts.group)) ? opts.group : 'owing') as ReminderGroup
     const tenantIds = Array.isArray(opts.tenantIds) ? opts.tenantIds.map(String).slice(0, 5000) : undefined
     const list = await this.recipients(agentId, { group, propertyId: opts.propertyId || undefined, tenantIds })
-    const recent = await this.remindedRecently(list.map(r => r.tenant.id))
+    const recent = await this.remindedRecently(list.map(r => r.tenant.id), opts.trigger === ReminderTrigger.AUTO)
     const due = list.filter(r => !recent.has(r.tenant.id))
     const limit = Math.min(Math.max(Number(opts.limit) || 150, 1), 200)
     const batch = due.slice(0, limit)
@@ -288,7 +312,7 @@ export class ReminderService {
         list.push({ tenant, unit, property, status: 'unpaid', totals: t, message })
       }
     }
-    const recent = await this.remindedRecently(list.map(r => r.tenant.id))
+    const recent = await this.remindedRecently(list.map(r => r.tenant.id), true)
     const todo = list.filter(r => !recent.has(r.tenant.id))
     result.skipped = list.length - todo.length
     result.remaining = Math.max(todo.length - limit, 0)
@@ -323,15 +347,17 @@ export class ReminderService {
       if (Date.now() - started > budgetMs) break
       const key = `lease-end-notice:${t.id}:${t.lease_end}`
       if (await redisExists(key)) continue
-      await redisSet(key, '1', 40 * 86400)
       const unit = t.unit as Unit
       const property = unit.property as Property
       const agency = (property.agent as Agent | undefined)?.business_name ?? 'your agent'
       const end = new Date(`${t.lease_end}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
       try {
         await this.notif.sendSms(t.phone, `Dear ${t.full_name.split(' ')[0]}, your lease for ${unit.unit_number}, ${property.name} ends on ${end}. Please contact ${agency} to renew or to arrange your move-out.`)
+        await redisSet(key, '1', 40 * 86400)
         sent++
       } catch (err) {
+        if (err instanceof SmsAccountError) { logger.error(`Lease-end notices stopped: ${err.reason}`); break }
+        await redisSet(key, '1', 40 * 86400)
         logger.warn(`Lease-end notice not sent to tenant ${t.id}: ${(err as Error).message}`)
       }
     }

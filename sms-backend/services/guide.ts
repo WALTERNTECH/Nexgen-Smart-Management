@@ -75,9 +75,10 @@ export async function guide(): Promise<GuideStep[]> {
     },
     {
       id: 'pay', title: 'Tell tenants how to pay',
-      text: `Tenants pay on M-Pesa to ${paybill}. The account number is the property code plus the unit.`,
+      text: `Tenants pay to ${paybill}, from M-Pesa or from their bank app. The account number is the property code plus the unit.`,
       points: [
         'Unit A20 in a property with code KA27 pays to account KA27A20.',
+        'From a bank app: choose Pay to M-Pesa Paybill (some apps say Lipa na M-Pesa), then enter the same paybill and account number.',
         'Every unit’s account number is on the Rent board, under the unit.',
         'To text everyone in a building at once, open the property and press Text tenants how to pay.',
         'The tenant gets a receipt by SMS as soon as the payment lands.',
@@ -88,7 +89,7 @@ export async function guide(): Promise<GuideStep[]> {
       id: 'track', title: 'See who has paid',
       text: 'The Rent board shows every unit: billed, paid, balance and status. It updates by itself.',
       points: [
-        'Paid in cash or at the bank? Press Record next to the unit. It works offline too, and syncs when the internet is back.',
+        'Paid in cash, or into your own bank account? Press Record next to the unit. It works offline too, and syncs when the internet is back.',
         'Paying a few months ahead is fine. The extra is carried forward and the coming months show as paid.',
         'Press the three dots for a tenant’s full statement, or to send an M-Pesa prompt to their phone.',
         'If a tenant types a wrong account number, the payment waits under Payments → Unmatched. Press Assign and choose the unit.',

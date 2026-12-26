@@ -2,6 +2,7 @@ import cron from 'node-cron'
 import { Agent } from '@models/index'
 import { ReminderService } from '@services/ReminderService'
 import { ReminderTrigger } from '@models/ReminderLog'
+import { smsHealth } from '@services/NotificationService'
 import { logger } from '@config/logger'
 import { nairobiDate } from './time'
 import { redisExists, redisSet } from '@config/redis'
@@ -13,13 +14,21 @@ const reminderSvc = new ReminderService()
  * (default days 1, 7 and 15) includes today (Nairobi time), and the nudge
  * before rent is due for agents who switched it on.
  */
-export async function runReminders(budgetMs = 45_000): Promise<{ agents: number; sent: number; failed: number; skipped: number; leaseNotices: number }> {
+export async function runReminders(budgetMs = 45_000): Promise<{ agents: number; sent: number; failed: number; skipped: number; leaseNotices: number; sms?: string }> {
   const started = Date.now()
   const { year, month, day: dayOfMonth } = nairobiDate()
   const stamp = `${year}-${month}-${dayOfMonth}`
   logger.info(`[ReminderCron] Running — day ${dayOfMonth} of month`)
 
   const totals = { agents: 0, sent: 0, failed: 0, skipped: 0, leaseNotices: 0 }
+
+  // With the SMS account refused, nothing could go out. Nobody is marked as
+  // reminded, so today's reminders go as soon as it works again.
+  const health = await smsHealth()
+  if (health.state === 'refused' || health.state === 'no_credit' || health.state === 'off') {
+    logger.error(`[ReminderCron] Not run: ${health.reason}`)
+    return { ...totals, sms: health.state }
+  }
 
   // Leases ending in 30 days: one notice per tenant
   try { totals.leaseNotices = await reminderSvc.leaseEndNotices(10_000) } catch (err) { logger.error('[ReminderCron] Lease-end notices failed:', err) }

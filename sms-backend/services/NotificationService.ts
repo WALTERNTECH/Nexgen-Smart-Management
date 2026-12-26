@@ -18,9 +18,41 @@ export async function smsConfig(): Promise<SmsConfig> {
   return { username: env.africastalking.username, apiKey: env.africastalking.apiKey, senderId: env.africastalking.senderId, source: 'environment' }
 }
 
+const hostOf = (username: string) => (username === 'sandbox' ? 'https://api.sandbox.africastalking.com' : 'https://api.africastalking.com')
+
+/**
+ * The SMS account itself is the problem (key refused, no credit, not set up):
+ * no text can go out until the administrator fixes it, so senders stop and the
+ * message is tried again later instead of failing for one person after another.
+ */
+export class SmsAccountError extends AppError {
+  constructor(public reason: string) {
+    super('SMS is not working right now, so nothing was sent. The FPESA MarketSync team has to fix it. Please try again later.', 503, 'SMS_ACCOUNT')
+  }
+}
+
+export interface SmsHealth { state: 'ok' | 'refused' | 'no_credit' | 'unreachable' | 'off'; balance: string | null; reason: string | null }
+
+/** Asks Africa's Talking whether the account in use works, and its credit. Sends nothing. */
+export async function smsHealth(): Promise<SmsHealth> {
+  const c = await smsConfig()
+  if (!c.apiKey) return { state: 'off', balance: null, reason: 'No API key is saved' }
+  try {
+    const { data } = await axios.get(`${hostOf(c.username)}/version1/user`, { params: { username: c.username }, headers: { apiKey: c.apiKey, Accept: 'application/json' }, timeout: 8_000 })
+    const balance = typeof data?.UserData?.balance === 'string' ? data.UserData.balance as string : null
+    const left = balance ? Number(balance.replace(/[^0-9.-]/g, '')) : NaN
+    if (Number.isFinite(left) && left < 1 && c.username !== 'sandbox') return { state: 'no_credit', balance, reason: 'The Africa\'s Talking account has no SMS credit left' }
+    return { state: 'ok', balance, reason: null }
+  } catch (err) {
+    const status = axios.isAxiosError(err) ? err.response?.status : undefined
+    if (status === 401 || status === 403) return { state: 'refused', balance: null, reason: `Africa's Talking refuses the API key for "${c.username}"` }
+    return { state: 'unreachable', balance: null, reason: `Africa's Talking did not answer: ${(err as Error).message}`.slice(0, 200) }
+  }
+}
+
 export async function smsPublicStatus() {
   const c = await smsConfig()
-  return { source: c.source, username: c.username, senderId: c.senderId, configured: !!c.apiKey, sandbox: c.username === 'sandbox' }
+  return { source: c.source, username: c.username, senderId: c.senderId, configured: !!c.apiKey, sandbox: c.username === 'sandbox', health: await smsHealth() }
 }
 
 export async function configureSms(input: Record<string, unknown>, userId: string) {
@@ -33,9 +65,8 @@ export async function configureSms(input: Record<string, unknown>, userId: strin
   const senderId = str('senderId').slice(0, 11)
   if (senderId && !/^[A-Za-z0-9 ]{3,11}$/.test(senderId)) throw new AppError('The sender ID is 3 to 11 letters or digits', 400)
   // Check the key before saving it as the live one
-  const base = username === 'sandbox' ? 'https://api.sandbox.africastalking.com' : 'https://api.africastalking.com'
   try {
-    await axios.get(`${base}/version1/user`, { params: { username }, headers: { apiKey: open(apiKey), Accept: 'application/json' }, timeout: 10_000 })
+    await axios.get(`${hostOf(username)}/version1/user`, { params: { username }, headers: { apiKey: open(apiKey), Accept: 'application/json' }, timeout: 10_000 })
   } catch (err) {
     const status = axios.isAxiosError(err) ? err.response?.status : undefined
     throw new AppError(status === 401 ? "Africa's Talking refused this username and API key" : `Could not check the account: ${(err as Error).message}`, 400)
@@ -78,9 +109,7 @@ export class NotificationService {
 
   private baseUrl(username: string): string {
     // Sandbox uses a different host than production
-    return username === 'sandbox'
-      ? 'https://api.sandbox.africastalking.com'
-      : 'https://api.africastalking.com'
+    return hostOf(username)
   }
 
   async sendSms(phone: string, message: string): Promise<SmsResult> {
@@ -89,14 +118,9 @@ export class NotificationService {
       return { messageId: 'suppressed', status: 'Suppressed' }
     }
     const at = await smsConfig()
-    if (!at.apiKey) {
-      throw new AppError(
-        "SMS is not set up — add the Africa's Talking account in the admin console",
-        501
-      )
-    }
+    if (!at.apiKey) throw new SmsAccountError('No API key is saved')
 
-    try {
+    const post = async (senderId: string) => {
       const { data } = await axios.post(
         `${this.baseUrl(at.username)}/version1/messaging`,
         new URLSearchParams({
@@ -104,9 +128,7 @@ export class NotificationService {
           to: phone,
           message,
           // Sender ID only works in production — sandbox ignores/rejects it
-          ...(at.senderId && at.username !== 'sandbox'
-            ? { from: at.senderId }
-            : {}),
+          ...(senderId && at.username !== 'sandbox' ? { from: senderId } : {}),
         }),
         {
           timeout: 10_000,
@@ -118,18 +140,23 @@ export class NotificationService {
         }
       )
 
-      const recipient = data.SMSMessageData?.Recipients?.[0]
+      return data
+    }
 
-      // Debug — log the full AT response so we can see exactly what's returned
-      logger.debug(`AT SMS raw response: ${JSON.stringify(data)}`)
-      logger.debug(`AT recipient: ${JSON.stringify(recipient)}`)
-
-      // Log full response for debugging
-      logger.info('AT SMS raw response: ' + JSON.stringify(data))
-      if (!recipient || recipient.status !== 'Success') {
-        const errMsg = recipient?.status ?? data?.SMSMessageData?.Message ?? 'Unknown SMS error'
-        logger.error('AT SMS failed — recipient: ' + JSON.stringify(recipient) + ' full: ' + JSON.stringify(data))
-        throw new Error(errMsg)
+    try {
+      let data = await post(at.senderId)
+      let recipient = data?.SMSMessageData?.Recipients?.[0]
+      const problem = () => String(recipient?.status ?? data?.SMSMessageData?.Message ?? 'Unknown SMS error')
+      // The name is not approved for this account: the text still goes, from the shared number
+      if (at.senderId && recipient?.status !== 'Success' && /sender\s*id/i.test(problem())) {
+        logger.error(`Africa's Talking refused the sender ID "${at.senderId}"; sending without it`)
+        data = await post('')
+        recipient = data?.SMSMessageData?.Recipients?.[0]
+      }
+      if (recipient?.status !== 'Success') {
+        logger.error('AT SMS failed: ' + JSON.stringify(data))
+        if (/insufficient\s*balance/i.test(problem())) throw new SmsAccountError('The Africa\'s Talking account has no SMS credit left')
+        throw new Error(problem())
       }
 
       logger.info(`SMS sent to ${phone} — messageId: ${recipient.messageId}`)
@@ -140,7 +167,11 @@ export class NotificationService {
         cost: recipient.cost,
       }
     } catch (error) {
-      logger.error(`SMS failed to ${phone}:`, error)
+      if (error instanceof SmsAccountError) throw error
+      const code = axios.isAxiosError(error) ? error.response?.status : undefined
+      // Never log the request itself: it carries the API key
+      logger.error(`SMS failed to ${phone}: ${code ?? ''} ${(error as Error).message}`)
+      if (code === 401 || code === 403) throw new SmsAccountError(`Africa's Talking refuses the API key for "${at.username}"`)
       const msg = axios.isAxiosError(error)
         ? (error.response?.data?.SMSMessageData?.Recipients?.[0]?.status ?? error.message)
         : (error as Error).message

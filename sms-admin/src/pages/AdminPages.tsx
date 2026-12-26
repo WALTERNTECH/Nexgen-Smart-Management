@@ -34,6 +34,20 @@ interface MpesaStatus {
   } | null
 }
 
+/** Reminders, receipts and codes are not leaving: said on the first page, not found out from a tenant. */
+function SmsDown() {
+  const q = useQuery({ queryKey: ['sms-settings'], queryFn: () => get<{ health?: { state: string; reason: string | null } }>('/api/admin/platform/sms'), staleTime: 60_000, retry: false })
+  const h = q.data?.health
+  if (!h || h.state === 'ok') return null
+  return (
+    <div className="mb-4 rounded-2xl border border-bad-600/20 bg-bad-50 p-4 text-[14px] text-bad-700">
+      <div className="font-bold">No SMS is going out</div>
+      <p className="mt-1">{h.reason}. Reminders, receipts and codes by SMS wait until this is fixed.</p>
+      <Link to="/messaging" className="mt-2 inline-flex items-center gap-1 font-semibold underline underline-offset-2">Open Email & SMS</Link>
+    </div>
+  )
+}
+
 /** Safaricom has never sent a paybill notice, and the backup that asks for them is off. */
 const paybillSilent = (m?: MpesaStatus) => {
   const s = m?.mode === 'gateway' ? m.gateway?.status : null
@@ -286,6 +300,7 @@ export function DashboardPage() {
       )}
 
       {paybillSilent(m) && <PaybillSilent />}
+      <SmsDown />
 
       {(s.payouts.attention > 0 || s.payouts.unmatched > 0) && (
         <div className="grid gap-3 sm:grid-cols-2">

@@ -388,7 +388,7 @@ export class BillingService {
       ...payments.map(p => ({
         id: p.id, kind: 'payment' as const, type: p.payment_method,
         date: new Date(p.created_at).toISOString().slice(0, 10), period: `${p.year}-${pad(p.month)}`,
-        description: `Payment — ${({ paybill: 'M-Pesa paybill', mpesa_stk: 'M-Pesa prompt', cash: 'Cash', bank: 'Bank', kopokopo: 'M-Pesa' } as Record<string, string>)[p.payment_method] ?? p.payment_method}`,
+        description: `Payment — ${({ paybill: 'Paybill', mpesa_stk: 'M-Pesa prompt', cash: 'Cash', bank: 'Bank', kopokopo: 'M-Pesa' } as Record<string, string>)[p.payment_method] ?? p.payment_method}`,
         debit: 0, credit: p.gross_amount, ref: p.mpesa_receipt,
         sort: [ym(p.year, p.month), 1, new Date(p.created_at).getTime()] as [number, number, number],
       })),

@@ -237,7 +237,8 @@ interface EmailStatus {
   provider: 'smtp' | 'resend'; host: string; port: number; username: string; fromName: string; fromAddress: string; replyTo: string; alertTo?: string
   enabled: boolean; has: { password: boolean; apiKey: boolean }; lastCheck: { ok: boolean; at: string; message: string } | null
 }
-interface SmsStatus { source: 'console' | 'environment'; username: string; senderId: string; configured: boolean; sandbox: boolean }
+interface SmsHealth { state: 'ok' | 'refused' | 'no_credit' | 'unreachable' | 'off'; balance: string | null; reason: string | null }
+interface SmsStatus { source: 'console' | 'environment'; username: string; senderId: string; configured: boolean; sandbox: boolean; health?: SmsHealth }
 
 const PRESETS: Array<{ label: string; host: string; port: number }> = [
   { label: 'Google Workspace / Gmail', host: 'smtp.gmail.com', port: 587 },
@@ -327,7 +328,15 @@ export function MessagingPage() {
         </Card>
 
         <div className="space-y-5">
-          <Card title={<span className="flex items-center gap-2"><MessageSquare className="h-4 w-4 text-gold-600" />SMS (Africa's Talking)</span>} action={sms.data?.configured ? <Badge status="paid">{sms.data.sandbox ? 'Sandbox' : 'On'}</Badge> : <Badge status="vacant">Off</Badge>}>
+          <Card title={<span className="flex items-center gap-2"><MessageSquare className="h-4 w-4 text-gold-600" />SMS (Africa's Talking)</span>} action={!sms.data?.configured ? <Badge status="vacant">Off</Badge> : !sms.data.health || sms.data.health.state === 'ok' ? <Badge status="paid">{sms.data.sandbox ? 'Sandbox' : 'On'}</Badge> : <Badge status="failed">Not working</Badge>}>
+            {sms.data?.health && sms.data.health.state !== 'ok' && (
+              <div className="mb-4 rounded-xl bg-bad-50 px-3.5 py-3 text-[13.5px] text-bad-700">
+                <b>No SMS is going out.</b> {sms.data.health.reason}.
+                {sms.data.health.state === 'refused' && <> Sign in to Africa's Talking, open your app, go to Settings → API Key, create a new key and paste it below with the app's username.</>}
+                {sms.data.health.state === 'no_credit' && <> Top up the account to start sending again.</>}
+              </div>
+            )}
+            {sms.data?.health?.state === 'ok' && sms.data.health.balance && <p className="mb-2 text-[13.5px] text-ink-700">Credit left: <b className="num">{sms.data.health.balance}</b></p>}
             <p className="mb-4 text-[13px] text-ink-600">{sms.data?.source === 'console' ? 'Using the account saved here.' : 'Using the account built into the server. Save one here to switch to it.'}</p>
             <div className="space-y-4">
               <div className="grid gap-4 sm:grid-cols-2">

@@ -127,13 +127,13 @@ export function RecordPaymentModal({ open, onClose, preset }: {
           <Field label="Paid with">
             <Select value={method} onChange={(e) => setMethod(e.target.value)}>
               <option value="cash">Cash</option>
-              <option value="bank">Bank deposit / transfer</option>
+              <option value="bank">Bank (to my own account)</option>
               <option value="paybill">M-Pesa (to my own number/till)</option>
             </Select>
           </Field>
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label={method === 'paybill' ? 'M-Pesa code' : 'Reference'} optional={method !== 'paybill'}>
+          <Field label={method === 'paybill' ? 'M-Pesa code' : method === 'bank' ? 'Bank or M-Pesa code' : 'Reference'} optional={method !== 'paybill'}>
             <Input value={receipt} onChange={(e) => setReceipt(e.target.value.toUpperCase().slice(0, 20))} />
           </Field>
           <Field label="For the month of">
@@ -147,7 +147,7 @@ export function RecordPaymentModal({ open, onClose, preset }: {
           </Field>
         </div>
         <Field label="Note" optional><Input value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={200} /></Field>
-        <p className="text-[12.5px] text-ink-500">Payments made to the FPESA paybill are recorded automatically — you don't need to enter them.</p>
+        <p className="text-[12.5px] text-ink-500">Payments to the FPESA paybill, from M-Pesa or a bank app, are recorded and paid out by themselves. Do not enter them here.</p>
         {error && <div className="rounded-xl bg-bad-50 px-3.5 py-2.5 text-[13.5px] text-bad-700">{error}</div>}
       </div>
     </Modal>

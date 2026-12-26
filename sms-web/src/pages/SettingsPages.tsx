@@ -11,8 +11,8 @@ import { Button, Card, Empty, Field, Input, Loading, Modal, PageHeader, PhoneInp
 import { InstallButton } from '../components/InstallButton'
 import { CodeStep, needsCode, type AuthResult, type CodeRequired } from '../components/CodeStep'
 
-const DEFAULT_TEMPLATE = 'Dear [First Name], we have not received your rent for [Month] for [Unit Number], [Property Name]. Amount due: [Amount Due][Arrears Note]. Pay via M-Pesa Paybill [Paybill], Account [Account], or tap [Pay Link]'
-const DEFAULT_PARTIAL = 'Dear [First Name], thank you for your payment of [Amount Paid] for [Unit Number], [Property Name]. Your remaining balance is [Amount Due]. Pay via M-Pesa Paybill [Paybill], Account [Account], or tap [Pay Link]'
+const DEFAULT_TEMPLATE = 'Dear [First Name], we have not received your rent for [Month] for [Unit Number], [Property Name]. Amount due: [Amount Due][Arrears Note]. Pay by M-Pesa or bank app: Paybill [Paybill], Account [Account], or tap [Pay Link]'
+const DEFAULT_PARTIAL = 'Dear [First Name], thank you for your payment of [Amount Paid] for [Unit Number], [Property Name]. Your remaining balance is [Amount Due]. Pay by M-Pesa or bank app: Paybill [Paybill], Account [Account], or tap [Pay Link]'
 const SAMPLE: Record<string, string> = {
   '[Tenant Name]': 'Jane Wanjiru', '[First Name]': 'Jane', '[Unit Number]': 'A4', '[Property Name]': 'Sunrise Court', '[Amount Due]': 'KES 12,500', '[Balance]': 'KES 12,500',
   '[Amount Paid]': 'KES 5,000', '[Arrears Note]': ' (including KES 2,000 from earlier months)', '[Arrears]': 'KES 2,000', '[Month Charge]': 'KES 10,500', '[Rent]': 'KES 10,500',

@@ -46,8 +46,9 @@ router.get('/:code', async (req: Request, res: Response) => {
         <button type="submit" id="go" style="width:100%;margin-top:6px">Pay with M-Pesa</button></form>
       <div class="wait" id="wait" role="status"><div class="dot"></div><b>Check your phone</b><p class="muted">Enter your M-Pesa PIN to finish.</p></div>
       <div class="wait" id="done" role="status"><div class="ok" id="okText"></div></div></div>
-    <div class="card" id="menu"><h2>Or pay from the M-Pesa menu</h2>
-      <div class="line"><span>Paybill</span><b>${esc(d.paybill || 'Ask your agent')}</b></div><div class="line"><span>Account</span><b>${esc(d.account)}</b></div></div>
+    <div class="card" id="menu"><h2>Or pay from M-Pesa or your bank app</h2>
+      <div class="line"><span>Paybill</span><b>${esc(d.paybill || 'Ask your agent')}</b></div><div class="line"><span>Account</span><b>${esc(d.account)}</b></div>
+      <p class="muted">In your bank app, choose Pay to M-Pesa Paybill, then enter this paybill and account.</p></div>
     <p class="muted" style="text-align:center">Questions? Contact ${esc(d.agency)}${d.agencyPhone ? ` on ${esc(d.agencyPhone)}` : ''}.</p>
 <script>(function(){var $=function(i){return document.getElementById(i)},f=$('f'),w=$('wait'),err=$('err'),go=$('go');
 function back(m){w.style.display='none';f.style.display='';go.disabled=false;err.textContent=m}

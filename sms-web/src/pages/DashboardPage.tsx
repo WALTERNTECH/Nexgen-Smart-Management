@@ -145,11 +145,12 @@ export default function DashboardPage() {
                 <div className="flex items-center gap-3 rounded-xl bg-ink-50 p-3">
                   <Smartphone className="h-5 w-5 text-gold-600" />
                   <div>
-                    <div className="text-[12px] text-ink-500">M-Pesa Paybill</div>
+                    <div className="text-[12px] text-ink-500">Paybill, from M-Pesa or a bank app</div>
                     <div className="num text-[20px] font-bold tracking-wide text-ink-900">{pay.data.paybill}</div>
                   </div>
                 </div>
                 <p>Account number is the property code followed by the unit, e.g. <b className="font-mono">{example}</b>. Find each unit's account on the <Link className="font-semibold underline" to="/rent">rent board</Link>.</p>
+                <p className="text-[13px] text-ink-500">Bank app: choose Pay to M-Pesa Paybill, then the same paybill and account.</p>
                 {!pay.data.live && <p className="text-[13px] text-warn-700">Live payments are being switched on. Record cash and bank payments meanwhile.</p>}
               </div>
             ) : (

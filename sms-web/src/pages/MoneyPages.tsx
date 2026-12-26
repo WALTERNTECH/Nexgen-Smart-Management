@@ -11,7 +11,7 @@ import { Badge, Button, Card, Confirm, Empty, ErrorBox, Field, Input, Loading, M
 import { RecordPaymentModal, useRefreshMoney } from '../components/forms'
 import { TokenMeters } from '../components/TokenMeters'
 
-const METHOD: Record<string, string> = { paybill: 'M-Pesa', mpesa_stk: 'M-Pesa prompt', cash: 'Cash', bank: 'Bank', kopokopo: 'M-Pesa' }
+const METHOD: Record<string, string> = { paybill: 'Paybill', mpesa_stk: 'M-Pesa prompt', cash: 'Cash', bank: 'Bank', kopokopo: 'M-Pesa' }
 
 // ── Payments ──────────────────────────────────────────────────────────────
 
@@ -92,10 +92,10 @@ function PaymentList() {
         </Select>
         <Select value={method} onChange={(e) => setMethod(e.target.value)}>
           <option value="">All methods</option>
-          <option value="paybill">M-Pesa paybill</option>
+          <option value="paybill">Paybill (M-Pesa or bank app)</option>
           <option value="mpesa_stk">M-Pesa prompt</option>
           <option value="cash">Cash</option>
-          <option value="bank">Bank</option>
+          <option value="bank">Bank (recorded by you)</option>
         </Select>
       </div>
 

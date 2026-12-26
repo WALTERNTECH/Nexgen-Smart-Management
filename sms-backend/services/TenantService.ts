@@ -2,7 +2,7 @@ import { Op, WhereOptions } from 'sequelize'
 import { Tenant, Unit, Property, Payment, Charge, ChargeType, Agent, UnitTypeGroup } from '@models/index'
 import { normalizeRef, accountFor } from './payCode'
 import { mpesa } from './MpesaService'
-import { NotificationService } from './NotificationService'
+import { NotificationService, SmsAccountError } from './NotificationService'
 import { redisGet, redisSet } from '@config/redis'
 import { nairobiDate } from '../jobs/time'
 import { pick } from './pick'
@@ -179,13 +179,14 @@ export class TenantService {
     const sms = new NotificationService()
     const result = { sent: 0, failed: 0, skipped: list.length - due.length, remaining: due.length - batch.length }
     const queue = [...batch]
+    let down: SmsAccountError | null = null
     await Promise.all(Array.from({ length: Math.min(6, queue.length) }, async () => {
       for (let t = queue.shift(); t; t = queue.shift()) {
         const unit = t.unit as Unit
         const p = unit.property as Property
         const rent = (unit.unit_type_group as UnitTypeGroup | undefined)?.rent_amount ?? p.default_rent ?? 0
         const token = p.electricity_billing === 'token' || unit.electricity_token
-        const text = `Dear ${t.full_name.trim().split(/\s+/)[0]}, pay your rent for ${unit.unit_number}, ${p.name} on M-Pesa: Paybill ${paybill}, Account ${accountFor(p.pay_code, unit.unit_number)}.`
+        const text = `Dear ${t.full_name.trim().split(/\s+/)[0]}, pay your rent for ${unit.unit_number}, ${p.name} by M-Pesa or bank app: Paybill ${paybill}, Account ${accountFor(p.pay_code, unit.unit_number)}.`
           + (rent > 0 ? ` Rent is KES ${rent.toLocaleString('en-KE')}, due by day ${p.rent_due_day ?? 5} of each month.` : '')
           + (token && unit.electricity_meter ? ` Your electricity token meter is ${unit.electricity_meter}.` : '')
           + ` ${(p.agent as Agent | undefined)?.business_name ?? ''}`.trimEnd()
@@ -194,11 +195,15 @@ export class TenantService {
           await redisSet(`paydetails:${t.id}`, '1', target.tenantId ? 600 : 86400)
           result.sent++
         } catch (err) {
+          if (err instanceof SmsAccountError) { down = err; queue.length = 0; return }
           result.failed++
           logger.warn(`Payment details not sent to tenant ${t.id}: ${(err as Error).message}`)
         }
       }
     }))
+    const halt = down as SmsAccountError | null
+    if (halt && !result.sent) throw halt
+    if (halt) result.remaining = list.length - result.skipped - result.sent - result.failed
     if (target.tenantId && result.failed) throw new AppError('The SMS could not be sent. Check the phone number and try again.', 502)
     return result
   }

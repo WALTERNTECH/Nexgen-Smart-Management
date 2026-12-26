@@ -72,6 +72,12 @@ export class PaymentEngine {
    * ("ka27-a20" works), nor do words like HSE or UNIT before the unit.
    */
   async resolveAccount(ref: string | null | undefined): Promise<AccountMatch> {
+    const whole = await this.wholeAccount(ref)
+    if (whole.kind === 'unit' || !/[^A-Z0-9-]/i.test(String(ref ?? '').trim())) return whole
+    return (await this.accountInside(ref)) ?? whole
+  }
+
+  private async wholeAccount(ref: string | null | undefined): Promise<AccountMatch> {
     const clean = normalizeRef(ref ?? '')
     const none: AccountMatch = { kind: 'foreign', property: null, unit: null }
     // The pay code picks the property, so A20 in ten different buildings is
@@ -87,6 +93,21 @@ export class PaymentEngine {
       if (m?.kind === 'unit') return m
     }
     return none
+  }
+
+  /**
+   * Bank apps may add their own words around the account ("KA27A20 JANE W",
+   * "RENT/KA27 A20"). Taken only when the words name exactly one unit.
+   */
+  private async accountInside(ref: string | null | undefined): Promise<AccountMatch | null> {
+    const parts = String(ref ?? '').toUpperCase().split(/[^A-Z0-9-]+/).map(normalizeRef).filter(Boolean)
+    const words = [...new Set(parts.flatMap((w, i) => [w, w + (parts[i + 1] ?? '')]))].filter(w => /^[A-Z]{2}\d{2}[A-Z0-9]+$/.test(w)).slice(0, 8)
+    const hits = new Map<string, AccountMatch>()
+    for (const w of words) {
+      const m = await this.matchIn(w.slice(0, 4), w.slice(4))
+      if (m?.kind === 'unit') hits.set(m.unit.id, m)
+    }
+    return hits.size === 1 ? [...hits.values()][0] : null
   }
 
   /** Why an account is not a unit, with what it probably meant. */
@@ -294,8 +315,9 @@ export class PaymentEngine {
   }): Promise<Payment> {
     const agent = await Agent.findByPk(a.property.agent_id)
     if (!agent) throw new AppError('Agent not found for this property', 500)
-    // The platform fee is taken only from money that comes through the
-    // platform paybill; cash and bank payments the agent records carry none.
+    // The platform fee is taken only from money that comes through the platform
+    // paybill, whether from M-Pesa or a bank app. Cash, and money sent to the
+    // agent's own bank account, carries none.
     const fee = a.viaPlatform ? calculatePlatformFee(a.amount, agent.platform_fee_percent) : 0
     const payment = await Payment.create({
       unit_id: a.unit.id,
@@ -431,8 +453,11 @@ export class PaymentEngine {
     const tenant = tenantId ? await Tenant.findByPk(tenantId) : null
     await this.afterRecorded(payment, tenant, unit, property)
     // An M-Pesa receipt typed in from the tenant's SMS: through FPESA Markets it
-    // is confirmed with Safaricom, then becomes a paybill payment and is paid out
-    if (receipt && (dto.payment_method === PaymentMethod.PAYBILL || dto.payment_method === PaymentMethod.MPESA_STK) && (await mpesa.config()).mode === 'gateway') {
+    // is confirmed with Safaricom, then becomes a paybill payment and is paid out.
+    // A bank app paying the paybill gives an M-Pesa receipt too; a bank's own
+    // reference is refused by Safaricom and the entry stays as it was recorded.
+    const mpesaLike = !!receipt && /^(?=.*\d)[A-Z][A-Z0-9]{9}$/.test(receipt)
+    if (receipt && (dto.payment_method === PaymentMethod.PAYBILL || dto.payment_method === PaymentMethod.MPESA_STK || (dto.payment_method === PaymentMethod.BANK && mpesaLike)) && (await mpesa.config()).mode === 'gateway') {
       const account = `${property.pay_code ?? ''}${unit.unit_number}`.toUpperCase().replace(/[^A-Z0-9]/g, '')
       await mpesa.claimReceipt({ receipt, account, amount: payment.gross_amount, msisdn: dto.payer_phone ?? '' })
         .catch(err => logger.warn(`Receipt ${receipt} could not be checked with FPESA Markets: ${(err as Error).message}`))
